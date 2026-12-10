@@ -241,6 +241,15 @@ class TestMD009:
 
         assert [v.line for v in violations] == [3, 6]
 
+    def test_fence_delimiter_lines_checked(self, rule: MD009, config: MD009Config) -> None:
+        """Opening and closing fence lines are not code content, so they are checked."""
+        content = load_fixture("md009", "fence_delimiters.md")
+        doc = Document(Path("fence_delimiters.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [3, 5, 7, 9, 13, 15, 19]
+
     def test_front_matter_ignored(self, rule: MD009) -> None:
         """Front matter is never checked, whatever code_blocks is set to."""
         content = load_fixture("md009", "front_matter.md")
@@ -320,6 +329,12 @@ class TestMD009Fix:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result is None
+
+    def test_fix_fence_delimiter_lines(self, rule: MD009, config: MD009Config) -> None:
+        """Fix trims fence lines and leaves the code content between them alone."""
+        content = load_fixture("md009", "fence_delimiters.md")
+        result = _fix_twice(rule, config, content)
+        assert result.split("\n")[2:9] == ["```js", "code   ", "```", "", "~~~~", "```   ", "~~~~~"]
 
     def test_fix_keeps_multiline_code_span_content(self, rule: MD009, config: MD009Config) -> None:
         """Fix leaves whitespace inside a multi-line code span untouched by default."""
