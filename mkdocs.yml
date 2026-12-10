@@ -1,4 +1,5 @@
 site_name: mdlint
+site_description: A Python Markdown linter that checks files for style and formatting violations
 repo_url: https://github.com/mprpic/mdlint
 
 extra:

@@ -7,9 +7,13 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Literal, get_args, get_origin
 
+from mkdocs.utils import get_relative_url
+
 from mdlint.rules import RULE_REGISTRY
 
 _RULE_PAGE_RE = re.compile(r"^rules/(md\d+)\.md$")
+
+_nav = None
 
 
 def on_config(config):  # noqa: ARG001
@@ -73,7 +77,7 @@ def _build_rule_doc(rule_id: str) -> str:
         f"# {rule_class.id} - {rule_class.name}\n",
         "## Description\n",
         f"{rule_class.description or ''}\n",
-        "\n**Fixable:** Yes\n\n" if rule_instance.fixable else "\n**Fixable:** No\n\n",
+        "**Fixable:** Yes\n" if rule_instance.fixable else "**Fixable:** No\n",
         "## Rationale\n",
         f"{rule_class.rationale or ''}\n",
     ]
@@ -148,12 +152,60 @@ def on_page_read_source(page, config) -> str | None:  # noqa: ARG001
 def on_page_markdown(markdown: str, page, config, files) -> str:  # noqa: ARG001
     """Generate the rules table for the rules index page."""
     if page.file.src_path == "rules/index.md":
-        return markdown + "\n\n" + _build_rules_index_table()
+        return markdown.rstrip("\n") + "\n\n" + _build_rules_index_table()
     return markdown
 
 
+def on_nav(nav, config, files):  # noqa: ARG001
+    """Keep the navigation for building llms.txt once page titles are known."""
+    global _nav
+    _nav = nav
+    return nav
+
+
+def on_post_page(output: str, page, config) -> str:
+    """Publish each page's final Markdown next to its HTML and link to it from the HTML.
+
+    The copy sits at the page's source path (rules/md013.md), so the relative links
+    between source files keep working in it. page.markdown already holds the
+    hook-generated rule content, without front matter.
+    """
+    md_path = Path(config["site_dir"]) / page.file.src_uri
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text(page.markdown.rstrip("\n") + "\n", encoding="utf-8")
+    href = get_relative_url(page.file.src_uri, page.url)
+    link = f'<link rel="alternate" type="text/markdown" href="{href}">'
+    return output.replace("</head>", f"{link}\n</head>", 1)
+
+
+def _build_llms_txt(config) -> str:
+    """Build an llms.txt (https://llmstxt.org/) index of the Markdown pages."""
+
+    def entry(page) -> str:
+        line = f"- [{page.title}]({page.file.src_uri})"
+        match = _RULE_PAGE_RE.match(page.file.src_uri)
+        if match and match.group(1).upper() in RULE_REGISTRY:
+            line += f": {RULE_REGISTRY[match.group(1).upper()].summary}"
+        return line
+
+    lines = [f"# {config['site_name']}", ""]
+    if config["site_description"]:
+        lines += [f"> {config['site_description']}", ""]
+    lines += [
+        "Each link below is the Markdown version of a page on this site.",
+        "",
+        "## Docs",
+        "",
+    ]
+    lines += [entry(item) for item in _nav.items if item.is_page]
+    for section in (item for item in _nav.items if item.is_section):
+        lines += ["", f"## {section.title}", ""]
+        lines += [entry(child) for child in section.children if child.is_page]
+    return "\n".join(lines) + "\n"
+
+
 def on_post_build(config) -> None:
-    """Build mdlint source archive for the browser playground."""
+    """Build mdlint source archive for the browser playground, and llms.txt."""
     site_dir = Path(config["site_dir"])
     assets_dir = site_dir / "assets"
     assets_dir.mkdir(exist_ok=True)
@@ -165,3 +217,5 @@ def on_post_build(config) -> None:
         for py_file in sorted(src_dir.rglob("*.py")):
             arcname = str(py_file.relative_to("src"))
             zf.write(py_file, arcname)
+
+    (site_dir / "llms.txt").write_text(_build_llms_txt(config), encoding="utf-8")
