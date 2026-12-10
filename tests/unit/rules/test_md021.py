@@ -209,3 +209,24 @@ class TestMD021:
         result = rule.fix(doc, config)
         assert result is not None
         assert result == "# Heading #\n"
+
+    def test_long_closing_hashes(self, rule: MD021, config: MD021Config) -> None:
+        """A closing sequence longer than six hashes still closes the heading."""
+        content = load_fixture("md021", "long_closing_hashes.md")
+        doc = Document(Path("long_closing_hashes.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, 3, 5]
+        assert violations[0].message == "Multiple spaces inside hashes on closed ATX heading"
+        assert (
+            violations[1].message == "Multiple spaces before closing hashes on closed ATX heading"
+        )
+        assert violations[2].message == "Multiple spaces after opening hashes on closed ATX heading"
+
+    def test_fix_long_closing_hashes(self, rule: MD021, config: MD021Config) -> None:
+        """Fix keeps a closing sequence longer than six hashes intact."""
+        content = load_fixture("md021", "long_closing_hashes.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == "# Heading #######\n\n## Heading ##########\n\n### Heading #######\n"

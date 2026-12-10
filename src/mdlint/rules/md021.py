@@ -52,8 +52,9 @@ Closed ATX headings with multiple spaces inside hashes.
 """
 
     # Pattern to match closed ATX headings with potential multiple spaces
-    # Matches lines starting with 1-6 hashes, spaces, content, spaces, and ending with hashes
-    CLOSED_ATX_PATTERN = re.compile(r"^(#{1,6})([ \t]+)(.+?)([ \t]+)(#{1,6})\s*$")
+    # Matches lines starting with 1-6 hashes, spaces, content, spaces, and ending with hashes;
+    # CommonMark puts no limit on the length of the closing sequence
+    CLOSED_ATX_PATTERN = re.compile(r"^(#{1,6})([ \t]+)(.+?)([ \t]+)(#+)\s*$")
 
     # Pattern to strip blockquote prefixes from lines
     BLOCKQUOTE_PREFIX = re.compile(r"^(\s*>\s*)+")
