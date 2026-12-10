@@ -204,9 +204,10 @@ class MD004(Rule[MD004Config]):
         lines = document.content.split("\n")
         for line_0, new_marker in fixes:
             line = lines[line_0]
-            # Find the first list marker (-, *, +) preceded only by whitespace/blockquote chars
+            # Find the first list marker (-, *, +) preceded only by whitespace/blockquote chars;
+            # a marker is followed by a space, a tab, or the end of the line (empty item)
             for i, ch in enumerate(line):
-                if ch in "-*+" and i + 1 < len(line) and line[i + 1] == " ":
+                if ch in "-*+" and line[i + 1 : i + 2] in ("", " ", "\t"):
                     lines[line_0] = line[:i] + new_marker + line[i + 1 :]
                     break
                 if ch not in " \t>":

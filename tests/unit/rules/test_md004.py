@@ -291,6 +291,21 @@ class TestMD004Fix:
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
 
+    def test_fix_markers_followed_by_tab_or_line_end(
+        self, rule: MD004, config: MD004Config
+    ) -> None:
+        """Fix markers followed by a tab, and markers of empty items that end the line."""
+        content = load_fixture("md004", "tab_and_empty_markers.md")
+        doc = Document(Path("test.md"), content)
+        assert len(rule.check(doc, config)) == 3
+        result = rule.fix(doc, config)
+        assert result is not None
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []
+        assert "  -\tNested item with plus and a tab" in result
+        assert "  -\n    Empty nested item with asterisk" in result
+        assert ">   -\tQuoted nested item with asterisk and a tab" in result
+
     def test_fixable_property(self, rule: MD004) -> None:
         """Rule should report as fixable."""
         assert rule.fixable is True
