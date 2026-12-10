@@ -74,7 +74,7 @@ Some text with <span>inline HTML</span> inside.
     # Matches: <tag>, <tag attr="val">, <tag/>, <tag />
     # Does NOT match: </tag>, autolinks like <https://...> or <mailto:...>
     HTML_TAG_PATTERN = re.compile(
-        r"<\s*([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])\s*[^>]*?>",
+        r"<\s*([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])\s*[^>]*?>",
         re.IGNORECASE,
     )
 

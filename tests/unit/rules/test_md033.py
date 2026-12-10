@@ -228,6 +228,29 @@ Some text.
         assert violations[1].column == 4
         assert "i" in violations[1].message
 
+    def test_hyphenated_element_names(self, rule: MD033, config: MD033Config) -> None:
+        """Element names with hyphens, such as custom elements, are flagged."""
+        content = load_fixture("md033", "hyphenated.md")
+        doc = Document(Path("hyphenated.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "Element <my-tag> is not allowed"),
+            (5, 8, "Element <x-icon> is not allowed"),
+            (5, 42, "Element <ui-card-v2> is not allowed"),
+        ]
+
+    def test_hyphenated_allowed_elements(self, rule: MD033) -> None:
+        """Hyphenated element names can be allowed."""
+        content = load_fixture("md033", "hyphenated.md")
+        doc = Document(Path("hyphenated.md"), content)
+        config = MD033Config(allowed_elements=["My-Tag", "x-icon"])
+
+        violations = rule.check(doc, config)
+
+        assert [v.message for v in violations] == ["Element <ui-card-v2> is not allowed"]
+
     def test_autolinks_not_flagged(self, rule: MD033, config: MD033Config) -> None:
         """Autolinks in angle brackets are not flagged as HTML elements."""
         content = load_fixture("md033", "autolinks.md")
