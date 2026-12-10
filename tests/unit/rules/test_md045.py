@@ -258,3 +258,12 @@ class TestMD045:
 
         assert len(violations) == 1
         assert violations[0].column == 2  # Position of ! after [
+
+    def test_images_in_html_comments(self, rule: MD045, config: MD045Config) -> None:
+        """Images inside HTML comments are ignored, but a "<!--" in a code span opens none."""
+        content = load_fixture("md045", "html_comments.md")
+        doc = Document(Path("html_comments.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(10, 13), (12, 1)]

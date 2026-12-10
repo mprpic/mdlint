@@ -85,6 +85,8 @@ HTML image without alt attribute:
     # Pattern to match aria-hidden="true" attribute
     ARIA_HIDDEN_PATTERN = re.compile(r'\baria-hidden\s*=\s*["\']?true["\']?', re.IGNORECASE)
 
+    HTML_COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
+
     def check(self, document: Document, config: MD045Config) -> list[Violation]:
         """Check for images without alt text."""
         violations: list[Violation] = []
@@ -95,33 +97,55 @@ HTML image without alt attribute:
         # Get inline code span columns per line
         code_span_positions = document.code_span_positions
 
+        comment_positions = self._html_comment_positions(document)
+
         for line_num, line in enumerate(document.lines, start=1):
             # Skip lines in code blocks
             if line_num in code_block_lines:
                 continue
 
-            # Check markdown images
-            violations.extend(
-                self._check_markdown_images(
-                    line, line_num, document, code_span_positions.get(line_num, set())
-                )
+            # Images inside inline code or HTML comments do not render
+            skip_columns = code_span_positions.get(line_num, set()) | comment_positions.get(
+                line_num, set()
             )
+
+            # Check markdown images
+            violations.extend(self._check_markdown_images(line, line_num, document, skip_columns))
 
             # Check HTML img tags
-            violations.extend(
-                self._check_html_images(
-                    line, line_num, document, code_span_positions.get(line_num, set())
-                )
-            )
+            violations.extend(self._check_html_images(line, line_num, document, skip_columns))
 
         return violations
+
+    def _html_comment_positions(self, document: Document) -> dict[int, set[int]]:
+        """Map 1-indexed line numbers to the 1-indexed columns inside HTML comments.
+
+        A ``<!--`` inside a code block or code span is literal text and opens no comment.
+        """
+        positions: dict[int, set[int]] = {}
+        content = document.content
+        pos = 0
+        while match := self.HTML_COMMENT_PATTERN.search(content, pos):
+            line_num = content.count("\n", 0, match.start()) + 1
+            line_start = content.rfind("\n", 0, match.start()) + 1
+            column = match.start() - line_start + 1
+            if line_num in document.code_block_lines or column in document.code_span_positions.get(
+                line_num, set()
+            ):
+                pos = match.start() + 1
+                continue
+            for i, text in enumerate(match.group().split("\n")):
+                start = column if i == 0 else 1
+                positions.setdefault(line_num + i, set()).update(range(start, start + len(text)))
+            pos = match.end()
+        return positions
 
     def _check_markdown_images(
         self,
         line: str,
         line_num: int,
         document: Document,
-        code_columns: set[int],
+        skip_columns: set[int],
     ) -> list[Violation]:
         """Check markdown images for missing alt text."""
         violations: list[Violation] = []
@@ -130,8 +154,7 @@ HTML image without alt attribute:
             alt_text = match.group(1)
             column = match.start() + 1  # 1-indexed
 
-            # Skip if inside inline code
-            if column in code_columns:
+            if column in skip_columns:
                 continue
 
             # Check if alt text is empty or whitespace only
@@ -154,7 +177,7 @@ HTML image without alt attribute:
         line: str,
         line_num: int,
         document: Document,
-        code_columns: set[int],
+        skip_columns: set[int],
     ) -> list[Violation]:
         """Check HTML img tags for missing alt attribute."""
         violations: list[Violation] = []
@@ -163,8 +186,7 @@ HTML image without alt attribute:
             img_tag = match.group(0)
             column = match.start() + 1  # 1-indexed
 
-            # Skip if inside inline code
-            if column in code_columns:
+            if column in skip_columns:
                 continue
 
             # Skip if aria-hidden="true" is present
