@@ -66,6 +66,10 @@ extra_javascript:
   - assets/playground.js
 
 docs_dir: docs
+# The hooks module and its bytecode cache live in docs_dir but are not site content.
+exclude_docs: |
+  /hooks.py
+  __pycache__/
 
 watch:
   - src/mdlint/rules
