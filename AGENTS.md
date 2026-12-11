@@ -94,6 +94,8 @@ Uses `markdown-it-py` for token-based parsing. The `Document` class provides:
   `content.split("\n")` in fixes; `str.splitlines()` would also split at form feeds and Unicode line separators
 - `front_matter`: Extracted YAML/TOML front matter
 - `code_block_lines`: (cached) `set[int]` of 1-indexed line numbers inside fenced/indented code blocks
+- `fence_delimiter_lines`: (cached) `frozenset[int]` of 1-indexed opening and closing fence lines, a subset of
+  `code_block_lines` whose whitespace is not code content
 - `html_block_lines`: (cached) `set[int]` of 1-indexed line numbers inside HTML blocks
 - `code_span_positions`: (cached) `dict[int, set[int]]` mapping line numbers to 1-indexed column positions inside
   inline code spans

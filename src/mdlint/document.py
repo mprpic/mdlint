@@ -12,6 +12,7 @@ from mdit_py_plugins.front_matter import front_matter_plugin
 _BLANK_LINE_PATTERN = re.compile(r"(?:\s|>|<!--(?:(?!-->).)*-->)*")
 _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
+_CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 
 
 def is_blank_line(line: str) -> bool:
@@ -324,6 +325,30 @@ class Document:
                 for line_num in range(token.map[0] + 1, token.map[1] + 1):
                     code_lines.add(line_num)
         return code_lines
+
+    @cached_property
+    def fence_delimiter_lines(self) -> frozenset[int]:
+        """1-indexed opening and closing lines of fenced code blocks.
+
+        They are part of `code_block_lines`, but their whitespace is not code content:
+        CommonMark strips it from the info string and allows it after a closing fence.
+        """
+        lines: set[int] = set()
+        for token in self.tokens:
+            if token.type != "fence" or not token.map:
+                continue
+            lines.add(token.map[0] + 1)
+            # An unclosed fence's map ends at its last content line instead
+            last = token.map[1]
+            line = self.get_line(last) or ""
+            match = _CLOSING_FENCE_PATTERN.fullmatch(line[len(self.container_prefix(last)) :])
+            if (
+                match
+                and match.group(1)[0] == token.markup[0]
+                and len(match.group(1)) >= len(token.markup)
+            ):
+                lines.add(last)
+        return frozenset(lines)
 
     @cached_property
     def html_block_lines(self) -> set[int]:

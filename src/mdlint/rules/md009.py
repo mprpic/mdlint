@@ -1,11 +1,8 @@
-import re
 from dataclasses import dataclass, field
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
-
-CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 
 
 @dataclass
@@ -72,30 +69,6 @@ class MD009(Rule[MD009Config]):
             and not stripped[-1].isspace()
         )
 
-    @staticmethod
-    def _fence_delimiter_lines(document: Document) -> set[int]:
-        """1-indexed opening and closing lines of fenced code blocks.
-
-        Their trailing whitespace is not code content: CommonMark strips it from the info
-        string and allows it after a closing fence.
-        """
-        lines: set[int] = set()
-        for token in document.tokens:
-            if token.type != "fence" or not token.map:
-                continue
-            lines.add(token.map[0] + 1)
-            # An unclosed fence's map ends at its last content line instead
-            last = token.map[1]
-            line = document.get_line(last) or ""
-            match = CLOSING_FENCE_PATTERN.fullmatch(line[len(document.container_prefix(last)) :])
-            if (
-                match
-                and match.group(1)[0] == token.markup[0]
-                and len(match.group(1)) >= len(token.markup)
-            ):
-                lines.add(last)
-        return lines
-
     def _get_violating_lines(
         self, document: Document, config: MD009Config
     ) -> list[tuple[int, str, int]]:
@@ -105,7 +78,7 @@ class MD009(Rule[MD009Config]):
         code_block_lines: set[int] = set()
         code_span_positions: dict[int, set[int]] = {}
         if not config.code_blocks:
-            code_block_lines = document.code_block_lines - self._fence_delimiter_lines(document)
+            code_block_lines = document.code_block_lines - document.fence_delimiter_lines
             code_span_positions = document.code_span_positions
         front_matter_lines = document.front_matter_lines
 

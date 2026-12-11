@@ -74,6 +74,21 @@ class TestMD010:
         assert len(violations) == 1
         assert violations[0].rule_id == "MD010"
 
+    def test_fence_delimiter_lines_checked(self, rule: MD010, config: MD010Config) -> None:
+        """Tabs on opening and closing fence lines are not code content and are reported."""
+        content = load_fixture("md010", "fence_delimiter_lines.md")
+        doc = Document(Path("fence_delimiter_lines.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            (3, 4),
+            (5, 4),
+            (7, 12),
+            (11, 6),
+            (13, 6),
+        ]
+
     def test_column_position_reported(self, rule: MD010, config: MD010Config) -> None:
         """Tab position is correctly reported as column number."""
         content = "Text\twith tab"
@@ -226,6 +241,18 @@ class TestMD010Fix:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result is None
+
+    def test_fix_fence_delimiter_lines(self, rule: MD010, config: MD010Config) -> None:
+        """Fix expands tabs on fence lines and leaves the code inside alone."""
+        content = load_fixture("md010", "fence_delimiter_lines.md")
+        result = _fix_twice(rule, config, content)
+        lines = result.split("\n")
+        assert lines[2] == "``` js"
+        assert lines[4] == "```"
+        assert lines[6] == "~~~~ python"
+        assert lines[10] == "> ```   sh"
+        assert lines[12] == "> ```"
+        assert lines[16] == "\there"
 
     def test_fix_inline_code_tabs_when_configured(self, rule: MD010) -> None:
         """Fix replaces tabs in inline code spans when code_blocks=True."""

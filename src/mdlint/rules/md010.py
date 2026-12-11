@@ -58,7 +58,7 @@ class MD010(Rule[MD010Config]):
         code_block_lines: set[int] = set()
         code_span_positions: dict[int, set[int]] = {}
         if not config.code_blocks:
-            code_block_lines = document.code_block_lines
+            code_block_lines = document.code_block_lines - document.fence_delimiter_lines
             code_span_positions = document.code_span_positions
         front_matter_lines = document.front_matter_lines
 
