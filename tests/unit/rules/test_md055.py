@@ -273,6 +273,45 @@ Cell 3    | Cell 4
 
         assert len(violations) == 0
 
+    def test_container_prefix_table(self, rule: MD055, config: MD055Config) -> None:
+        """List markers and blockquote markers in front of rows are not taken for content."""
+        content = load_fixture("md055", "container_prefix.md")
+        doc = Document(Path("container_prefix.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (5, "Missing trailing pipe"),
+            (9, "Missing leading pipe"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("style", "remaining"),
+        [
+            ("consistent", []),
+            ("leading_and_trailing", []),
+            ("leading_only", []),
+            # Without its leading pipe, a row that starts a list item would be parsed as a
+            # table outside the list, so fix() leaves that pipe in place.
+            ("trailing_only", [3, 7]),
+            ("no_leading_or_trailing", [3, 7]),
+        ],
+    )
+    def test_fix_container_prefix_table(
+        self, rule: MD055, style: MD055Config.PipeStyle, remaining: list[int]
+    ) -> None:
+        """Fixing rows in list items and blockquotes keeps their prefixes and the rendering."""
+        config = MD055Config(style=style)
+        content = load_fixture("md055", "container_prefix.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        assert Document.render_html(result) == Document.render_html(content)
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [(v.line, v.message) for v in violations] == [
+            (line, "Unexpected leading pipe") for line in remaining
+        ]
+
     def test_row_without_pipes(self, rule: MD055, config: MD055Config) -> None:
         """Text right after a table is a row and is checked like any other."""
         content = load_fixture("md055", "pipeless_row.md")

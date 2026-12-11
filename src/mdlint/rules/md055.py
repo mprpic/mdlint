@@ -1,3 +1,4 @@
+import itertools
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -103,7 +104,7 @@ Another table with the same style:
             if line_content is None:
                 continue
 
-            has_leading, has_trailing = self._check_pipe_style(line_content)
+            has_leading, has_trailing = self._check_pipe_style(document, line_num)
 
             if has_leading != expected_leading:
                 if expected_leading:
@@ -153,19 +154,28 @@ Another table with the same style:
 
         lines = document.content.split("\n")
         changed = False
+        # markdown-it tries a table before a list item, so the first row of a table that opens
+        # a list item would, without its leading pipe, turn the list marker into a cell of a
+        # table outside the list.
+        list_item_starts = {
+            table.map[0] + 1
+            for item, table in itertools.pairwise(document.tokens)
+            if item.type == "list_item_open" and table.type == "table_open" and table.map
+        }
 
         for line_num in table_rows:
             line = lines[line_num - 1]
-            has_leading, has_trailing = self._check_pipe_style(line)
+            has_leading, has_trailing = self._check_pipe_style(document, line_num)
 
             if has_leading == expected_leading and has_trailing == expected_trailing:
                 continue
 
-            prefix, content = self._split_blockquote_prefix(line)
+            prefix = document.container_prefix(line_num)
+            content = line[len(prefix) :]
 
             if not has_leading and expected_leading:
                 content = "| " + content.lstrip()
-            elif has_leading and not expected_leading:
+            elif has_leading and not expected_leading and line_num not in list_item_starts:
                 content = content.lstrip()
                 if content.startswith("|"):
                     content = content[1:].lstrip() if len(content) > 1 else ""
@@ -177,8 +187,9 @@ Another table with the same style:
                 if content.endswith("|"):
                     content = content[:-1].rstrip()
 
-            lines[line_num - 1] = prefix + content
-            changed = True
+            if prefix + content != line:
+                lines[line_num - 1] = prefix + content
+                changed = True
 
         return "\n".join(lines) if changed else None
 
@@ -204,33 +215,9 @@ Another table with the same style:
         if style == "no_leading_or_trailing":
             return False, False
         # "consistent" — derive from first row
-        first_line = document.get_line(table_rows[0])
-        if first_line is None:
+        if document.get_line(table_rows[0]) is None:
             return None, None
-        return self._check_pipe_style(first_line)
-
-    @staticmethod
-    def _split_blockquote_prefix(line: str) -> tuple[str, str]:
-        """Split a line into its blockquote prefix and remaining content.
-
-        Returns:
-            Tuple of (prefix, content) where prefix includes blockquote
-            markers and their trailing whitespace.
-        """
-        i = 0
-        # Skip leading whitespace
-        while i < len(line) and line[i] == " ":
-            i += 1
-        # Consume blockquote markers
-        bq_start = i
-        while i < len(line) and line[i] == ">":
-            i += 1
-            # Skip space after >
-            if i < len(line) and line[i] == " ":
-                i += 1
-        if i == bq_start:
-            return ("", line)
-        return (line[:i], line[i:])
+        return self._check_pipe_style(document, table_rows[0])
 
     @staticmethod
     def _get_table_rows(document: Document) -> list[int]:
@@ -252,20 +239,18 @@ Another table with the same style:
         return table_rows
 
     @staticmethod
-    def _check_pipe_style(line: str) -> tuple[bool, bool]:
+    def _check_pipe_style(document: Document, line_num: int) -> tuple[bool, bool]:
         """Check if a line has leading and trailing pipes.
 
-        Strips blockquote markers (``>``) before checking so that tables
-        inside blockquotes are handled correctly.
-
-        Args:
-            line: The line content to check.
+        Skips the line's container prefix (blockquote markers and list item markers or
+        indentation) so that tables inside blockquotes and list items are measured by
+        their own pipes, not by the ``>`` or ``-`` in front of them.
 
         Returns:
             Tuple of (has_leading_pipe, has_trailing_pipe).
         """
-        _, content = MD055._split_blockquote_prefix(line)
-        stripped = content.strip()
+        line = document.get_line(line_num) or ""
+        stripped = line[len(document.container_prefix(line_num)) :].strip()
         has_leading = stripped.startswith("|")
         has_trailing = stripped.endswith("|")
         return has_leading, has_trailing
