@@ -164,6 +164,12 @@ class MD030(Rule[MD030Config]):
                 if not list_stack:
                     continue
 
+                # An item that opens with an indented code block has its content one space
+                # after the marker; the remaining spaces indent the code and are not spacing.
+                first_child = document.tokens[token_index + 1]
+                if first_child.type == "code_block" and first_child.map[0] == token.map[0]:
+                    continue
+
                 list_type, is_multi = list_stack[-1]
                 line_content = document.get_line(line_num)
 

@@ -309,3 +309,31 @@ class TestMD030:
         assert result is not None
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_indented_code_item(self, rule: MD030, config: MD030Config) -> None:
+        """Spaces before an item's indented code block are code indentation, not spacing."""
+        content = load_fixture("md030", "indented_code_item.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [11, 15]
+
+    def test_indented_code_item_custom_spacing(self, rule: MD030) -> None:
+        """Custom spacing still applies to ordinary items next to indented code items."""
+        content = load_fixture("md030", "indented_code_item.md")
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, MD030Config(ul_single=2, ol_single=2)) == []
+
+    def test_fix_indented_code_item(self, rule: MD030, config: MD030Config) -> None:
+        """Fix leaves indented code items alone and fixes the ordinary items."""
+        content = load_fixture("md030", "indented_code_item.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        assert "-      code in a bullet item" in result
+        assert "1.      code in an ordered item" in result
+        assert "> -      code in a quoted item" in result
+        assert "- bullet item" in result
+        assert "1. ordered item" in result
