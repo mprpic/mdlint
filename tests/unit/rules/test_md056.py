@@ -113,14 +113,40 @@ class TestMD056:
 
         assert len(violations) == 0
 
-    def test_non_table_line_in_token_map(self, rule: MD056, config: MD056Config) -> None:
-        """Non-table line included in table token map should not be flagged."""
+    def test_text_after_table_is_a_row(self, rule: MD056, config: MD056Config) -> None:
+        """Text right after a table renders as a one-cell row, so it is flagged."""
         content = load_fixture("md056", "non_table_trailing.md")
         doc = Document(Path("non_table_trailing.md"), content)
 
         violations = rule.check(doc, config)
 
-        assert len(violations) == 0
+        assert len(violations) == 1
+        assert violations[0].line == 5
+        assert "Expected 3, found 1" in violations[0].message
+
+    def test_row_without_pipes(self, rule: MD056, config: MD056Config) -> None:
+        """A row without pipes is counted, also in a one-column table in a quote."""
+        content = load_fixture("md056", "pipeless_row.md")
+        doc = Document(Path("pipeless_row.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 6
+        assert "Too few cells" in violations[0].message
+        assert "Expected 2, found 1" in violations[0].message
+
+    def test_data_rows_of_dashes(self, rule: MD056, config: MD056Config) -> None:
+        """Data rows made only of dashes are not taken for the delimiter row."""
+        content = load_fixture("md056", "dash_rows.md")
+        doc = Document(Path("dash_rows.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (6, "Too many cells, extra data will be missing. Expected 2, found 3"),
+            (7, "Too few cells, row will be missing data. Expected 2, found 1"),
+        ]
 
     def test_header_only_table(self, rule: MD056, config: MD056Config) -> None:
         """Table with only header and delimiter rows."""

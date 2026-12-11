@@ -273,6 +273,40 @@ Cell 3    | Cell 4
 
         assert len(violations) == 0
 
+    def test_row_without_pipes(self, rule: MD055, config: MD055Config) -> None:
+        """Text right after a table is a row and is checked like any other."""
+        content = load_fixture("md055", "pipeless_row.md")
+        doc = Document(Path("pipeless_row.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (6, "Missing leading pipe"),
+            (6, "Missing trailing pipe"),
+            (10, "Missing leading pipe"),
+            (10, "Missing trailing pipe"),
+        ]
+
+    @pytest.mark.parametrize(
+        "style",
+        [
+            "consistent",
+            "leading_and_trailing",
+            "leading_only",
+            "trailing_only",
+            "no_leading_or_trailing",
+        ],
+    )
+    def test_fix_row_without_pipes(self, rule: MD055, style: MD055Config.PipeStyle) -> None:
+        """Fixing a row without pipes keeps the rendered table."""
+        config = MD055Config(style=style)
+        content = load_fixture("md055", "pipeless_row.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        assert Document.render_html(result) == Document.render_html(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
     def test_fix_corrects_invalid(self, rule: MD055, config: MD055Config) -> None:
         """Fixing invalid content produces valid output."""
         content = load_fixture("md055", "invalid.md")

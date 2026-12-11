@@ -236,6 +236,9 @@ Another table with the same style:
     def _get_table_rows(document: Document) -> list[int]:
         """Get line numbers of all table rows (including delimiter rows).
 
+        Every line in a table's map is a row, including text without any pipe that
+        directly follows the table, which GFM folds into it as a row.
+
         Returns:
             List of 1-indexed line numbers for all table rows.
         """
@@ -243,14 +246,8 @@ Another table with the same style:
 
         for token in document.tokens:
             if token.type == "table_open" and token.map:
-                # table.map gives us [start_line, end_line] (0-indexed)
-                start_line = token.map[0] + 1  # Convert to 1-indexed
-                end_line = token.map[1]  # End line is exclusive
-
-                for line_num in range(start_line, end_line + 1):
-                    line_content = document.get_line(line_num)
-                    if line_content is not None and "|" in line_content:
-                        table_rows.append(line_num)
+                # table.map is [start, end), 0-indexed, so this yields 1-indexed lines
+                table_rows.extend(range(token.map[0] + 1, token.map[1] + 1))
 
         return table_rows
 

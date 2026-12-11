@@ -24,7 +24,9 @@ class MD056(Rule[MD056Config]):
         "have the same number of cells in every row. Each row should have the "
         "same number of cells as the header row. Note that a table's header row "
         "and its delimiter row must have the same number of cells or it will not "
-        "be recognized as a table (per the GFM specification)."
+        "be recognized as a table (per the GFM specification). Text immediately "
+        "following a table (i.e., not separated by an empty line) is also part of "
+        "the table, as a row with a single cell, and may trigger this rule."
     )
 
     rationale = (
@@ -69,14 +71,15 @@ class MD056(Rule[MD056Config]):
         cells = pattern.split(stripped)
         return len(cells)
 
-    @staticmethod
-    def _is_delimiter_row(line: str) -> bool:
-        """Check if a line is a table delimiter row."""
-        return all(c in "-:| " for c in line.strip())
-
     def check(self, document: Document, config: MD056Config) -> list[Violation]:
         """Check for table column count violations."""
         violations: list[Violation] = []
+
+        # Rows are the lines the parser made a tr of: text without a pipe right after a
+        # table is a one-cell row, and a data row of only dashes is not the delimiter row.
+        row_lines = {
+            token.map[0] + 1 for token in document.tokens if token.type == "tr_open" and token.map
+        }
 
         for token in document.tokens:
             if token.type == "table_open" and token.map:
@@ -85,16 +88,11 @@ class MD056(Rule[MD056Config]):
 
                 for line_num in range(table_start + 1, table_end + 1):
                     line = document.get_line(line_num)
-                    if not line:
+                    if line is None or line_num not in row_lines:
                         continue
 
-                    if self._is_delimiter_row(line):
-                        continue
-
-                    if not self._UNESCAPED_PIPE.search(line):
-                        continue
-
-                    actual_count = self._count_cells(line, self._UNESCAPED_PIPE)
+                    content = line[len(document.container_prefix(line_num)) :]
+                    actual_count = self._count_cells(content, self._UNESCAPED_PIPE)
 
                     if expected_count is None:
                         expected_count = actual_count
