@@ -172,6 +172,42 @@ class TestMD026:
         ]
         assert "':'" in violations[2].message
 
+    def test_shortcode_after_word(self, rule: MD026, config: MD026Config) -> None:
+        """A shortcode right after a word is not punctuation; a bare colon or ratio is."""
+        content = load_fixture("md026", "shortcode_after_word.md")
+        doc = Document(Path("shortcode_after_word.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(7, 20), (9, 11), (11, 18)]
+        assert "'.'" in violations[0].message
+
+    @pytest.mark.parametrize(
+        ("punctuation", "lines"),
+        [(".", [7]), (":", [9, 11])],
+    )
+    def test_shortcode_after_word_custom_punctuation(
+        self, rule: MD026, punctuation: str, lines: list[int]
+    ) -> None:
+        """A configured punctuation set still exempts shortcodes after a word."""
+        content = load_fixture("md026", "shortcode_after_word.md")
+        doc = Document(Path("shortcode_after_word.md"), content)
+
+        violations = rule.check(doc, MD026Config(punctuation=punctuation))
+
+        assert [v.line for v in violations] == lines
+
+    def test_fix_shortcode_after_word(self, rule: MD026, config: MD026Config) -> None:
+        """Fix keeps the closing colon of a shortcode right after a word."""
+        content = load_fixture("md026", "shortcode_after_word.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == (
+            "# Heading:rocket:\n\n## Launch v2:tada:\n\n### Score:100:\n\n"
+            "#### Heading:smile:\n\n##### Note\n\n###### Ratio 16:9\n"
+        )
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
     def test_setext_multiline_checks_last_line(self, rule: MD026, config: MD026Config) -> None:
         """Only the last text line of a setext heading ends the heading."""
         content = load_fixture("md026", "setext_multiline.md")

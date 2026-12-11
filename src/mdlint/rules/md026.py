@@ -32,7 +32,9 @@ class MD026(Rule[MD026Config]):
     ATX_OPENING_RE = re.compile(r"[ \t]*#{1,6}")
     CLOSING_ATX_RE = re.compile(r"\s+#+\s*$")
     HTML_ENTITY_RE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);$")
-    EMOJI_SHORTCODE_RE = re.compile(r"(?:^|\s):[\w+-]+:$")
+    # GFM renders a shortcode even right after a word (`Heading:rocket:`), but digits after a
+    # digit are a time or ratio (`10:30:`), whose last colon is real punctuation.
+    EMOJI_SHORTCODE_RE = re.compile(r"(?:(?<!\d)|(?!:\d+:$)):[\w+-]+:$")
 
     description = (
         "This rule checks that headings do not end with punctuation characters. "
