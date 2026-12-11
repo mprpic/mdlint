@@ -230,3 +230,25 @@ class TestMD021:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result == "# Heading #######\n\n## Heading ##########\n\n### Heading #######\n"
+
+    def test_headings_in_containers(self, rule: MD021, config: MD021Config) -> None:
+        """Headings inside blockquotes and list items, nested either way, are checked."""
+        content = load_fixture("md021", "containers.md")
+        doc = Document(Path("containers.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [3, 5, 7, 9, 11, 15, 17]
+        assert violations[2].message == "Multiple spaces after opening hashes on closed ATX heading"
+        assert (
+            violations[3].message == "Multiple spaces before closing hashes on closed ATX heading"
+        )
+
+    def test_fix_headings_in_containers(self, rule: MD021, config: MD021Config) -> None:
+        """Fix keeps blockquote markers and list item markers in front of the heading."""
+        content = load_fixture("md021", "containers.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == load_fixture("md021", "containers_fixed.md")
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []

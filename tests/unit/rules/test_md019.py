@@ -149,3 +149,21 @@ class TestMD019:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result is None
+
+    def test_headings_in_containers(self, rule: MD019, config: MD019Config) -> None:
+        """Headings inside blockquotes and list items, nested either way, are checked."""
+        content = load_fixture("md019", "containers.md")
+        doc = Document(Path("containers.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [3, 5, 7, 9, 11, 15, 17]
+
+    def test_fix_headings_in_containers(self, rule: MD019, config: MD019Config) -> None:
+        """Fix keeps blockquote markers and list item markers in front of the heading."""
+        content = load_fixture("md019", "containers.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == load_fixture("md019", "containers_fixed.md")
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []

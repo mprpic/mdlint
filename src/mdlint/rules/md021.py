@@ -52,17 +52,15 @@ Closed ATX headings with multiple spaces inside hashes.
 """
 
     # Pattern to match closed ATX headings with potential multiple spaces
-    # Matches lines starting with 1-6 hashes, spaces, content, spaces, and ending with hashes;
+    # Matches lines starting with 1-6 hashes (after any container prefix and up to three
+    # spaces of indentation), spaces, content, spaces, and ending with hashes;
     # CommonMark puts no limit on the length of the closing sequence
-    CLOSED_ATX_PATTERN = re.compile(r"^(#{1,6})([ \t]+)(.+?)([ \t]+)(#+)\s*$")
-
-    # Pattern to strip blockquote prefixes from lines
-    BLOCKQUOTE_PREFIX = re.compile(r"^(\s*>\s*)+")
+    CLOSED_ATX_PATTERN = re.compile(r"^( *#{1,6})([ \t]+)(.+?)([ \t]+)(#+)\s*$")
 
     def _find_multiple_space_lines(
         self, document: Document
     ) -> list[tuple[int, str, str, re.Match[str]]]:
-        """Return (line_num, raw_line, bq_prefix, match) for headings with multiple spaces."""
+        """Return (line_num, raw_line, prefix, match) for headings with multiple spaces."""
         results: list[tuple[int, str, str, re.Match[str]]] = []
 
         for token in document.tokens:
@@ -79,9 +77,8 @@ Closed ATX headings with multiple spaces inside hashes.
             if not raw_line:
                 continue
 
-            # Strip blockquote prefix before matching
-            bq_match = self.BLOCKQUOTE_PREFIX.match(raw_line)
-            prefix = bq_match.group(0) if bq_match else ""
+            # Skip blockquote markers and list item markers/indentation before matching
+            prefix = document.container_prefix(line_num)
             stripped = raw_line[len(prefix) :]
 
             match = self.CLOSED_ATX_PATTERN.match(stripped)

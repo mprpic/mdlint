@@ -50,12 +50,15 @@ Headings with single space after hash.
 Headings with multiple spaces after hash.
 """
 
-    # Pattern to match ATX heading with multiple spaces after hash
-    MULTIPLE_SPACES_PATTERN = re.compile(r"^(#{1,6})\s{2,}")
+    # Pattern to match ATX heading (after any container prefix and up to three spaces of
+    # indentation) with multiple spaces after hash
+    MULTIPLE_SPACES_PATTERN = re.compile(r"^( *#{1,6})\s{2,}")
 
-    def _find_multiple_space_lines(self, document: Document) -> list[tuple[int, re.Match[str]]]:
-        """Return list of (line_num, match) for headings with multiple spaces after hash."""
-        results: list[tuple[int, re.Match[str]]] = []
+    def _find_multiple_space_lines(
+        self, document: Document
+    ) -> list[tuple[int, str, re.Match[str]]]:
+        """Return (line_num, container_prefix, match) for headings with multiple spaces."""
+        results: list[tuple[int, str, re.Match[str]]] = []
 
         for token in document.tokens:
             if token.type != "heading_open":
@@ -69,9 +72,11 @@ Headings with multiple spaces after hash.
             raw_line = document.get_line(line)
 
             if raw_line:
-                match = self.MULTIPLE_SPACES_PATTERN.match(raw_line)
+                # Skip blockquote markers and list item markers/indentation
+                prefix = document.container_prefix(line)
+                match = self.MULTIPLE_SPACES_PATTERN.match(raw_line[len(prefix) :])
                 if match:
-                    results.append((line, match))
+                    results.append((line, prefix, match))
 
         return results
 
@@ -79,7 +84,7 @@ Headings with multiple spaces after hash.
         """Check for multiple spaces after hash in ATX headings."""
         violations: list[Violation] = []
 
-        for line_num, _ in self._find_multiple_space_lines(document):
+        for line_num, _, _ in self._find_multiple_space_lines(document):
             violations.append(
                 Violation(
                     line=line_num,
@@ -100,9 +105,9 @@ Headings with multiple spaces after hash.
             return None
 
         lines = document.content.split("\n")
-        for line_num, match in matching_lines:
+        for line_num, prefix, match in matching_lines:
             hashes = match.group(1)
-            rest = lines[line_num - 1][match.end() :]
-            lines[line_num - 1] = hashes + " " + rest
+            rest = lines[line_num - 1][len(prefix) + match.end() :]
+            lines[line_num - 1] = prefix + hashes + " " + rest
 
         return "\n".join(lines)
