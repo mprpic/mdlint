@@ -52,9 +52,10 @@ Missing spaces inside hashes on closed ATX style headings.
 """
 
     # Pattern to match closed ATX headings with potential missing spaces
-    # Matches lines starting with 1-6 hashes, content, and ending with hashes
+    # Matches lines starting with 1-6 hashes, content, and ending with hashes;
+    # CommonMark puts no limit on the length of the closing sequence
     CLOSED_ATX_PATTERN = re.compile(
-        r"^(#{1,6})([ \t]?)([^#\s]|[^#\s].*?[^#\s\\]|[^#\s\\])([ \t]?)(#{1,6})\s*$"
+        r"^(#{1,6})([ \t]?)([^#\s]|[^#\s].*?[^#\s\\]|[^#\s\\])([ \t]?)(#+)\s*$"
     )
 
     # Pattern to strip blockquote prefixes from lines
