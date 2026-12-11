@@ -72,9 +72,10 @@ Some text with <span>inline HTML</span> inside.
 
     # Pattern to match opening HTML tags (not closing tags)
     # Matches: <tag>, <tag attr="val">, <tag/>, <tag />
-    # Does NOT match: </tag>, autolinks like <https://...> or <mailto:...>
+    # Does NOT match: </tag>, autolinks like <https://...> or <mailto:...>, or
+    # text like <a/b> (a "/" after the name must end the tag, as in CommonMark)
     HTML_TAG_PATTERN = re.compile(
-        r"<\s*([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])\s*[^>]*?>",
+        r"<\s*([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)\s*[^>]*?>",
         re.IGNORECASE,
     )
 

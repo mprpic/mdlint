@@ -251,6 +251,26 @@ Some text.
 
         assert [v.message for v in violations] == ["Element <ui-card-v2> is not allowed"]
 
+    def test_slash_after_name_not_a_tag(self, rule: MD033, config: MD033Config) -> None:
+        """A "/" after the name that does not end the tag makes it text, not HTML."""
+        content = load_fixture("md033", "slash_after_name.md")
+        doc = Document(Path("slash_after_name.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (5, 14, "Element <br> is not allowed"),
+            (5, 24, "Element <img> is not allowed"),
+        ]
+
+    def test_slash_after_name_allowed_elements(self, rule: MD033) -> None:
+        """Self-closing tags still match the allowed elements."""
+        content = load_fixture("md033", "slash_after_name.md")
+        doc = Document(Path("slash_after_name.md"), content)
+        config = MD033Config(allowed_elements=["br", "img"])
+
+        assert rule.check(doc, config) == []
+
     def test_autolinks_not_flagged(self, rule: MD033, config: MD033Config) -> None:
         """Autolinks in angle brackets are not flagged as HTML elements."""
         content = load_fixture("md033", "autolinks.md")
