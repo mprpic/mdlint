@@ -326,3 +326,26 @@ class TestMD039:
         assert result is not None
         assert rule.check(Document(Path("test.md"), result), config) == []
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_escaped_characters_in_link_text(self, rule: MD039, config: MD039Config) -> None:
+        """Links whose text contains backslash escapes are checked and fixed with escapes kept."""
+        content = load_fixture("md039", "escaped_text.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+        result = rule.fix(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "Link text has trailing space(s)"),
+            (5, 5, "Link text has leading space(s)"),
+            (5, 39, "Link text has trailing space(s)"),
+            (9, 1, "Link text has leading space(s)"),
+            (9, 1, "Link text has trailing space(s)"),
+        ]
+        assert result is not None
+        lines = result.splitlines()
+        assert lines[2] == r"[\*foo\*](https://example.com/)"
+        assert lines[4] == r"See [a\_b](https://example.com/) and [\[note\]][ref]."
+        assert lines[6] == r"Plain [\*bar\*](https://example.com/) has no spaces."
+        assert lines[8] == r"[\#tag\!]"
+        assert rule.fix(Document(Path("test.md"), result), config) is None

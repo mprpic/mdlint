@@ -1,3 +1,5 @@
+import re
+import string
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -58,8 +60,9 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
     def _find_spaced_links(self, document: Document) -> Iterator[tuple[int, int, str, bool, bool]]:
         """Find links with leading/trailing spaces in link text.
 
-        Yields tuples of (line_num, column, raw_text, has_leading, has_trailing)
-        for each link with spacing issues.
+        Yields tuples of (line_num, column, source_text, has_leading, has_trailing)
+        for each link with spacing issues, where source_text is the link text as
+        written in the source, backslash escapes included.
         """
         for token in document.tokens:
             if token.type != "inline" or not token.children or not token.map:
@@ -106,26 +109,25 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
                         i += 1
 
                     raw_text = "".join(raw_parts)
-                    target = "[" + raw_text + "]"
-                    idx = source.find(target, search_offset)
-                    while idx >= 0 and not self._is_link_at(
-                        document, source, idx, raw_text, source_lines
-                    ):
-                        idx = source.find(target, idx + 1)
+                    target = self._source_pattern(raw_text)
+                    match = target.search(source, search_offset)
+                    while match and not self._is_link_at(document, source, match, source_lines):
+                        match = target.search(source, match.start() + 1)
 
-                    if idx < 0:
+                    if not match:
                         i += 1
                         continue
 
+                    idx = match.start()
                     line_num, column = self._source_idx_to_position(idx, source_lines)
-                    search_offset = idx + len(target)
+                    search_offset = match.end()
 
                     if raw_text:
                         has_leading = raw_text != raw_text.lstrip(" ")
                         has_trailing = raw_text != raw_text.rstrip(" ")
 
                         if has_leading or has_trailing:
-                            yield line_num, column, raw_text, has_leading, has_trailing
+                            yield line_num, column, match[1], has_leading, has_trailing
 
                 i += 1
 
@@ -170,9 +172,9 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
             line_starts.append(line_starts[-1] + len(line) + 1)
 
         edits: list[tuple[int, str, str]] = []
-        for line_num, column, raw_text, _, _ in self._find_spaced_links(document):
+        for line_num, column, source_text, _, _ in self._find_spaced_links(document):
             start = line_starts[line_num - 1] + column - 1
-            edits.append((start, "[" + raw_text + "]", "[" + raw_text.strip() + "]"))
+            edits.append((start, "[" + source_text + "]", "[" + source_text.strip() + "]"))
 
         changed = False
         for start, old, new in sorted(edits, reverse=True):
@@ -185,18 +187,31 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
         return content if changed else None
 
     @staticmethod
+    def _source_pattern(raw_text: str) -> re.Pattern[str]:
+        """Pattern matching ``[raw_text]`` as it may be written in the source.
+
+        The parser resolves backslash escapes in link text, so ``\\*foo\\*`` arrives as
+        ``*foo*``; any ASCII punctuation character may therefore have been escaped.
+        """
+        parts = [
+            "\\\\?" + re.escape(char) if char in string.punctuation else re.escape(char)
+            for char in raw_text
+        ]
+        return re.compile(r"\[(" + "".join(parts) + r")\]")
+
+    @staticmethod
     def _is_link_at(
         document: Document,
         source: str,
-        idx: int,
-        raw_text: str,
+        match: re.Match[str],
         source_lines: list[tuple[int, str]],
     ) -> bool:
-        """Whether the bracketed text at ``idx`` is the link itself.
+        """Whether the bracketed text ``match`` found is the link itself.
 
         The same bracketed text can appear earlier as plain text, in a code span, escaped or
         as an image, and editing that occurrence instead would leave the link unfixed.
         """
+        idx = match.start()
         if idx > 0 and source[idx - 1] == "!":
             return False
         backslashes = idx - len(source[:idx].rstrip("\\"))
@@ -205,11 +220,11 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
         line_num, column = MD039._source_idx_to_position(idx, source_lines)
         if column in document.code_span_positions.get(line_num, set()):
             return False
-        following = source[idx + len(raw_text) + 2 : idx + len(raw_text) + 3]
+        following = source[match.end() : match.end() + 1]
         if following in ("(", "["):
             return True
         # Shortcut reference link: only a link when its label is defined.
-        return normalize_reference_label(raw_text) in document.reference_definitions
+        return normalize_reference_label(match[1]) in document.reference_definitions
 
     @staticmethod
     def _source_idx_to_position(idx: int, source_lines: list[tuple[int, str]]) -> tuple[int, int]:
