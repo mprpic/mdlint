@@ -54,6 +54,11 @@ Headings with multiple spaces after hash.
     # indentation) with multiple spaces after hash
     MULTIPLE_SPACES_PATTERN = re.compile(r"^( *#{1,6})\s{2,}")
 
+    # CommonMark closing sequence, searched for after the opening hashes: hashes preceded by a
+    # space or tab and followed only by spaces or tabs. Closed headings, including ones whose
+    # only content is the closing sequence, are left to MD021.
+    CLOSING_SEQUENCE_PATTERN = re.compile(r"[ \t]#+[ \t]*$")
+
     def _find_multiple_space_lines(
         self, document: Document
     ) -> list[tuple[int, str, re.Match[str]]]:
@@ -74,8 +79,9 @@ Headings with multiple spaces after hash.
             if raw_line:
                 # Skip blockquote markers and list item markers/indentation
                 prefix = document.container_prefix(line)
-                match = self.MULTIPLE_SPACES_PATTERN.match(raw_line[len(prefix) :])
-                if match:
+                stripped = raw_line[len(prefix) :]
+                match = self.MULTIPLE_SPACES_PATTERN.match(stripped)
+                if match and not self.CLOSING_SEQUENCE_PATTERN.search(stripped[match.end(1) :]):
                     results.append((line, prefix, match))
 
         return results

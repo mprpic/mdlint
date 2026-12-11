@@ -167,3 +167,29 @@ class TestMD019:
         assert result == load_fixture("md019", "containers_fixed.md")
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_closed_headings_ignored(self, rule: MD019, config: MD019Config) -> None:
+        """Closed ATX headings are left to MD021; hashes that do not close stay open."""
+        content = load_fixture("md019", "closed.md")
+        doc = Document(Path("closed.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [15, 17, 19, 21]
+
+    def test_fix_leaves_closed_headings(self, rule: MD019, config: MD019Config) -> None:
+        """Fix does not touch closed ATX headings."""
+        content = load_fixture("md019", "closed.md")
+        doc = Document(Path("closed.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        lines = result.split("\n")
+        assert lines[:13] == content.split("\n")[:13]
+        assert lines[14:21:2] == [
+            "# Hash inside text #not-closing",
+            "# Escaped hash \\#",
+            "# No space before hash#",
+            "# Open",
+        ]
+        fixed_doc = Document(Path("closed.md"), result)
+        assert rule.check(fixed_doc, config) == []
