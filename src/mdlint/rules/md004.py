@@ -156,8 +156,11 @@ class MD004(Rule[MD004Config]):
         """Fix list marker style violations by replacing markers with the expected style."""
         style = config.style
 
-        # Collect list item info: (line_0indexed, current_marker, nesting_level)
-        items: list[tuple[int, str, int]] = []
+        # Collect list item info: (line_0indexed, marker_index_on_line, current_marker,
+        # nesting_level). Nested items can start on their parent's line (`- + b`); items
+        # starting on one line appear left to right, so the index picks this item's marker.
+        items: list[tuple[int, int, str, int]] = []
+        items_on_line: dict[int, int] = {}
         current_level = 0
 
         for token in document.tokens:
@@ -165,9 +168,12 @@ class MD004(Rule[MD004Config]):
                 current_level += 1
             elif token.type == "bullet_list_close":
                 current_level = max(0, current_level - 1)
-            elif token.type == "list_item_open" and token.markup in self.MARKER_TO_STYLE:
+            elif token.type == "list_item_open":
                 line_0 = token.map[0] if token.map else 0
-                items.append((line_0, token.markup, current_level))
+                index = items_on_line.get(line_0, 0)
+                items_on_line[line_0] = index + 1
+                if token.markup in self.MARKER_TO_STYLE:
+                    items.append((line_0, index, token.markup, current_level))
 
         if not items:
             return None
@@ -176,18 +182,18 @@ class MD004(Rule[MD004Config]):
         level_styles: dict[int, str] = {}
         expected_style: str | None = None
         if style == "sublist":
-            for _, marker, level in items:
+            for _, _, marker, level in items:
                 if level not in level_styles:
                     level_styles[level] = self.MARKER_TO_STYLE[marker]
         elif style in ("asterisk", "plus", "dash"):
             expected_style = style
         else:
             # consistent: use first marker's style
-            expected_style = self.MARKER_TO_STYLE[items[0][1]]
+            expected_style = self.MARKER_TO_STYLE[items[0][2]]
 
-        # Build list of fixes: (line_0indexed, expected_marker)
-        fixes: list[tuple[int, str]] = []
-        for line_0, marker, level in items:
+        # Build list of fixes: (line_0indexed, marker_index_on_line, expected_marker)
+        fixes: list[tuple[int, int, str]] = []
+        for line_0, index, marker, level in items:
             current_marker_style = self.MARKER_TO_STYLE[marker]
             if style == "sublist":
                 exp = level_styles[level]
@@ -196,21 +202,38 @@ class MD004(Rule[MD004Config]):
                 exp = expected_style
 
             if current_marker_style != exp:
-                fixes.append((line_0, self.STYLE_TO_MARKER[exp]))
+                fixes.append((line_0, index, self.STYLE_TO_MARKER[exp]))
 
         if not fixes:
             return None
 
         lines = document.content.split("\n")
-        for line_0, new_marker in fixes:
+        for line_0, index, new_marker in fixes:
             line = lines[line_0]
-            # Find the first list marker (-, *, +) preceded only by whitespace/blockquote chars;
-            # a marker is followed by a space, a tab, or the end of the line (empty item)
-            for i, ch in enumerate(line):
-                if ch in "-*+" and line[i + 1 : i + 2] in ("", " ", "\t"):
-                    lines[line_0] = line[:i] + new_marker + line[i + 1 :]
+            # Find the index-th list marker (bullet or ordered) preceded only by whitespace,
+            # blockquote chars and other list markers; a marker is followed by a space, a tab,
+            # or the end of the line (empty item)
+            i = 0
+            while i < len(line):
+                if line[i] in " \t>":
+                    i += 1
+                    continue
+                end = i
+                while end < len(line) and line[end].isdigit():
+                    end += 1
+                if end > i and line[end : end + 1] in (".", ")"):
+                    end += 1  # ordered list marker
+                elif end == i and line[i] in "-*+":
+                    end += 1
+                else:
                     break
-                if ch not in " \t>":
+                if line[end : end + 1] not in ("", " ", "\t"):
                     break
+                if index == 0:
+                    if line[i] in "-*+":
+                        lines[line_0] = line[:i] + new_marker + line[i + 1 :]
+                    break
+                index -= 1
+                i = end
 
         return "\n".join(lines)

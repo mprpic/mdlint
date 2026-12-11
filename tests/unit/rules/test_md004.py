@@ -306,6 +306,21 @@ class TestMD004Fix:
         assert "  -\n    Empty nested item with asterisk" in result
         assert ">   -\tQuoted nested item with asterisk and a tab" in result
 
+    def test_fix_nested_items_on_parent_line(self, rule: MD004, config: MD004Config) -> None:
+        """Fix each marker of a nested item that starts on its parent's line, not the first."""
+        content = load_fixture("md004", "same_line_nested.md")
+        doc = Document(Path("test.md"), content)
+        assert len(rule.check(doc, config)) == 5
+        result = rule.fix(doc, config)
+        assert result is not None
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []
+        assert "- - Nested item with plus on its parent's line" in result
+        assert "- - - Two nested items on their parents' line" in result
+        assert "> - - Quoted nested item with plus" in result
+        assert "1. - Nested item with plus in an ordered item" in result
+        assert Document.render_html(result) == Document.render_html(content)
+
     def test_fixable_property(self, rule: MD004) -> None:
         """Rule should report as fixable."""
         assert rule.fixable is True
