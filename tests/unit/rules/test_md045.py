@@ -267,3 +267,14 @@ class TestMD045:
         violations = rule.check(doc, config)
 
         assert [(v.line, v.column) for v in violations] == [(10, 13), (12, 1)]
+
+    def test_html_img_with_angle_bracket_in_quoted_value(
+        self, rule: MD045, config: MD045Config
+    ) -> None:
+        """A ">" inside a quoted attribute value does not end the img tag."""
+        content = load_fixture("md045", "quoted_angle_bracket.md")
+        doc = Document(Path("quoted_angle_bracket.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(7, 1), (9, 48)]

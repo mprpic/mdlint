@@ -75,8 +75,8 @@ HTML image without alt attribute:
     MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])")
 
     # Pattern to match HTML img tags
-    # Matches: <img ...> or <img ... />
-    HTML_IMG_PATTERN = re.compile(r"<\s*img\s+[^>]*?>", re.IGNORECASE)
+    # Matches: <img ...> or <img ... />; a ">" inside a quoted attribute value does not end the tag
+    HTML_IMG_PATTERN = re.compile(r"""<\s*img\s+(?:"[^"]*"|'[^']*'|[^>"'])*>""", re.IGNORECASE)
 
     # Pattern to match alt attribute in HTML
     # Matches: alt="value", alt='value', or alt=value
