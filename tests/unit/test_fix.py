@@ -287,12 +287,25 @@ class TestFixPreservesRendering:
 
         assert fixed == content
         assert result.violations
+        assert result.refused_fixes == [rule_id]
 
     def test_rule_meant_to_change_rendering_still_fixes(self) -> None:
         """MD034 turns a bare URL into a link, which is a rendering change it is meant to make."""
         result, fixed = Linter(enabled_rules={"MD034"}).fix_stdin("Visit https://example.com\n")
 
         assert fixed == "Visit <https://example.com>\n"
+        assert result.refused_fixes == []
+
+    def test_refused_fix_reported_next_to_applied_fix(self) -> None:
+        """Only the rule whose fix was withheld is reported, not one that fixed the file."""
+        configs = build_rule_configs({"rules": {"MD003": {"style": "atx"}}})
+        linter = Linter(rule_configs=configs, enabled_rules={"MD003", "MD034"})
+        content = load_fixture("linter", "rendering_setext_hash.md") + "\nhttps://example.com\n"
+
+        result, fixed = linter.fix_stdin(content)
+
+        assert "<https://example.com>" in fixed
+        assert result.refused_fixes == ["MD003"]
 
 
 def _char_violations(rule: Rule, document: Document, char: str) -> list[Violation]:

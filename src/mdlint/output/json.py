@@ -28,6 +28,7 @@ def format_json(result: LintResult) -> str:
                     for v in file_result.violations
                 ],
                 "error": file_result.error,
+                "refused_fixes": file_result.refused_fixes,
             }
             for file_result in result.files
             if file_result.violations or file_result.error

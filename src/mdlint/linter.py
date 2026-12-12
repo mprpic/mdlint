@@ -61,6 +61,8 @@ class FileResult:
         violations: All violations found.
         error: Error message if file couldn't be read.
         content: File content for context display.
+        refused_fixes: IDs of rules whose fix was not applied because it would change how the
+            document renders, so their violations remain for the user to fix by hand.
     """
 
     path: Path
@@ -68,6 +70,7 @@ class FileResult:
     error: str | None = None
     content: str | None = None
     was_fixed: bool = False
+    refused_fixes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -339,6 +342,7 @@ class Linter:
 
             result = FileResult(path=path, violations=violations, content=content)
             result.was_fixed = was_fixed
+            result.refused_fixes = self._refused_fixes(document, fixable, cached_violations)
             return result
 
         except (OSError, UnicodeDecodeError) as e:
@@ -390,12 +394,42 @@ class Linter:
             fixed = rule.fix(document, config)
             if fixed is None or fixed == document.content:
                 continue
-            if rule.preserves_rendering and _rendering(fixed) != _rendering(document.content):
-                continue  # the fix would change what the document shows, not just its style
+            if Linter._changes_rendering(rule, document, fixed):
+                continue
             document = Document(document.path, fixed)
             cached_violations.clear()
 
         return document
+
+    @staticmethod
+    def _changes_rendering(rule: Rule, document: Document, fixed: str) -> bool:
+        """Whether a formatting rule's fix would change what the document shows, not its style."""
+        return rule.preserves_rendering and _rendering(fixed) != _rendering(document.content)
+
+    @staticmethod
+    def _refused_fixes(
+        document: Document,
+        fixable: list[tuple[Rule, RuleConfig]],
+        cached_violations: dict[str, list[Violation]],
+    ) -> list[str]:
+        """Rules whose remaining violations are left because their fix would change the rendering.
+
+        Without this, such violations look the same as ones no fix covers. `cached_violations`
+        must hold check() results for `document`, the final fixed document.
+        """
+        refused = []
+        for rule, config in fixable:
+            violations = cached_violations[rule.id]
+            if not violations or len(filter_suppressed(document, violations)) < len(violations):
+                continue
+            fixed = rule.fix(document, config)
+            if (
+                fixed is not None
+                and fixed != document.content
+                and Linter._changes_rendering(rule, document, fixed)
+            ):
+                refused.append(rule.id)
+        return refused
 
     def fix_stdin(self, content: str) -> tuple[FileResult, str]:
         """Fix content from stdin.

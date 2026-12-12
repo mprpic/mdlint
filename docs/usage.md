@@ -73,7 +73,8 @@ $ mdlint check --format json docs/
           "context": "```"
         }
       ],
-      "error": null
+      "error": null,
+      "refused_fixes": []
     }
   ],
   "summary": {
@@ -148,7 +149,8 @@ Not all rules support auto-fixing. When `--fix` is used:
 - A rule with a violation suppressed by an [inline directive](#inline-suppression) is not applied to that file, so
   the suppressed lines are left untouched and the rule's other violations there are still reported
 - Fixes that only change formatting, such as list indentation or heading style, are discarded for a file if they
-  would change how the document renders; those violations are still reported for you to fix by hand
+  would change how the document renders; those violations are still reported for you to fix by hand, with a note
+  naming the rule whose fix was not applied (`refused_fixes` in JSON output)
 - Files are modified in-place with the corrected content, keeping their line endings (LF or CRLF) and any byte order
   mark
 - Any remaining unfixable violations are still reported in the output

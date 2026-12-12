@@ -98,6 +98,11 @@ def print_results(
                 )
                 console.print()
 
+        for rule_id in file_result.refused_fixes:
+            console.print(
+                f"[dim]{rule_id} fix not applied: it would change how the document renders[/dim]"
+            )
+
         console.print()  # Blank line between files
 
     # Summary line

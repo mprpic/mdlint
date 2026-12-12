@@ -58,6 +58,17 @@ class TestJSONFormatter:
         assert parsed["files"][0]["error"] == "File not found"
         assert parsed["summary"]["files_with_errors"] == 1
 
+    def test_format_with_refused_fix(self) -> None:
+        """Rules whose fix was not applied are listed with the file."""
+        violation = Violation(line=1, column=1, rule_id="MD055", rule_name="test", message="Test")
+        file_result = FileResult(
+            path=Path("test.md"), violations=[violation], refused_fixes=["MD055"]
+        )
+
+        parsed = json.loads(format_json(LintResult(files=[file_result])))
+
+        assert parsed["files"][0]["refused_fixes"] == ["MD055"]
+
 
 def _capture_terminal_output(result: LintResult, show_context: bool = False) -> str:
     """Helper to capture terminal output as plain text (no ANSI codes)."""
@@ -65,6 +76,21 @@ def _capture_terminal_output(result: LintResult, show_context: bool = False) -> 
     with console.capture() as capture:
         print_results(result, console=console, show_context=show_context)
     return capture.get()
+
+
+class TestTerminalRefusedFix:
+    """Tests for the note on fixes that were not applied."""
+
+    def test_refused_fix_is_noted(self) -> None:
+        """A refused fix is named under the file's violations."""
+        violation = Violation(line=1, column=1, rule_id="MD055", rule_name="test", message="Test")
+        file_result = FileResult(
+            path=Path("test.md"), violations=[violation], refused_fixes=["MD055"]
+        )
+
+        output = _capture_terminal_output(LintResult(files=[file_result]))
+
+        assert "MD055 fix not applied: it would change how the document renders" in output
 
 
 class TestTerminalContext:
