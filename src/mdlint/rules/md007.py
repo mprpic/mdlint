@@ -143,8 +143,8 @@ class MD007(Rule[MD007Config]):
     ) -> list[tuple[ListItem, int | None]]:
         """Pair each list item with its expected indent, or None if the rule skips it."""
         # __post_init__ guarantees start_indent is resolved to int
-        start_indent: int = config.start_indent  # type: ignore[assignment]
-        base = start_indent if config.start_indented else 0
+        assert config.start_indent is not None
+        base = config.start_indent if config.start_indented else 0
         results: list[tuple[ListItem, int | None]] = []
         for item in scan_list_items(document):
             expected = None
