@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
+from mdlint.rules.md020 import MD020
 from mdlint.violation import Violation
 
 
@@ -22,7 +23,8 @@ class MD018(Rule[MD018Config]):
     description = (
         "This rule checks that ATX-style headings have a space between the "
         "hash characters (`#`) and the heading text. For example, `# Heading` "
-        "is correct, but `#Heading` is not."
+        "is correct, but `#Heading` is not. Closed headings such as `#Heading#` "
+        "are checked by MD020 instead."
     )
 
     rationale = (
@@ -47,8 +49,11 @@ class MD018(Rule[MD018Config]):
 ###Heading 3
 """
 
-    # Pattern to match lines starting with hash(es) followed by non-space, non-hash char
-    ATX_MISSING_SPACE_PATTERN = re.compile(r"^(#+)[^#\s]")
+    # Pattern to match lines starting with hash(es) followed by heading text, without the space or
+    # tab that CommonMark requires between them (Unicode spaces do not make a heading). The first
+    # lookahead skips the keycap emoji: a hash, an optional variation selector and an enclosing
+    # keycap. The second skips lines that have only whitespace after the hashes.
+    ATX_MISSING_SPACE_PATTERN = re.compile(r"^(?!#\uFE0F?\u20E3)(#+)(?!\s*$)[^# \t]")
 
     @staticmethod
     def _continuation_lines(document: Document) -> set[int]:
@@ -74,7 +79,9 @@ class MD018(Rule[MD018Config]):
                 continue
 
             match = self.ATX_MISSING_SPACE_PATTERN.match(line)
-            if match:
+            # MD020 reports closed headings; use its pattern so that each line it does not
+            # recognize (e.g. one ending in an escaped hash) is still reported here.
+            if match and not MD020.CLOSED_ATX_PATTERN.match(line):
                 results.append((line_num, match))
 
         return results

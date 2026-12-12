@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from mdlint.document import Document
+from mdlint.rules.md019 import MD019, MD019Config
 from mdlint.rules.md021 import MD021, MD021Config
 from tests.conftest import load_fixture
 
@@ -253,3 +254,40 @@ class TestMD021:
         assert result == load_fixture("md021", "containers_fixed.md")
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_hashes_only(self, rule: MD021, config: MD021Config) -> None:
+        """A heading whose only content is the closing sequence is closed, so it is checked."""
+        content = load_fixture("md021", "hashes_only.md")
+        doc = Document(Path("hashes_only.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [3, 5, 7, 9, 11, 13, 15]
+        assert {v.message for v in violations} == {
+            "Multiple spaces inside hashes on closed ATX heading"
+        }
+
+    def test_hashes_only_not_reported_by_md019(self) -> None:
+        """MD019 and MD021 never report the same heading, so their fixes do not compete."""
+        content = load_fixture("md021", "hashes_only.md")
+        doc = Document(Path("hashes_only.md"), content)
+
+        violations = MD019().check(doc, MD019Config())
+
+        assert [v.line for v in violations] == [25, 27]
+
+    def test_fix_hashes_only(self, rule: MD021, config: MD021Config) -> None:
+        """Fix collapses the only gap in a heading without text."""
+        content = load_fixture("md021", "hashes_only.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == load_fixture("md021", "hashes_only_fixed.md")
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []
+
+    def test_hashes_before_non_breaking_space(self, rule: MD021, config: MD021Config) -> None:
+        """Only spaces and tabs may follow a closing sequence, so these hashes are text."""
+        doc = Document(Path("test.md"), "##  ##\u00a0\n")
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None

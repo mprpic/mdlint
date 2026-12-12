@@ -157,7 +157,8 @@ Some examples here.
             if (
                 extra_required > 1 or (extra_required == 1 and required_headings[req_idx] != "*")
             ) and (doc_headings or not all(h == "*" for h in required_headings)):
-                last_line = len(document.lines)
+                # An empty file has no lines, but a violation needs one
+                last_line = max(len(document.lines), 1)
                 violations.append(
                     Violation(
                         line=last_line,

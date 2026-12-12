@@ -4,6 +4,7 @@ import pytest
 
 from mdlint.document import Document
 from mdlint.rules.md018 import MD018, MD018Config
+from mdlint.rules.md020 import MD020, MD020Config
 from tests.conftest import load_fixture
 
 
@@ -60,7 +61,7 @@ class TestMD018:
 
     def test_only_hash_characters(self, rule: MD018, config: MD018Config) -> None:
         """Lines with only hash characters should be ignored."""
-        content = "###\n\n####\n"
+        content = "###\n\n####\n\n##\N{NO-BREAK SPACE}\n"
         doc = Document(Path("only_hash.md"), content)
 
         violations = rule.check(doc, config)
@@ -154,3 +155,65 @@ class TestMD018:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result is None
+
+    def test_closed_headings_left_to_md020(self, rule: MD018, config: MD018Config) -> None:
+        """Closed headings are reported by MD020 only, never by both rules or by neither."""
+        content = load_fixture("md018", "closed_headings.md")
+        doc = Document(Path("closed_headings.md"), content)
+
+        md018_lines = [v.line for v in rule.check(doc, config)]
+        md020_lines = [v.line for v in MD020().check(doc, MD020Config())]
+
+        assert md018_lines == [9, 11, 13]
+        assert md020_lines == [3, 5, 7]
+
+    def test_fix_leaves_closed_headings(self, rule: MD018, config: MD018Config) -> None:
+        """Fix rewrites only the lines that MD018 reports."""
+        content = load_fixture("md018", "closed_headings.md")
+        doc = Document(Path("closed_headings.md"), content)
+
+        result = rule.fix(doc, config)
+
+        assert result == load_fixture("md018", "closed_headings_fixed.md")
+        assert rule.fix(Document(Path("closed_headings.md"), result), config) is None
+
+    @pytest.mark.parametrize(
+        "keycap",
+        [
+            pytest.param("#\N{VARIATION SELECTOR-16}\N{COMBINING ENCLOSING KEYCAP}", id="emoji"),
+            pytest.param("#\N{COMBINING ENCLOSING KEYCAP}", id="unqualified"),
+        ],
+    )
+    def test_keycap_emoji_ignored(self, rule: MD018, config: MD018Config, keycap: str) -> None:
+        """A keycap emoji at the start of a line is text, and a space would break it."""
+        doc = Document(Path("test.md"), f"{keycap} Keycap\n")
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None
+
+    @pytest.mark.parametrize(
+        "separator",
+        [
+            pytest.param("\N{NO-BREAK SPACE}", id="no-break-space"),
+            pytest.param("\N{FIGURE SPACE}", id="figure-space"),
+            pytest.param("\N{IDEOGRAPHIC SPACE}", id="ideographic-space"),
+            pytest.param("\N{ZERO WIDTH NO-BREAK SPACE} ", id="byte-order-mark"),
+        ],
+    )
+    def test_unicode_space_is_not_a_separator(
+        self, rule: MD018, config: MD018Config, separator: str
+    ) -> None:
+        """Only an ASCII space or tab makes a heading, so other spaces are reported."""
+        doc = Document(Path("test.md"), f"#{separator}Title\n")
+
+        assert [v.line for v in rule.check(doc, config)] == [1]
+
+        result = rule.fix(doc, config)
+        assert result == f"# {separator}Title\n"
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_tab_is_a_separator(self, rule: MD018, config: MD018Config) -> None:
+        """A tab after the hash makes a heading."""
+        doc = Document(Path("test.md"), "#\tTitle\n")
+
+        assert rule.check(doc, config) == []
