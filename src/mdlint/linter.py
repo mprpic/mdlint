@@ -1,3 +1,6 @@
+# Lazy on Python 3.15+
+__lazy_modules__ = ["concurrent.futures"]
+
 import fnmatch
 import os
 import re
