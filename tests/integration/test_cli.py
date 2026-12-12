@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 
 import pytest
@@ -838,3 +839,29 @@ class TestCLIOutputWidth:
         assert f"{test_file} (2)" in lines
         assert "6:1  MD004  List marker style: expected dash, found asterisk" in lines
         assert "✘ Found 2 violations in 1 file (1 file checked)" in lines
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="lazy imports need Python 3.15")
+class TestCLIStartup:
+    """Tests for CLI startup imports."""
+
+    @pytest.mark.parametrize("module", ["rich.markdown", "rich.syntax", "concurrent.futures"])
+    def test_check_single_file_skips_unused_imports(self, module: str) -> None:
+        """Checking one file does not load modules it has no use for."""
+        path = fixture_path("cli", "clean.md")
+        script = (
+            "import sys\n"
+            "from mdlint.cli import cli\n"
+            "try:\n"
+            "    cli(sys.argv[2:])\n"
+            "except SystemExit as e:\n"
+            "    print(e.code, sys.argv[1] in sys.modules)\n"
+        )
+
+        result = subprocess.run(
+            [sys.executable, "-c", script, module, "check", "--config", "ignore = []", str(path)],
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.stdout.splitlines()[-1:] == ["0 False"], result.stderr

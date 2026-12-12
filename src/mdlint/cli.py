@@ -1,3 +1,6 @@
+# Lazy on Python 3.15+
+__lazy_modules__ = ["rich.markdown", "rich.syntax"]
+
 import dataclasses
 import sys
 from pathlib import Path
