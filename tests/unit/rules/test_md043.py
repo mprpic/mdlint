@@ -61,6 +61,17 @@ class TestMD043:
         assert len(violations) == 1
         assert "# Title" in violations[0].message
 
+    def test_empty_document(self, rule: MD043) -> None:
+        """A zero-byte document has no last line, so the violation goes on line 1."""
+        config = MD043Config(headings=["# Title"])
+        doc = Document(Path("empty.md"), "")
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 1
+        assert violations[0].message == "Missing required heading: # Title"
+
     def test_missing_required_heading(self, rule: MD043) -> None:
         """Document missing a required heading at the end."""
         config = MD043Config(headings=["# Document Title", "## Description", "## Examples"])
