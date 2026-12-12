@@ -131,6 +131,7 @@ class TestMD058:
         violations = rule.check(doc, config)
 
         assert len(violations) == 1
+        assert violations[0].context is not None
         assert "|" in violations[0].context
 
     def test_table_with_alignment(self, rule: MD058, config: MD058Config) -> None:

@@ -77,6 +77,7 @@ class TestMD019:
         assert violations[0].rule_id == "MD019"
         assert violations[0].rule_name == "no-multiple-space-atx"
         assert violations[0].column == 1
+        assert violations[0].context is not None
         assert "#  Heading 1" in violations[0].context
 
     def test_code_blocks_ignored(self, rule: MD019, config: MD019Config) -> None:

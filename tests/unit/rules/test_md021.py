@@ -117,6 +117,7 @@ class TestMD021:
         assert violations[0].rule_id == "MD021"
         assert violations[0].rule_name == "no-multiple-space-closed-atx"
         assert violations[0].column == 1
+        assert violations[0].context is not None
         assert "#  Heading 1  #" in violations[0].context
 
     def test_mismatched_hashes(self, rule: MD021, config: MD021Config) -> None:

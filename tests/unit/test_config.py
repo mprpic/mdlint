@@ -17,6 +17,11 @@ from mdlint.config import (
     parse_toml_file,
     resolve_rule_names,
 )
+from mdlint.rules.md003 import MD003Config
+from mdlint.rules.md007 import MD007Config
+from mdlint.rules.md013 import MD013Config
+from mdlint.rules.md033 import MD033Config
+from mdlint.rules.md041 import MD041Config
 from tests.conftest import fixture_path
 
 
@@ -164,7 +169,9 @@ class TestBuildRuleConfigs:
         result = build_rule_configs(data)
 
         assert "MD003" in result
-        assert result["MD003"].style == "atx"  # type: ignore[attr-defined]
+        config = result["MD003"]
+        assert isinstance(config, MD003Config)
+        assert config.style == "atx"
 
     def test_build_with_empty_data(self) -> None:
         """Build rule configs with empty config data."""
@@ -190,13 +197,17 @@ class TestBuildRuleConfigs:
         """A rule section may be named by rule name instead of ID."""
         result = build_rule_configs({"rules": {"line-length": {"line_length": 100}}})
 
-        assert result["MD013"].line_length == 100  # type: ignore[attr-defined]
+        config = result["MD013"]
+        assert isinstance(config, MD013Config)
+        assert config.line_length == 100
 
     def test_rule_section_lowercase_id(self) -> None:
         """A rule section ID is matched case-insensitively."""
         result = build_rule_configs({"rules": {"md013": {"line_length": 5}}})
 
-        assert result["MD013"].line_length == 5  # type: ignore[attr-defined]
+        config = result["MD013"]
+        assert isinstance(config, MD013Config)
+        assert config.line_length == 5
 
     def test_optional_fields_accept_values(self) -> None:
         """Options typed `X | None` accept a value of type X."""
@@ -209,8 +220,12 @@ class TestBuildRuleConfigs:
             }
         )
 
-        assert result["MD007"].start_indent == 4  # type: ignore[attr-defined]
-        assert result["MD033"].table_allowed_elements == ["br"]  # type: ignore[attr-defined]
+        md007 = result["MD007"]
+        assert isinstance(md007, MD007Config)
+        assert md007.start_indent == 4
+        md033 = result["MD033"]
+        assert isinstance(md033, MD033Config)
+        assert md033.table_allowed_elements == ["br"]
 
 
 class TestBuildRuleConfigsErrors:
@@ -291,7 +306,9 @@ class TestRegexOptions:
     def test_valid_regex_is_accepted(self) -> None:
         configs = build_rule_configs({"rules": {"MD041": {"front_matter_title": "^name:"}}})
 
-        assert configs["MD041"].front_matter_title == "^name:"
+        config = configs["MD041"]
+        assert isinstance(config, MD041Config)
+        assert config.front_matter_title == "^name:"
 
 
 class TestResolveRuleNames:
@@ -436,7 +453,9 @@ class TestLoadConfig:
         result = load_config(config_path="MD003.style='atx'")
 
         assert result.source == "<inline>"
-        assert result.rules["MD003"].style == "atx"  # type: ignore[attr-defined]
+        config = result.rules["MD003"]
+        assert isinstance(config, MD003Config)
+        assert config.style == "atx"
 
     def test_load_exclude_from_file(self) -> None:
         """Load exclude list from config file."""
@@ -474,7 +493,9 @@ class TestLoadConfig:
     def test_inline_config_with_rule_name(self) -> None:
         result = load_config(config_path="line-length.line_length=100")
 
-        assert result.rules["MD013"].line_length == 100  # type: ignore[attr-defined]
+        config = result.rules["MD013"]
+        assert isinstance(config, MD013Config)
+        assert config.line_length == 100
 
 
 class TestApplyCliOverrides:
