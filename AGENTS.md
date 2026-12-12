@@ -45,9 +45,10 @@ docs/
 uvx tox -e test          # Run tests
 uvx tox -e lint          # Run linter (use lint-fix to auto-fix)
 uvx tox -e check-format  # Check formatting (use format to auto-fix)
+uvx tox -e typecheck     # Run type checker
 ```
 
-IMPORTANT: run tests, linting, and formatting after **every** code change.
+IMPORTANT: run tests, linting, formatting, and type checking after **every** code change.
 
 When running `mdlint` directly, use:
 
@@ -194,7 +195,7 @@ above.
    - Always use fixtures loaded via `load_fixture()` in tests; avoid inline content strings for anything beyond
      trivial one-line cases
 7. Add a stub file `docs/rules/mdXXX.md` and a nav entry in `mkdocs.yml` for the new rule
-8. Run all checks: `uvx tox -e py313,lint,check-format`
+8. Run all checks: `uvx tox -e py313,lint,check-format,typecheck`
 
 ## Rule Documentation
 

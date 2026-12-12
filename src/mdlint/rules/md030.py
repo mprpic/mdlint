@@ -167,7 +167,11 @@ class MD030(Rule[MD030Config]):
                 # An item that opens with an indented code block has its content one space
                 # after the marker; the remaining spaces indent the code and are not spacing.
                 first_child = document.tokens[token_index + 1]
-                if first_child.type == "code_block" and first_child.map[0] == token.map[0]:
+                if (
+                    first_child.type == "code_block"
+                    and first_child.map
+                    and first_child.map[0] == token.map[0]
+                ):
                     continue
 
                 list_type, is_multi = list_stack[-1]
