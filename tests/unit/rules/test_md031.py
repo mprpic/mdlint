@@ -37,10 +37,12 @@ class TestMD031:
         assert violations[0].line == 2
         assert violations[0].column == 1
         assert "preceded" in violations[0].message.lower()
+        assert violations[0].context is not None
         assert "```" in violations[0].context
         assert violations[1].line == 5
         assert violations[1].column == 1
         assert "followed" in violations[1].message.lower()
+        assert violations[1].context is not None
         assert "```" in violations[1].context
 
     def test_no_blank_line_above(self, rule: MD031, config: MD031Config) -> None:

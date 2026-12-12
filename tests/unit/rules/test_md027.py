@@ -134,6 +134,7 @@ class TestMD027:
 
         assert violations[0].rule_id == "MD027"
         assert violations[0].rule_name == "no-multiple-space-blockquote"
+        assert violations[0].context is not None
         assert ">  This is a blockquote" in violations[0].context
 
     def test_fix_corrects_invalid(self, rule: MD027, config: MD027Config) -> None:

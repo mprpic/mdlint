@@ -52,6 +52,7 @@ class TestMD023:
 
         assert len(violations) == 1
         assert violations[0].line == 1
+        assert violations[0].context is not None
         assert "Setext Heading" in violations[0].context
 
     def test_code_blocks_ignored(self, rule: MD023, config: MD023Config) -> None:
@@ -90,6 +91,7 @@ class TestMD023:
 
         assert len(violations) == 1
         assert violations[0].line == 3
+        assert violations[0].context is not None
         assert "  ## Invalid" in violations[0].context
 
     def test_headings_inside_list_items_not_flagged(self, rule: MD023, config: MD023Config) -> None:

@@ -163,6 +163,7 @@ class TestLinterFixFile:
         result = linter.fix_file(test_file, content=content)
 
         assert result.was_fixed is True
+        assert result.content is not None
         assert result.content.endswith("\n")
 
     def test_fix_stdin(self) -> None:

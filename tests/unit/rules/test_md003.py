@@ -376,7 +376,9 @@ class TestMD003Fix:
             ),
         ],
     )
-    def test_fix_setext_in_containers_to_atx(self, rule: MD003, style: str, expected: str) -> None:
+    def test_fix_setext_in_containers_to_atx(
+        self, rule: MD003, style: MD003Config.HeadingStyle, expected: str
+    ) -> None:
         """Converting a quoted or listed setext heading keeps its container prefix."""
         config = MD003Config(style=style)
         content = load_fixture("md003", "setext_in_containers.md")
