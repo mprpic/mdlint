@@ -54,8 +54,9 @@ Closed ATX headings with multiple spaces inside hashes.
     # Pattern to match closed ATX headings with potential multiple spaces
     # Matches lines starting with 1-6 hashes (after any container prefix and up to three
     # spaces of indentation), spaces, content, spaces, and ending with hashes;
-    # CommonMark puts no limit on the length of the closing sequence
-    CLOSED_ATX_PATTERN = re.compile(r"^( *#{1,6})([ \t]+)(.+?)([ \t]+)(#+)\s*$")
+    # CommonMark puts no limit on the length of the closing sequence and lets it directly
+    # follow the opening one ("##  ##"), in which case the content and second spaces are absent
+    CLOSED_ATX_PATTERN = re.compile(r"^( *#{1,6})([ \t]+)(?:(.+?)([ \t]+))?(#+)[ \t]*$")
 
     def _find_multiple_space_lines(
         self, document: Document
@@ -86,7 +87,8 @@ Closed ATX headings with multiple spaces inside hashes.
                 continue
 
             left_space = match.group(2)
-            right_space = match.group(4)
+            # Without content, the only run of spaces is on both sides
+            right_space = match.group(4) or left_space
 
             if len(left_space) > 1 or len(right_space) > 1:
                 results.append((line_num, raw_line, prefix, match))
@@ -99,7 +101,8 @@ Closed ATX headings with multiple spaces inside hashes.
 
         for line_num, raw_line, _, match in self._find_multiple_space_lines(document):
             left_space = match.group(2)
-            right_space = match.group(4)
+            # Without content, the only run of spaces is on both sides
+            right_space = match.group(4) or left_space
 
             multiple_left = len(left_space) > 1
             multiple_right = len(right_space) > 1
@@ -133,9 +136,9 @@ Closed ATX headings with multiple spaces inside hashes.
         lines = document.content.split("\n")
         for line_num, _, prefix, match in matching_lines:
             opening_hashes = match.group(1)
-            content = match.group(3)
+            content = f"{match.group(3)} " if match.group(3) else ""
             closing_hashes = match.group(5)
 
-            lines[line_num - 1] = f"{prefix}{opening_hashes} {content} {closing_hashes}"
+            lines[line_num - 1] = f"{prefix}{opening_hashes} {content}{closing_hashes}"
 
         return "\n".join(lines)
