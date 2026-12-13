@@ -61,9 +61,13 @@ All headings have unique content.
 
     @staticmethod
     def _get_heading_text(tokens: list, index: int) -> str:
-        """Extract heading text from the inline token following a heading_open."""
+        """Extract heading text from the inline token following a heading_open.
+
+        A setext heading's text can span several lines; joining them with spaces
+        lets it match the same text written on one line, as markdownlint does.
+        """
         if index + 1 < len(tokens) and tokens[index + 1].type == "inline":
-            return tokens[index + 1].content
+            return tokens[index + 1].content.replace("\n", " ")
         return ""
 
     def check(self, document: Document, config: MD024Config) -> list[Violation]:
