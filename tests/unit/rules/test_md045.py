@@ -278,3 +278,35 @@ class TestMD045:
         violations = rule.check(doc, config)
 
         assert [(v.line, v.column) for v in violations] == [(7, 1), (9, 48)]
+
+    def test_angle_bracket_destination_not_html(self, rule: MD045, config: MD045Config) -> None:
+        """A link destination in angle brackets is not an img tag, even if it reads like one."""
+        content = load_fixture("md045", "angle_destination.md")
+        doc = Document(Path("angle_destination.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(12, 10), (14, 16)]
+
+    def test_bare_and_wrapped_img_tags(self, rule: MD045, config: MD045Config) -> None:
+        """An img tag without attributes or with attributes on later lines is checked."""
+        content = load_fixture("md045", "wrapped_img.md")
+        doc = Document(Path("wrapped_img.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            (3, 1),
+            (5, 14),
+            (7, 11),
+            (13, 10),
+            (20, 1),
+            (26, 41),
+        ]
+
+    def test_img_in_front_matter_ignored(self, rule: MD045, config: MD045Config) -> None:
+        """An img tag in front matter is metadata, not an image."""
+        content = "---\ntitle: The <img> element\n---\n\n# Title\n"
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, config) == []

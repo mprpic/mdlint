@@ -124,6 +124,14 @@ RAW_HTML_PATTERN = re.compile(
     r"|<!\[CDATA\[[\s\S]*?\]\]>"
 )
 
+# A link destination in angle brackets, after the "](" of an inline link or image or the "]:"
+# of a reference definition; it may sit on the next line. An inline link's destination must be
+# followed by its ")" or a title, which may start on the next line.
+_ANGLE_DESTINATION_PATTERN = re.compile(
+    r"\](?:(\()[ \t]*\n?[ \t]*(<(?:[^<>\n\\]|\\.)*>)(?=[ \t]*\)|\s+[\"'(])"
+    r"|(:)[ \t]*\n?[ \t]*(<(?:[^<>\n\\]|\\.)*>))"
+)
+
 # URL and email autolinks
 _AUTOLINK_PATTERN = re.compile(
     r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>"
@@ -359,6 +367,28 @@ class Document:
                 for line_num in range(token.map[0] + 1, token.map[1] + 1):
                     html_lines.add(line_num)
         return html_lines
+
+    @cached_property
+    def angle_destination_positions(self) -> dict[int, set[int]]:
+        """Columns of link destinations written in angle brackets, as in `[a](<b c.png>)`.
+
+        Such a destination is part of the link, not raw HTML, even when it reads like a tag.
+
+        Returns:
+            Dict mapping 1-indexed line numbers to sets of 1-indexed column positions.
+        """
+        positions: dict[int, set[int]] = {}
+        for match in _ANGLE_DESTINATION_PATTERN.finditer(self.content):
+            group = 2 if match.group(1) else 4
+            start = match.start(group)
+            line_num = self.content.count("\n", 0, start) + 1
+            if group == 4 and line_num not in self.reference_definition_lines:
+                continue
+            column = start - (self.content.rfind("\n", 0, start) + 1) + 1
+            positions.setdefault(line_num, set()).update(
+                range(column, column + len(match.group(group)))
+            )
+        return positions
 
     @cached_property
     def front_matter_lines(self) -> frozenset[int]:

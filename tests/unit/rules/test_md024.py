@@ -138,3 +138,24 @@ class TestMD024:
         assert len(violations) == 1
         assert violations[0].line == 4
         assert violations[0].message == 'Duplicate heading "Heading"'
+
+    def test_multiline_setext_matches_single_line(self, rule: MD024, config: MD024Config) -> None:
+        """A setext heading spanning two lines matches the same text on one line."""
+        content = load_fixture("md024", "multiline_setext.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [5, 11]
+        assert violations[0].message == 'Duplicate heading "foo bar"'
+
+    def test_siblings_only_multiline_setext(self, rule: MD024) -> None:
+        """With siblings_only, a multi-line setext duplicate is flagged only among siblings."""
+        config = MD024Config(siblings_only=True)
+        content = load_fixture("md024", "multiline_setext.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [5]
+        assert violations[0].message == 'Duplicate heading "foo bar"'

@@ -271,6 +271,18 @@ Some text.
 
         assert rule.check(doc, config) == []
 
+    def test_angle_bracket_destination_not_html(self, rule: MD033, config: MD033Config) -> None:
+        """A link destination in angle brackets is not HTML, even if it reads like a tag."""
+        content = load_fixture("md033", "angle_destination.md")
+        doc = Document(Path("angle_destination.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (12, 10, "Element <img> is not allowed"),
+            (14, 16, "Element <img> is not allowed"),
+        ]
+
     def test_autolinks_not_flagged(self, rule: MD033, config: MD033Config) -> None:
         """Autolinks in angle brackets are not flagged as HTML elements."""
         content = load_fixture("md033", "autolinks.md")
