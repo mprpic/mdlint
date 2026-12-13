@@ -286,3 +286,11 @@ class TestMD020:
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result == "# Heading #######\n\n# Heading ##########\n\n## Heading #######\n"
+
+    def test_blockquote_ignored(self, rule: MD020, config: MD020Config) -> None:
+        """Lines in blockquotes are not checked, like in MD018 and markdownlint."""
+        content = load_fixture("md020", "blockquote.md")
+        doc = Document(Path("blockquote.md"), content)
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None

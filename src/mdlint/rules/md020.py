@@ -58,9 +58,6 @@ Missing spaces inside hashes on closed ATX style headings.
         r"^(#{1,6})([ \t]?)([^#\s]|[^#\s].*?[^#\s\\]|[^#\s\\])([ \t]?)(#+)\s*$"
     )
 
-    # Pattern to strip blockquote prefixes from lines
-    BLOCKQUOTE_PREFIX = re.compile(r"^(\s*>\s*)+")
-
     def _find_missing_space_lines(self, document: Document) -> list[tuple[int, str, re.Match[str]]]:
         """Return list of (line_num, raw_line, match) for lines missing spaces."""
         ignored_lines = document.code_block_lines | document.html_block_lines
@@ -70,8 +67,7 @@ Missing spaces inside hashes on closed ATX style headings.
             if line_num in ignored_lines:
                 continue
 
-            stripped = self.BLOCKQUOTE_PREFIX.sub("", line)
-            match = self.CLOSED_ATX_PATTERN.match(stripped)
+            match = self.CLOSED_ATX_PATTERN.match(line)
             if not match:
                 continue
 
@@ -116,20 +112,15 @@ Missing spaces inside hashes on closed ATX style headings.
 
         lines = document.content.split("\n")
         for line_num, line, match in matching_lines:
-            # Find where the stripped content starts (after blockquote prefix)
-            bq_match = self.BLOCKQUOTE_PREFIX.match(line)
-            prefix = bq_match.group(0) if bq_match else ""
-
             opening_hashes = match.group(1)
             left_space = match.group(2)
             content = match.group(3)
             right_space = match.group(4)
             closing_hashes = match.group(5)
-            trailing = line[len(prefix) + match.end() :]
+            trailing = line[match.end() :]
 
             lines[line_num - 1] = (
-                prefix
-                + opening_hashes
+                opening_hashes
                 + (left_space or " ")
                 + content
                 + (right_space or " ")
