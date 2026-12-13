@@ -194,3 +194,24 @@ class TestMD019:
         ]
         fixed_doc = Document(Path("closed.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_unicode_spaces_are_content(self, rule: MD019, config: MD019Config) -> None:
+        """Only spaces and tabs count as separators; a no-break space is heading text."""
+        content = load_fixture("md019", "unicode_spaces.md")
+        doc = Document(Path("unicode_spaces.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [7]
+
+    def test_fix_keeps_unicode_spaces(self, rule: MD019, config: MD019Config) -> None:
+        """Fix collapses only the spaces and tabs, keeping a no-break space after them."""
+        content = load_fixture("md019", "unicode_spaces.md")
+        doc = Document(Path("unicode_spaces.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        lines = result.split("\n")
+        assert lines[6] == "# \u00a0Two spaces then no-break space"
+        assert lines[:6] + lines[7:] == content.split("\n")[:6] + content.split("\n")[7:]
+        fixed_doc = Document(Path("unicode_spaces.md"), result)
+        assert rule.check(fixed_doc, config) == []
