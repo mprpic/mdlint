@@ -104,9 +104,12 @@ HTML image without alt attribute:
             if line_num in code_block_lines:
                 continue
 
-            # Images inside inline code or HTML comments do not render
-            skip_columns = code_span_positions.get(line_num, set()) | comment_positions.get(
-                line_num, set()
+            # Images inside inline code or HTML comments do not render, and a link destination
+            # in angle brackets is not HTML
+            skip_columns = (
+                code_span_positions.get(line_num, set())
+                | comment_positions.get(line_num, set())
+                | document.angle_destination_positions.get(line_num, set())
             )
 
             # Check markdown images

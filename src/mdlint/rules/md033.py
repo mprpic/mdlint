@@ -161,6 +161,10 @@ Some text with <span>inline HTML</span> inside.
                 if column in comment_positions.get(line_num, set()):
                     continue
 
+                # A link destination in angle brackets is not HTML
+                if column in document.angle_destination_positions.get(line_num, set()):
+                    continue
+
                 # An escaped "<" is literal text, except inside an HTML block where
                 # backslash escapes do not apply
                 if line_num not in document.html_block_lines:

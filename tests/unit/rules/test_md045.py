@@ -278,3 +278,12 @@ class TestMD045:
         violations = rule.check(doc, config)
 
         assert [(v.line, v.column) for v in violations] == [(7, 1), (9, 48)]
+
+    def test_angle_bracket_destination_not_html(self, rule: MD045, config: MD045Config) -> None:
+        """A link destination in angle brackets is not an img tag, even if it reads like one."""
+        content = load_fixture("md045", "angle_destination.md")
+        doc = Document(Path("angle_destination.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(12, 10), (14, 16)]
