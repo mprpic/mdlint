@@ -392,6 +392,46 @@ Some text:
             "See https://. now.",
         ]
 
+    def test_url_in_parentheses(self, rule: MD034, config: MD034Config) -> None:
+        """A URL or email in parentheses in plain text is bare; one in a link destination is not."""
+        content = load_fixture("md034", "parentheses.md")
+        doc = Document(Path("parentheses.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 6, "Bare URL used: https://example.com"),
+            (5, 2, "Bare URL used: https://rev.example.com"),
+            (7, 6, "Bare URL used: https://en.wikipedia.org/wiki/Markdown_(markup)"),
+            (9, 7, "Bare URL used: user@example.com"),
+            (9, 29, "Bare URL used: mailto:user@example.com"),
+            (11, 6, "Bare URL used: https://example.com/a"),
+            (11, 36, "Bare URL used: https://example.com/b"),
+            (21, 12, "Bare URL used: https://example.com/x"),
+        ]
+
+    def test_fix_url_in_parentheses(self, rule: MD034, config: MD034Config) -> None:
+        """Fix keeps the enclosing parentheses outside the angle brackets."""
+        content = load_fixture("md034", "parentheses.md")
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result is not None
+        assert result.splitlines()[2::2] == [
+            "See (<https://example.com>) here.",
+            "(<https://rev.example.com>)[title]",
+            "See (<https://en.wikipedia.org/wiki/Markdown_(markup)>) here.",
+            "Mail (<user@example.com>) or (<mailto:user@example.com>) now.",
+            "See (<https://example.com/a>). Then (<https://example.com/b>), done.",
+            "A [link](https://example.com/link) and ![image](https://example.com/image.png).",
+            "A [![badge](https://example.com/badge.svg)](https://example.com/repo) badge.",
+            "A [link](https://example.com/wiki/Markdown_(markup)) with parentheses.",
+            "A [][text](https://example.com/after-empty-brackets) link.",
+            "See [a][b](<https://example.com/x>) here.",
+            "See [a][c](https://example.com/y) here.",
+            "[b]: https://example.com/b",
+        ]
+
     def test_non_text_contexts_ignored(self, rule: MD034, config: MD034Config) -> None:
         """URLs that are not rendered as Markdown text, or are already linked, are not flagged."""
         content = load_fixture("md034", "non_text_contexts.md")

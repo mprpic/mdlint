@@ -1,9 +1,9 @@
 import bisect
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
-from mdlint.document import RAW_HTML_PATTERN, Document
+from mdlint.document import RAW_HTML_PATTERN, Document, normalize_reference_label
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -142,10 +142,10 @@ Contact us at user@example.com for support.
                 for column in document.code_span_positions.get(first + index + 1, ())
                 if column > skips[index]
             }
-            excluded = self._excluded_ranges(text, code, has_links)
+            excluded = self._excluded_ranges(text, code, has_links, document.reference_definitions)
 
             for start, end in self.find_urls(text):
-                if start > 0 and text[start - 1] in "<[(":
+                if start > 0 and text[start - 1] in "<[":
                     continue
                 if start in code or self._overlaps_ranges(start, end, excluded):
                     continue
@@ -153,7 +153,9 @@ Contact us at user@example.com for support.
                 column = start - line_starts[index] + skips[index]
                 yield first + index + 1, column, column + end - start, text[start:end]
 
-    def _excluded_ranges(self, text: str, code: set[int], has_links: bool) -> list[tuple[int, int]]:
+    def _excluded_ranges(
+        self, text: str, code: set[int], has_links: bool, labels: Collection[str]
+    ) -> list[tuple[int, int]]:
         """Return offset ranges of a block whose URLs must not be wrapped.
 
         URLs in tag attributes and Hugo shortcodes are quoted arguments. URLs in link
@@ -171,12 +173,18 @@ Contact us at user@example.com for support.
                     end = close.end()
             ranges.append((match.start(), end))
         if has_links:
-            ranges.extend(self._link_ranges(text, code))
+            ranges.extend(self._link_ranges(text, code, labels))
         return ranges
 
     @classmethod
-    def _link_ranges(cls, text: str, code: set[int]) -> list[tuple[int, int]]:
-        """Return ranges of inline and full reference links, from "[" to the closing ")" or "]"."""
+    def _link_ranges(
+        cls, text: str, code: set[int], labels: Collection[str]
+    ) -> list[tuple[int, int]]:
+        """Return ranges of inline and full reference links, from "[" to the closing ")" or "]".
+
+        labels are the document's normalized reference definition labels: "[a][b]" is a full
+        reference only when b is defined; otherwise "[b](url)" may be an inline link.
+        """
         ranges: list[tuple[int, int]] = []
         openers: list[int] = []
         index = 0
@@ -193,7 +201,9 @@ Contact us at user@example.com for support.
                 end = cls._target_end(text, index + 1)
                 if end is not None:
                     ranges.append((opener, end + 1))
-                    index = end
+                    label = text[index + 2 : end]
+                    if text[index + 1] == "(" or normalize_reference_label(label) in labels:
+                        index = end
             index += 1
         return ranges
 
