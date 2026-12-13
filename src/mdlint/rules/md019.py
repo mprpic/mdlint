@@ -51,8 +51,9 @@ Headings with multiple spaces after hash.
 """
 
     # Pattern to match ATX heading (after any container prefix and up to three spaces of
-    # indentation) with multiple spaces after hash
-    MULTIPLE_SPACES_PATTERN = re.compile(r"^( *#{1,6})\s{2,}")
+    # indentation) with multiple spaces after hash. Only spaces and tabs separate the hashes
+    # from the text; other Unicode whitespace such as a no-break space is heading content.
+    MULTIPLE_SPACES_PATTERN = re.compile(r"^( *#{1,6})[ \t]{2,}")
 
     # CommonMark closing sequence, searched for after the opening hashes: hashes preceded by a
     # space or tab and followed only by spaces or tabs. Closed headings, including ones whose

@@ -222,7 +222,39 @@ class TestMD043:
         violations = rule.check(doc, config)
 
         assert len(violations) == 1
-        assert "*" in violations[0].message
+        assert violations[0].message == "Missing required heading: # Title"
+
+    def test_consecutive_stars_then_required_missing(self, rule: MD043) -> None:
+        """Missing heading after consecutive star wildcards names the heading, not a star."""
+        config = MD043Config(headings=["# Document Title", "*", "*", "## Footer"])
+        content = load_fixture("md043", "star_after_title.md")
+        doc = Document(Path("star_after_title.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].message == "Missing required heading: ## Footer"
+
+    def test_star_then_plus_missing(self, rule: MD043) -> None:
+        """Star wildcard followed by plus with no headings left names the plus."""
+        config = MD043Config(headings=["# Document Title", "*", "+"])
+        content = load_fixture("md043", "star_after_title.md")
+        doc = Document(Path("star_after_title.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].message == "Missing required heading: +"
+
+    def test_consecutive_stars_at_end(self, rule: MD043) -> None:
+        """Consecutive star wildcards at the end allow zero further headings."""
+        config = MD043Config(headings=["# Document Title", "*", "*"])
+        content = load_fixture("md043", "star_after_title.md")
+        doc = Document(Path("star_after_title.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 0
 
     def test_wildcard_question_at_end_requires_heading(self, rule: MD043) -> None:
         """Question mark wildcard at end requires exactly one heading."""

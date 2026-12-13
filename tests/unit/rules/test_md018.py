@@ -164,8 +164,8 @@ class TestMD018:
         md018_lines = [v.line for v in rule.check(doc, config)]
         md020_lines = [v.line for v in MD020().check(doc, MD020Config())]
 
-        assert md018_lines == [9, 11, 13]
-        assert md020_lines == [3, 5, 7]
+        assert md018_lines == [9]
+        assert md020_lines == [3, 5, 7, 11, 13]
 
     def test_fix_leaves_closed_headings(self, rule: MD018, config: MD018Config) -> None:
         """Fix rewrites only the lines that MD018 reports."""

@@ -153,10 +153,9 @@ Some examples here.
 
         # Check for missing required headings at the end
         if not has_error:
-            extra_required = len(required_headings) - req_idx
-            if (
-                extra_required > 1 or (extra_required == 1 and required_headings[req_idx] != "*")
-            ) and (doc_headings or not all(h == "*" for h in required_headings)):
+            # "*" matches zero headings, so the first remaining entry that isn't "*" is missing
+            missing = next((h for h in required_headings[req_idx:] if h != "*"), None)
+            if missing is not None:
                 # An empty file has no lines, but a violation needs one
                 last_line = max(len(document.lines), 1)
                 violations.append(
@@ -165,7 +164,7 @@ Some examples here.
                         column=1,
                         rule_id=self.id,
                         rule_name=self.name,
-                        message=f"Missing required heading: {required_headings[req_idx]}",
+                        message=f"Missing required heading: {missing}",
                         context=document.get_line(last_line),
                     )
                 )

@@ -52,14 +52,14 @@ Missing spaces inside hashes on closed ATX style headings.
 """
 
     # Pattern to match closed ATX headings with potential missing spaces
-    # Matches lines starting with 1-6 hashes, content, and ending with hashes;
-    # CommonMark puts no limit on the length of the closing sequence
+    # Matches lines starting with hashes, content, and ending with hashes. Like markdownlint, it
+    # also matches lines with more than six opening hashes, which are not headings either.
+    # CommonMark puts no limit on the length of the closing sequence. Only spaces and tabs separate
+    # the hashes from the content; Unicode spaces are part of it. The lookahead skips the keycap
+    # emoji: a hash, an optional variation selector and an enclosing keycap.
     CLOSED_ATX_PATTERN = re.compile(
-        r"^(#{1,6})([ \t]?)([^#\s]|[^#\s].*?[^#\s\\]|[^#\s\\])([ \t]?)(#+)\s*$"
+        r"^(?!#\uFE0F?\u20E3)(#+)([ \t]*)([^# \t]|[^# \t].*?[^# \t\\]|[^# \t\\])([ \t]*)(#+)\s*$"
     )
-
-    # Pattern to strip blockquote prefixes from lines
-    BLOCKQUOTE_PREFIX = re.compile(r"^(\s*>\s*)+")
 
     def _find_missing_space_lines(self, document: Document) -> list[tuple[int, str, re.Match[str]]]:
         """Return list of (line_num, raw_line, match) for lines missing spaces."""
@@ -70,8 +70,7 @@ Missing spaces inside hashes on closed ATX style headings.
             if line_num in ignored_lines:
                 continue
 
-            stripped = self.BLOCKQUOTE_PREFIX.sub("", line)
-            match = self.CLOSED_ATX_PATTERN.match(stripped)
+            match = self.CLOSED_ATX_PATTERN.match(line)
             if not match:
                 continue
 
@@ -116,20 +115,15 @@ Missing spaces inside hashes on closed ATX style headings.
 
         lines = document.content.split("\n")
         for line_num, line, match in matching_lines:
-            # Find where the stripped content starts (after blockquote prefix)
-            bq_match = self.BLOCKQUOTE_PREFIX.match(line)
-            prefix = bq_match.group(0) if bq_match else ""
-
             opening_hashes = match.group(1)
             left_space = match.group(2)
             content = match.group(3)
             right_space = match.group(4)
             closing_hashes = match.group(5)
-            trailing = line[len(prefix) + match.end() :]
+            trailing = line[match.end() :]
 
             lines[line_num - 1] = (
-                prefix
-                + opening_hashes
+                opening_hashes
                 + (left_space or " ")
                 + content
                 + (right_space or " ")
