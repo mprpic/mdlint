@@ -294,3 +294,41 @@ class TestMD020:
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_wide_spacing(self, rule: MD020, config: MD020Config) -> None:
+        """Several spaces, more than six hashes and Unicode spaces do not hide a missing space."""
+        content = load_fixture("md020", "wide_spacing.md")
+        doc = Document(Path("wide_spacing.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, 3, 5, 7]
+        assert violations[0].message == "No space after opening hashes on closed ATX heading"
+        assert violations[1].message == "No space before closing hashes on closed ATX heading"
+        assert violations[2].message == "No space inside hashes on closed ATX heading"
+        assert violations[3].message == "No space before closing hashes on closed ATX heading"
+
+    def test_fix_wide_spacing(self, rule: MD020, config: MD020Config) -> None:
+        """Fix keeps the existing spaces and adds the missing one."""
+        content = load_fixture("md020", "wide_spacing.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == (
+            "# Two spaces  #\n\n##  Two spaces ##\n\n####### Seven hashes #######\n\n"
+            "# Ideographic space\N{IDEOGRAPHIC SPACE} #\n"
+        )
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize(
+        "keycap",
+        [
+            pytest.param("#\N{VARIATION SELECTOR-16}\N{COMBINING ENCLOSING KEYCAP}", id="emoji"),
+            pytest.param("#\N{COMBINING ENCLOSING KEYCAP}", id="unqualified"),
+        ],
+    )
+    def test_keycap_emoji_ignored(self, rule: MD020, config: MD020Config, keycap: str) -> None:
+        """A keycap emoji at the start of a line is text, and a space would break it."""
+        doc = Document(Path("test.md"), f"{keycap} Keycap #\n")
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None

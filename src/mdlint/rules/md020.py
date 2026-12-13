@@ -52,10 +52,13 @@ Missing spaces inside hashes on closed ATX style headings.
 """
 
     # Pattern to match closed ATX headings with potential missing spaces
-    # Matches lines starting with 1-6 hashes, content, and ending with hashes;
-    # CommonMark puts no limit on the length of the closing sequence
+    # Matches lines starting with hashes, content, and ending with hashes. Like markdownlint, it
+    # also matches lines with more than six opening hashes, which are not headings either.
+    # CommonMark puts no limit on the length of the closing sequence. Only spaces and tabs separate
+    # the hashes from the content; Unicode spaces are part of it. The lookahead skips the keycap
+    # emoji: a hash, an optional variation selector and an enclosing keycap.
     CLOSED_ATX_PATTERN = re.compile(
-        r"^(#{1,6})([ \t]?)([^#\s]|[^#\s].*?[^#\s\\]|[^#\s\\])([ \t]?)(#+)\s*$"
+        r"^(?!#\uFE0F?\u20E3)(#+)([ \t]*)([^# \t]|[^# \t].*?[^# \t\\]|[^# \t\\])([ \t]*)(#+)\s*$"
     )
 
     def _find_missing_space_lines(self, document: Document) -> list[tuple[int, str, re.Match[str]]]:

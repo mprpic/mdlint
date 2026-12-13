@@ -8,6 +8,6 @@
 
 # Learn C\#
 
-## Two spaces before the closing hashes  ##
+##Two spaces before the closing hashes  ##
 
-####### Seven hashes#######
+#######Seven hashes#######
