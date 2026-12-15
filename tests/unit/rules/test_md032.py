@@ -155,6 +155,21 @@ class TestMD032:
 
         assert rule.check(doc, config) == []
 
+    def test_multiline_comment_counts_as_blank(self, rule: MD032, config: MD032Config) -> None:
+        """Every line of an HTML block holding only a comment separates a list like a blank.
+
+        A comment inside a paragraph, or an HTML block with text after the comment, does not.
+        """
+        content = load_fixture("md032", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (23, "Expected blank line above list"),
+            (29, "Expected blank line above list"),
+        ]
+
     def test_list_in_blockquote_missing_blanks(self, rule: MD032, config: MD032Config) -> None:
         """A list inside a blockquote still needs separation from quoted blocks."""
         content = load_fixture("md032", "blockquote_missing_blank.md")
@@ -260,6 +275,16 @@ class TestMD032Fix:
         fixed_doc = Document(Path("test.md"), result)
         assert rule.fix(fixed_doc, config) is None
         assert MD028().check(fixed_doc, MD028Config()) == []
+
+    def test_fix_keeps_multiline_comment_attached(self, rule: MD032, config: MD032Config) -> None:
+        """Only lists not separated by a comment-only HTML block get a blank line."""
+        content = load_fixture("md032", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        lines = content.split("\n")
+        assert result == "\n".join([*lines[:22], "", *lines[22:28], "", *lines[28:]])
 
     def test_fix_list_directly_after_quoted_list(self, rule: MD032, config: MD032Config) -> None:
         """A blank line added next to a quoted list keeps `>` only within the quote."""

@@ -98,6 +98,8 @@ Uses `markdown-it-py` for token-based parsing. The `Document` class provides:
 - `fence_delimiter_lines`: (cached) `frozenset[int]` of 1-indexed opening and closing fence lines, a subset of
   `code_block_lines` whose whitespace is not code content
 - `html_block_lines`: (cached) `set[int]` of 1-indexed line numbers inside HTML blocks
+- `comment_block_lines`: (cached) `frozenset[int]` of 1-indexed lines of HTML blocks holding only comments; every
+  line of a comment spanning several lines separates blocks like a blank line, though `is_blank_line()` cannot tell
 - `code_span_positions`: (cached) `dict[int, set[int]]` mapping line numbers to 1-indexed column positions inside
   inline code spans
 - `front_matter_lines`: (cached) `frozenset[int]` of 1-indexed line numbers of the front matter, delimiters included

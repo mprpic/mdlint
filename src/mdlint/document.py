@@ -13,6 +13,7 @@ _BLANK_LINE_PATTERN = re.compile(r"(?:\s|>|<!--(?:(?!-->).)*-->)*")
 _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
 _CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def is_blank_line(line: str) -> bool:
@@ -356,6 +357,23 @@ class Document:
                 and len(match.group(1)) >= len(token.markup)
             ):
                 lines.add(last)
+        return frozenset(lines)
+
+    @cached_property
+    def comment_block_lines(self) -> frozenset[int]:
+        """1-indexed line numbers of HTML blocks that hold nothing but comments.
+
+        A comment spanning several lines renders as nothing, like a one-line comment, but
+        its opening and closing lines are not blank to `is_blank_line()` on their own.
+        """
+        lines: set[int] = set()
+        for token in self.tokens:
+            if (
+                token.type == "html_block"
+                and token.map
+                and not _HTML_COMMENT.sub("", token.content).strip()
+            ):
+                lines.update(range(token.map[0] + 1, token.map[1] + 1))
         return frozenset(lines)
 
     @cached_property
