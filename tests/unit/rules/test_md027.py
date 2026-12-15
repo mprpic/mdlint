@@ -125,6 +125,15 @@ class TestMD027:
 
         assert [v.line for v in violations] == [1, 2]
 
+    def test_whitespace_only_lines(self, rule: MD027, config: MD027Config) -> None:
+        """Extra spaces on a quote line with no other content are reported."""
+        content = load_fixture("md027", "whitespace_only.md")
+        doc = Document(Path("whitespace_only.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(4, 2), (6, 2), (9, 4), (13, 4)]
+
     def test_violation_details(self, rule: MD027, config: MD027Config) -> None:
         """Violation includes correct details."""
         content = load_fixture("md027", "invalid.md")
@@ -190,8 +199,24 @@ class TestMD027:
         result = rule.fix(Document(Path("test.md"), content), config)
         assert result == "> Paragraph with extra space\n>     ---\n"
 
+    def test_fix_whitespace_only_lines(self, rule: MD027, config: MD027Config) -> None:
+        """Fix drops all spaces after the marker on a quote line with no other content."""
+        content = load_fixture("md027", "whitespace_only.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == (
+            "# Whitespace-Only Quote Lines\n\n> Paragraph\n>\n> Paragraph\n>\n\n"
+            "> > Nested\n> >\n> > Nested\n\n- > Quote in list\n  >\n  > Quote in list\n\n"
+            "> - Item\n>   \n>   continuation of item\n"
+        )
+
     @pytest.mark.parametrize(
-        "filename", ["invalid.md", "nested_blockquote.md", "paragraph_continuation.md"]
+        "filename",
+        [
+            "invalid.md",
+            "nested_blockquote.md",
+            "paragraph_continuation.md",
+            "whitespace_only.md",
+        ],
     )
     def test_fix_is_idempotent(self, rule: MD027, config: MD027Config, filename: str) -> None:
         """Fixing an already fixed document changes nothing."""

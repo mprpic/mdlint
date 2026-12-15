@@ -61,7 +61,7 @@ class MD027(Rule[MD027Config]):
                 continue
             rest = line[len(prefix) :]
             text = rest.lstrip(" \t")
-            if text and len(text) < len(rest):
+            if len(text) < len(rest):
                 results.append((line_num, marker + 1, len(line) - len(text)))
 
         return results
@@ -89,7 +89,10 @@ class MD027(Rule[MD027Config]):
             prefix_end = len(document.container_prefix(line_num))
             if self._changes_block(line[prefix_end:], line[end:]):
                 continue
-            lines[line_num - 1] = line[:prefix_end] + line[end:]
+            # With nothing after the spaces, the one space left behind would be trailing
+            # whitespace that MD009 flags.
+            prefix = line[:prefix_end] if line[end:] else line[:prefix_end].rstrip()
+            lines[line_num - 1] = prefix + line[end:]
             changed = True
 
         return "\n".join(lines) if changed else None
