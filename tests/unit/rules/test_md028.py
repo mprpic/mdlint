@@ -229,3 +229,31 @@ class TestMD028:
         result = rule.fix(doc, config)
         assert result == "> Plain one.\n>\n> Plain two.\n\n> [!caution]\n> Careful.\n"
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_quote_ending_with_lazy_line(self, rule: MD028, config: MD028Config) -> None:
+        """A quote ends after its lazy continuation lines, so the blank line after them counts."""
+        content = load_fixture("md028", "lazy_continuation.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [3, 9]
+
+    def test_fix_quote_ending_with_lazy_line(self, rule: MD028, config: MD028Config) -> None:
+        """The merged blank line keeps the list indentation of the quotes it joins."""
+        content = load_fixture("md028", "lazy_continuation.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result is not None
+        fixed_lines = result.split("\n")
+        assert fixed_lines[2] == ">"
+        assert fixed_lines[8] == "  >"
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_quotes_in_different_containers(self, rule: MD028, config: MD028Config) -> None:
+        """A quote in a list item and a quote after the list are not one split quote."""
+        content = load_fixture("md028", "different_containers.md")
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None
