@@ -54,7 +54,7 @@ class MD041(Rule[MD041Config]):
     summary = "First line in a file should be a top-level heading"
     config_class = MD041Config
 
-    HTML_HEADING_RE = re.compile(r"<(h[1-6])\b", re.IGNORECASE)
+    HTML_HEADING_RE = re.compile(r"<(h[1-6])(?=[\s/>]|$)", re.IGNORECASE)
 
     description = (
         "This rule checks that the first line in a document is a top-level "
@@ -108,8 +108,11 @@ The heading should be at the beginning.
                 continue
             if token.map is None:
                 continue
-            # Skip HTML comments (not real content)
-            if token.type == "html_block" and token.content.lstrip().startswith("<!--"):
+            # Skip HTML comments (not real content); any other HTML block is
+            # judged by its first tag, so a comment followed by more HTML is not
+            # skipped.
+            html = token.content.strip()
+            if token.type == "html_block" and html.startswith("<!--") and html.endswith("-->"):
                 continue
 
             line = token.map[0] + 1
@@ -133,7 +136,7 @@ The heading should be at the beginning.
 
             # HTML headings (<h1>, <h2>, etc.)
             if token.type == "html_block":
-                match = self.HTML_HEADING_RE.search(token.content)
+                match = self.HTML_HEADING_RE.match(html)
                 if match:
                     html_level = int(match.group(1)[1])
                     if html_level == target_level:
