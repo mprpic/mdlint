@@ -26,8 +26,9 @@ class MD032(Rule[MD032Config]):
         "line above, and the last list at the end of a document does not "
         "require a blank line below.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
-        "blank, so lists inside blockquotes and lists directly below a "
-        "directive comment are accepted."
+        "blank, as does every line of a comment that spans several lines, so "
+        "lists inside blockquotes and lists directly below a directive comment "
+        "are accepted."
     )
 
     rationale = (
@@ -114,7 +115,11 @@ Some text here.
             # Check blank line above
             if list_start > 1:
                 line_above = document.get_line(list_start - 1)
-                if line_above is not None and not is_blank_line(line_above):
+                if (
+                    line_above is not None
+                    and not is_blank_line(line_above)
+                    and list_start - 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=list_start,
@@ -137,7 +142,11 @@ Some text here.
                 and list_end < len(document.lines)
             ):
                 line_below = document.get_line(list_end + 1)
-                if line_below is not None and not is_blank_line(line_below):
+                if (
+                    line_below is not None
+                    and not is_blank_line(line_below)
+                    and list_end + 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=list_end,
@@ -169,12 +178,20 @@ Some text here.
             # blank line; only check below if the last mapped line is non-blank.
             last_line = document.get_line(list_end)
             if last_line is not None and not is_blank_line(last_line) and list_end < num_doc_lines:
-                if not is_blank_line(lines[list_end]):
+                # lines[list_end] is the blank the next list's fix inserted above itself, if any
+                if (
+                    not is_blank_line(lines[list_end])
+                    and list_end + 1 not in document.comment_block_lines
+                ):
                     lines.insert(list_end, document.blank_line_between(list_end, list_end + 1))
                     changed = True
 
             # Fix blank line above
-            if list_start > 1 and not is_blank_line(lines[list_start - 2]):
+            if (
+                list_start > 1
+                and not is_blank_line(lines[list_start - 2])
+                and list_start - 1 not in document.comment_block_lines
+            ):
                 lines.insert(
                     list_start - 1, document.blank_line_between(list_start - 1, list_start)
                 )
