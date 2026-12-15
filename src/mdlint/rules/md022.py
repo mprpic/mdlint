@@ -48,8 +48,9 @@ class MD022(Rule[MD022Config]):
         "`lines_above` or `lines_below` to `-1` to disable the "
         "respective check.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
-        "blank, so headings inside blockquotes and headings directly below a "
-        "directive comment are accepted. A heading that opens a list item "
+        "blank, as does every line of a comment that spans several lines, so "
+        "headings inside blockquotes and headings directly below a directive "
+        "comment are accepted. A heading that opens a list item "
         "whose marker sits alone on the line above needs no blank line above "
         "it, because a blank line there would end the list item.\n\n"
         "Front matter is ignored by default, so a heading on the line "
@@ -160,6 +161,12 @@ Some more text.
         lines = document.content.split("\n")
         num_doc_lines = len(document.lines)
         skipped_above = self._skipped_lines_above(document, config)
+        # Whether each line of `lines` counts as blank, kept in step with insertions so the
+        # lines of a multi-line comment can still be found once indices shift
+        blank = [
+            is_blank_line(line) or i + 1 in document.comment_block_lines
+            for i, line in enumerate(lines)
+        ]
         changed = False
 
         # Process headings from bottom to top so insertions don't shift indices
@@ -171,14 +178,15 @@ Some more text.
             if lines_below > 0 and heading_end < num_doc_lines:
                 existing_below = 0
                 idx = heading_end
-                while idx < num_doc_lines and is_blank_line(lines[idx]):
+                while idx < num_doc_lines and blank[idx]:
                     existing_below += 1
                     idx += 1
                 if existing_below < lines_below:
                     blanks_to_add = lines_below - existing_below
-                    blank = document.blank_line_between(heading_end, heading_end + 1)
+                    blank_line = document.blank_line_between(heading_end, heading_end + 1)
                     for _ in range(blanks_to_add):
-                        lines.insert(heading_end, blank)
+                        lines.insert(heading_end, blank_line)
+                        blank.insert(heading_end, True)
                     changed = True
 
             # Fix blank lines above
@@ -189,7 +197,7 @@ Some more text.
             ):
                 existing_above = 0
                 idx = heading_start - 1
-                while idx >= 0 and (idx < skipped_above or is_blank_line(lines[idx])):
+                while idx >= 0 and (idx < skipped_above or blank[idx]):
                     existing_above += 1
                     idx -= 1
                 if existing_above < lines_above:
@@ -197,9 +205,10 @@ Some more text.
                     # disable-next-line directives stay attached to the heading.
                     blanks_to_add = lines_above - existing_above
                     insert_at = max(idx + 1, skipped_above)
-                    blank = document.blank_line_between(idx + 1, heading_start + 1)
+                    blank_line = document.blank_line_between(idx + 1, heading_start + 1)
                     for _ in range(blanks_to_add):
-                        lines.insert(insert_at, blank)
+                        lines.insert(insert_at, blank_line)
+                        blank.insert(insert_at, True)
                     changed = True
 
         if not changed:
@@ -248,8 +257,10 @@ Some more text.
 
         while line_num >= 1:
             line_content = document.get_line(line_num)
-            if line_num <= skipped_above or (
-                line_content is not None and is_blank_line(line_content)
+            if (
+                line_num <= skipped_above
+                or line_num in document.comment_block_lines
+                or (line_content is not None and is_blank_line(line_content))
             ):
                 count += 1
                 line_num -= 1
@@ -274,7 +285,9 @@ Some more text.
 
         while line_num <= len(document.lines):
             line_content = document.get_line(line_num)
-            if line_content is not None and is_blank_line(line_content):
+            if line_num in document.comment_block_lines or (
+                line_content is not None and is_blank_line(line_content)
+            ):
                 count += 1
                 line_num += 1
             else:
