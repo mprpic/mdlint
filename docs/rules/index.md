@@ -5,30 +5,25 @@ hide:
 
 # Rules
 
-## Rule Compatibility Matrix
+## Differences from markdownlint
 
-The following table shows rule availability across mdlint and the
-[Ruby](https://github.com/markdownlint/markdownlint) and
-[JavaScript](https://github.com/DavidAnson/markdownlint) `markdownlint` implementations. The rule behavior is mostly
-consistent with that of the `markdownlint` projects (slight preference to the JavaScript implementation), but may differ
-slightly over time as the project evolves.
+mdlint uses the rule IDs, names, and options of the JavaScript
+[markdownlint](https://github.com/DavidAnson/markdownlint), but its rules differ in these ways:
 
-| Rule(s)     | mdlint | Ruby markdownlint | JS markdownlint | Notes                       |
-|-------------|:------:|:-----------------:|:---------------:|-----------------------------|
-| MD001       |   ✓    |         ✓         |        ✓        |                             |
-| MD002       |   —    |         ✓         |        —        | Not implemented (use MD041) |
-| MD003–MD005 |   ✓    |         ✓         |        ✓        |                             |
-| MD006       |   —    |         ✓         |        —        | Not implemented (use MD007) |
-| MD007       |   ✓    |         ✓         |        ✓        |                             |
-| MD008       |   —    |         —         |        —        | Not implemented             |
-| MD009–MD014 |   ✓    |         ✓         |        ✓        |                             |
-| MD015–MD017 |   —    |         —         |        —        | Not implemented             |
-| MD018–MD041 |   ✓    |         ✓         |        ✓        |                             |
-| MD042–MD045 |   ✓    |         —         |        ✓        |                             |
-| MD046–MD047 |   ✓    |         ✓         |        ✓        |                             |
-| MD048–MD056 |   ✓    |         —         |        ✓        |                             |
-| MD057       |   —    |         —         |        —        | Not implemented             |
-| MD058–MD060 |   ✓    |         —         |        ✓        |                             |
+- MD002 and MD006 are not implemented (markdownlint removed them too); use MD041 and MD007 instead.
+- MD010 and MD044 skip code blocks and code spans by default (`code_blocks = false`); markdownlint checks them.
+- MD025 ignores a title in front matter unless `front_matter_title` is set; markdownlint matches `title:` lines by
+  default.
+- MD046 requires fenced code blocks by default; markdownlint accepts either style if it is used consistently.
+- These markdownlint options are not supported: MD009 `list_item_empty_lines` and `strict`, MD010
+  `ignore_code_languages` and `spaces_per_tab`, MD013 `stern`, MD027 `list_items`, and MD055 `style = "per_table"`.
+- mdlint can also fix MD001, MD003, MD028, MD035, MD046, MD048, and MD055, but not MD037 and MD054, which markdownlint
+  can fix.
+- Rules decide edge cases by how markdown-it parses the document, so on unusual Markdown they can report lines that
+  markdownlint does not, and the reverse.
+
+mdlint does not read markdownlint configuration files or `<!-- markdownlint-disable -->` comments. See
+[Configuration](../configuration.md) and [Inline suppression](../usage.md#inline-suppression) for the mdlint equivalents.
 
 ## Available Rules
 
