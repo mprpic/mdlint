@@ -11,7 +11,7 @@ from mkdocs.utils import get_relative_url
 
 from mdlint.rules import RULE_REGISTRY
 
-_RULE_PAGE_RE = re.compile(r"^rules/(md\d+)\.md$")
+_RULE_PAGE_RE = re.compile(r"^rules/(mdl?\d+)\.md$")
 
 _nav = None
 

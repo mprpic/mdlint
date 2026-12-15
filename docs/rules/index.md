@@ -8,7 +8,9 @@ hide:
 ## Differences from markdownlint
 
 mdlint uses the rule IDs, names, and options of the JavaScript
-[markdownlint](https://github.com/DavidAnson/markdownlint), but its rules differ in these ways:
+[markdownlint](https://github.com/DavidAnson/markdownlint). Rules original to mdlint, which markdownlint does not have,
+use the `MDL` prefix (`MDL001`, `MDL002`, ...), so an `MD` ID always means the markdownlint rule of that number. The
+rules that markdownlint also has differ in these ways:
 
 - MD002 and MD006 are not implemented (markdownlint removed them too); use MD041 and MD007 instead.
 - MD010 and MD044 skip code blocks and code spans by default (`code_blocks = false`); markdownlint checks them.

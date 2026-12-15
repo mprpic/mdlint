@@ -84,6 +84,15 @@ class MD001(Rule):
         return
 ```
 
+#### Rule IDs
+
+- `MDxxx` IDs mean the markdownlint rule of the same ID and name. Use one only for a rule that implements that
+  markdownlint rule; never invent new `MD` numbers, since markdownlint may assign them later.
+- Rules original to mdlint (no markdownlint equivalent) get the next free `MDLxxx` ID, starting at `MDL001`, and a
+  descriptive kebab-case name. This applies to every new rule proposed in the issue tracker unless the issue names a
+  markdownlint rule.
+- IDs are never reused, even after a rule is removed.
+
 ### Document Parsing
 
 Uses `markdown-it-py` for token-based parsing. The `Document` class provides:
@@ -184,6 +193,10 @@ regex for matching reference definition lines) are accessed directly on the `Doc
 above.
 
 ## Adding a New Rule
+
+Pick the rule ID first (see Rule IDs above): `MDxxx` for a markdownlint rule, the next free `MDLxxx` for a rule
+original to mdlint. Below, `mdXXX` stands for the lowercase ID, so an original rule uses `mdl001.py`,
+`test_mdl001.py`, `tests/fixtures/mdl001/` and `docs/rules/mdl001.md`.
 
 1. Create `src/mdlint/rules/mdXXX.py`
 2. Define config class if needed (extend `RuleConfig`)
