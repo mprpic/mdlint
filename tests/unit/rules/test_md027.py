@@ -134,6 +134,28 @@ class TestMD027:
 
         assert [(v.line, v.column) for v in violations] == [(4, 2), (6, 2), (9, 4), (13, 4)]
 
+    def test_tab_after_marker(self, rule: MD027, config: MD027Config) -> None:
+        """A tab in a quoted line's indentation counts as list indentation as far as it reaches."""
+        content = load_fixture("md027", "tab_after_marker.md")
+        doc = Document(Path("tab_after_marker.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(9, 2), (11, 2), (13, 4)]
+
+    def test_fix_tab_after_marker(self, rule: MD027, config: MD027Config) -> None:
+        """Fix leaves tab list indentation alone and drops extra space after other tabs."""
+        content = load_fixture("md027", "tab_after_marker.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == (
+            "# Tabs After the Blockquote Marker\n\n"
+            "> - Item\n>\t\tcontinuation indented with tabs\n>\t\t\n"
+            ">\t continuation indented with a tab and a space\n\n"
+            "> 10. Item\n> lazy continuation short of the content column\n\n"
+            "> Paragraph with a tab and a space\n\n> > Nested quote with a tab and a space\n\n"
+            "  > - Item\n  > \tcontinuation with a tab past the content column\n"
+        )
+
     def test_violation_details(self, rule: MD027, config: MD027Config) -> None:
         """Violation includes correct details."""
         content = load_fixture("md027", "invalid.md")
@@ -216,6 +238,7 @@ class TestMD027:
             "nested_blockquote.md",
             "paragraph_continuation.md",
             "whitespace_only.md",
+            "tab_after_marker.md",
         ],
     )
     def test_fix_is_idempotent(self, rule: MD027, config: MD027Config, filename: str) -> None:

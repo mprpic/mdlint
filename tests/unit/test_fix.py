@@ -269,7 +269,7 @@ class TestFixPreservesRendering:
         [
             ("MD007", {}, "rendering_list_paragraph.md"),  # would pull the paragraph in
             ("MD007", {}, "rendering_lazy_line.md"),  # would make a lazy line a list
-            ("MD027", {}, "rendering_quote_tab.md"),  # would move a tab-indented paragraph
+            ("MD027", {}, "rendering_quote_lazy_line.md"),  # lazy line would become a list
             ("MD046", {"style": "fenced"}, "rendering_code_tab.md"),  # code would leave the list
             ("MD003", {"style": "atx"}, "rendering_setext_hash.md"),  # "#" would close the ATX
             ("MD029", {"style": "ordered"}, "rendering_wide_numbers.md"),  # "10." needs 4 spaces

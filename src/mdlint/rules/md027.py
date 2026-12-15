@@ -45,15 +45,21 @@ class MD027(Rule[MD027Config]):
 >  there should only be one.
 """
 
-    def _find_multiple_space_lines(self, document: Document) -> list[tuple[int, int, int]]:
-        """Return (line number, column of the `>`, end of the extra spaces) per offending line."""
-        skipped = document.code_block_lines | document.html_block_lines
-        results: list[tuple[int, int, int]] = []
+    def _find_multiple_space_lines(
+        self, document: Document
+    ) -> list[tuple[int, int, int, int, str]]:
+        """Return (line number, column of the `>`, prefix end, spaces end, line) per offender.
 
-        for line_num, line in enumerate(document.lines, start=1):
+        The last three describe the line with the tabs in its indentation expanded.
+        """
+        skipped = document.code_block_lines | document.html_block_lines
+        expanded = _expand_indent_tabs(document)
+        results: list[tuple[int, int, int, int, str]] = []
+
+        for line_num, line in enumerate(expanded.lines, start=1):
             if line_num in skipped:
                 continue
-            prefix = document.container_prefix(line_num)
+            prefix = expanded.container_prefix(line_num)
             marker = prefix.rfind(">")
             # Only whitespace right after a quote marker counts; a list item opened inside
             # the quote owns the indentation that follows it.
@@ -62,7 +68,10 @@ class MD027(Rule[MD027Config]):
             rest = line[len(prefix) :]
             text = rest.lstrip(" \t")
             if len(text) < len(rest):
-                results.append((line_num, marker + 1, len(line) - len(text)))
+                # Tabs before the marker were expanded, so find it in the original line.
+                original = document.lines[line_num - 1]
+                column = _nth_index(original, ">", prefix.count(">"))
+                results.append((line_num, column + 1, len(prefix), len(line) - len(text), line))
 
         return results
 
@@ -77,16 +86,14 @@ class MD027(Rule[MD027Config]):
                 message="Multiple spaces after blockquote symbol",
                 context=document.get_line(line_num),
             )
-            for line_num, marker, _ in self._find_multiple_space_lines(document)
+            for line_num, marker, _, _, _ in self._find_multiple_space_lines(document)
         ]
 
     def fix(self, document: Document, config: MD027Config) -> str | None:
         """Fix multiple spaces after blockquote marker by collapsing to one."""
         lines = document.content.split("\n")
         changed = False
-        for line_num, marker, end in self._find_multiple_space_lines(document):
-            line = lines[line_num - 1]
-            prefix_end = len(document.container_prefix(line_num))
+        for line_num, _, prefix_end, end, line in self._find_multiple_space_lines(document):
             if self._changes_block(line[prefix_end:], line[end:]):
                 continue
             # With nothing after the spaces, the one space left behind would be trailing
@@ -113,3 +120,31 @@ class MD027(Rule[MD027Config]):
             return [(token.type, token.map) for token in tokens]
 
         return shape(indented) != shape(dedented)
+
+
+def _expand_indent_tabs(document: Document) -> Document:
+    """Return the document with tabs in the indentation of quoted lines expanded to spaces.
+
+    A tab can hold both the quote's optional space and indentation for a list item inside
+    the quote, or straddle the item's content column. ``container_prefix`` cannot split a
+    tab, so list indentation hidden in one would read as extra space after the marker.
+    Block structure expands tabs to the next multiple of four columns, so the expanded copy
+    parses the same.
+    """
+    lines = document.content.split("\n")
+    changed = False
+    for index, line in enumerate(document.lines):
+        prefix = document.container_prefix(index + 1)
+        indent = len(line) - len(line[len(prefix) :].lstrip(" \t"))
+        if ">" in prefix and "\t" in line[:indent]:
+            lines[index] = line[:indent].expandtabs(4) + line[indent:]
+            changed = True
+    return Document(document.path, "\n".join(lines)) if changed else document
+
+
+def _nth_index(text: str, char: str, count: int) -> int:
+    """Index of the `count`-th occurrence of `char` in `text`."""
+    index = -1
+    for _ in range(count):
+        index = text.index(char, index + 1)
+    return index
