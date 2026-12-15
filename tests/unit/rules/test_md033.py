@@ -271,6 +271,27 @@ Some text.
 
         assert rule.check(doc, config) == []
 
+    def test_space_after_bracket_not_a_tag(self, rule: MD033, config: MD033Config) -> None:
+        """Whitespace after "<" makes it text, so "< div>" is not an element."""
+        content = load_fixture("md033", "space_after_bracket.md")
+        doc = Document(Path("space_after_bracket.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (5, 24, "Element <br> is not allowed"),
+            (9, 16, "Element <br> is not allowed"),
+        ]
+
+    def test_space_after_bracket_allowed_elements(self, rule: MD033) -> None:
+        """Real tags beside "< br>" text still follow both allowed lists."""
+        content = load_fixture("md033", "space_after_bracket.md")
+        doc = Document(Path("space_after_bracket.md"), content)
+
+        assert rule.check(doc, MD033Config(allowed_elements=["br"])) == []
+        violations = rule.check(doc, MD033Config(table_allowed_elements=["br"]))
+        assert [(v.line, v.column) for v in violations] == [(5, 24)]
+
     def test_angle_bracket_destination_not_html(self, rule: MD033, config: MD033Config) -> None:
         """A link destination in angle brackets is not HTML, even if it reads like a tag."""
         content = load_fixture("md033", "angle_destination.md")
