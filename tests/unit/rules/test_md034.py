@@ -392,6 +392,37 @@ Some text:
             "See https://. now.",
         ]
 
+    def test_email_domains(self, rule: MD034, config: MD034Config) -> None:
+        """An email domain ends where GFM ends it, and one ending in no letter is no address."""
+        content = load_fixture("md034", "email_domains.md")
+        doc = Document(Path("email_domains.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 10, "Bare URL used: foo@instance.container.d"),
+            (5, 11, "Bare URL used: foo@instance.container.d"),
+            (7, 10, "Bare URL used: foo@a.b"),
+            (9, 10, "Bare URL used: foo@a.b-c"),
+            (11, 10, "Bare URL used: foo@a.b"),
+        ]
+
+    def test_fix_email_domains(self, rule: MD034, config: MD034Config) -> None:
+        """Fix wraps the whole address GFM links, leaving a trailing "." outside."""
+        content = load_fixture("md034", "email_domains.md")
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result is not None
+        assert result.splitlines()[2:11:2] == [
+            "Write to <foo@instance.container.d> for help.",
+            "Write to (<foo@instance.container.d>) for help.",
+            "Write to <foo@a.b>. for help.",
+            "Write to <foo@a.b-c> for help.",
+            "Write to <foo@a.b>..c for help.",
+        ]
+        assert result.splitlines()[11:] == content.splitlines()[11:]
+
     def test_url_in_parentheses(self, rule: MD034, config: MD034Config) -> None:
         """A URL or email in parentheses in plain text is bare; one in a link destination is not."""
         content = load_fixture("md034", "parentheses.md")

@@ -62,63 +62,42 @@ And Jimmy also said:
     ) -> list[tuple[int, str, int]]:
         """Find blank lines that sit between two blockquote sections.
 
-        Returns a list of (line_num, indent, next_quote_line) tuples where
-        line_num is the 1-indexed blank line number, indent is the leading
-        whitespace of the preceding blockquote line, and next_quote_line is
-        the 1-indexed first line of the following blockquote.
+        Uses the token stream, so a quote ends where the parser ends it (after any lazy
+        continuation lines) and only quotes that are siblings in the same container count.
+
+        Returns a list of (line_num, prefix, next_quote_line) tuples where line_num is the
+        1-indexed blank line number, prefix is the container text (such as list indentation)
+        to put before a ``>`` marker on that line, and next_quote_line is the 1-indexed
+        first line of the following blockquote.
         """
-        code_lines = document.code_block_lines
-        total_lines = len(document.lines)
         results: list[tuple[int, str, int]] = []
+        open_maps: list[list[int] | None] = []
+        tokens = document.tokens
 
-        for line_num in range(1, total_lines + 1):
-            if line_num in code_lines:
+        for index, token in enumerate(tokens):
+            if token.type == "blockquote_open":
+                open_maps.append(token.map)
                 continue
-
-            line = document.get_line(line_num)
-            if line is None or line.strip() != "":
+            if token.type != "blockquote_close":
                 continue
-
-            # Look backwards to find a blockquote line before this blank line
-            has_blockquote_before = False
-            before_indent = ""
-            check_line = line_num - 1
-            while check_line >= 1:
-                if check_line in code_lines:
-                    break
-                prev_line = document.get_line(check_line)
-                if prev_line is None:
-                    break
-                if prev_line.strip() == "":
-                    check_line -= 1
-                    continue
-                stripped = prev_line.lstrip()
-                if stripped.startswith(">"):
-                    has_blockquote_before = True
-                    before_indent = prev_line[: len(prev_line) - len(stripped)]
-                break
-
-            if not has_blockquote_before:
+            first = open_maps.pop()
+            following = tokens[index + 1] if index + 1 < len(tokens) else None
+            if (
+                first is None
+                or following is None
+                or following.type != "blockquote_open"
+                or following.map is None
+            ):
                 continue
-
-            # Look forwards to find a blockquote line after this blank line
-            has_blockquote_after = False
-            check_line = line_num + 1
-            while check_line <= total_lines:
-                if check_line in code_lines:
-                    break
-                next_line = document.get_line(check_line)
-                if next_line is None:
-                    break
-                if next_line.strip() == "":
-                    check_line += 1
-                    continue
-                if next_line.lstrip().startswith(">"):
-                    has_blockquote_after = True
-                break
-
-            if has_blockquote_after:
-                results.append((line_num, before_indent, check_line))
+            gap = range(first[1] + 1, following.map[0] + 1)
+            # A non-empty gap line is content the parser emits no token for (a reference
+            # definition) or the `>` of an enclosing quote; either way the quotes are not
+            # separated by blank lines alone.
+            if any((document.get_line(line_num) or "").strip() for line_num in gap):
+                continue
+            for line_num in gap:
+                prefix = document.continuation_prefix(line_num)
+                results.append((line_num, prefix, following.map[0] + 1))
 
         return results
 
@@ -159,8 +138,8 @@ And Jimmy also said:
             return None
 
         lines = document.content.split("\n")
-        for line_num, indent, _ in gaps:
-            lines[line_num - 1] = indent + ">"
+        for line_num, prefix, _ in gaps:
+            lines[line_num - 1] = prefix + ">"
 
         return "\n".join(lines)
 

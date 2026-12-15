@@ -73,8 +73,15 @@ Contact us at user@example.com for support.
 
     # Email addresses with an optional mailto: scheme. An address right after "/" is
     # the user part of a URL such as ssh://git@github.com/, so it is not matched.
+    # As in GFM, the domain runs on through letters, digits, "-" and every "." followed
+    # by a letter or digit, needs a ".", and must end in a letter; one that ends
+    # otherwise (foo@a.b-, foo@a.b.1) is not an address at all, not a shorter one. GFM
+    # also links a domain with "_" or one starting with "." (foo@.service), but those
+    # are not autolinks in angle brackets, so such addresses are not matched.
     EMAIL_PATTERN = re.compile(
-        r"(?<![a-zA-Z0-9._%+/-])(?:mailto:)?[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
+        r"(?<![a-zA-Z0-9._%+/-])(?:mailto:)?[a-zA-Z0-9._%+-]+"
+        r"@[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9-]*)+"
+        r"(?<=[a-zA-Z])(?![a-zA-Z0-9_-]|\.[a-zA-Z0-9])",
         re.IGNORECASE,
     )
 

@@ -324,6 +324,21 @@ class TestMD058:
 
         assert rule.check(doc, config) == []
 
+    def test_multiline_comment_counts_as_blank(self, rule: MD058, config: MD058Config) -> None:
+        """Every line of an HTML block holding only a comment separates a table like a blank.
+
+        A comment inside a paragraph, or an HTML block with text after the comment, does not.
+        """
+        content = load_fixture("md058", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (26, "Table should be preceded by a blank line"),
+            (34, "Table should be preceded by a blank line"),
+        ]
+
     def test_table_after_bare_list_marker(self, rule: MD058, config: MD058Config) -> None:
         """A table opening a list item whose marker is alone on the line above is valid."""
         content = load_fixture("md058", "bare_list_marker.md")
@@ -340,3 +355,13 @@ class TestMD058:
         result = rule.fix(doc, config)
         assert result == "> Text\n>\n> | a | b |\n> | - | - |\n> | 1 | 2 |\n>\n> # Heading\n"
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_keeps_multiline_comment_attached(self, rule: MD058, config: MD058Config) -> None:
+        """Only tables not separated by a comment-only HTML block get a blank line."""
+        content = load_fixture("md058", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        lines = content.split("\n")
+        assert result == "\n".join([*lines[:25], "", *lines[25:33], "", *lines[33:]])

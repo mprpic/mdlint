@@ -26,8 +26,9 @@ class MD058(Rule[MD058Config]):
         "last table at the end of a document does not require a blank line "
         "below.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
-        "blank, so tables inside blockquotes and tables directly below a "
-        "directive comment are accepted. A table that opens a list item whose "
+        "blank, as does every line of a comment that spans several lines, so "
+        "tables inside blockquotes and tables directly below a directive "
+        "comment are accepted. A table that opens a list item whose "
         "marker sits alone on the line above needs no blank line above it, "
         "because a blank line there would end the list item."
     )
@@ -76,7 +77,11 @@ Some text here.
             # Check blank line above
             if table_start_line > 1 and not document.follows_bare_list_marker(table_start):
                 line_above = document.get_line(table_start_line - 1)
-                if line_above is not None and not is_blank_line(line_above):
+                if (
+                    line_above is not None
+                    and not is_blank_line(line_above)
+                    and table_start_line - 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=table_start_line,
@@ -91,7 +96,11 @@ Some text here.
             # Check blank line below
             if table_end_line < len(document.lines):
                 line_below = document.get_line(table_end_line + 1)
-                if line_below is not None and not is_blank_line(line_below):
+                if (
+                    line_below is not None
+                    and not is_blank_line(line_below)
+                    and table_end_line + 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=table_end_line,
@@ -123,13 +132,19 @@ Some text here.
 
             # Fix blank line below
             if table_end < num_doc_lines:
-                if not is_blank_line(lines[table_end]):
+                if (
+                    not is_blank_line(lines[table_end])
+                    and table_end + 1 not in document.comment_block_lines
+                ):
                     lines.insert(table_end, document.blank_line_between(table_end, table_end + 1))
                     changed = True
 
             # Fix blank line above
             if table_start > 0 and not document.follows_bare_list_marker(table_start):
-                if not is_blank_line(lines[table_start - 1]):
+                if (
+                    not is_blank_line(lines[table_start - 1])
+                    and table_start not in document.comment_block_lines
+                ):
                     blank = document.blank_line_between(table_start, table_start + 1)
                     lines.insert(table_start, blank)
                     changed = True

@@ -320,6 +320,21 @@ class TestMD031:
 
         assert rule.check(doc, config) == []
 
+    def test_multiline_comment_counts_as_blank(self, rule: MD031, config: MD031Config) -> None:
+        """Every line of an HTML block holding only a comment separates a fence like a blank.
+
+        A comment inside a paragraph, or an HTML block with text after the comment, does not.
+        """
+        content = load_fixture("md031", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (26, "Fenced code block should be preceded by a blank line"),
+            (34, "Fenced code block should be preceded by a blank line"),
+        ]
+
     def test_fence_after_bare_list_marker(self, rule: MD031, config: MD031Config) -> None:
         """A fence opening a list item whose marker is alone on the line above is valid."""
         content = load_fixture("md031", "bare_list_marker.md")
@@ -346,3 +361,13 @@ class TestMD031:
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_fix_keeps_multiline_comment_attached(self, rule: MD031, config: MD031Config) -> None:
+        """Only fences not separated by a comment-only HTML block get a blank line."""
+        content = load_fixture("md031", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        lines = content.split("\n")
+        assert result == "\n".join([*lines[:25], "", *lines[25:33], "", *lines[33:]])

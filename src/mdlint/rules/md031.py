@@ -35,8 +35,9 @@ class MD031(Rule[MD031Config]):
         "inside list items. This can be useful when creating tight lists "
         "containing code fences.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
-        "blank, so fences inside blockquotes and fences directly below a "
-        "directive comment are accepted. A fence that opens a list item whose "
+        "blank, as does every line of a comment that spans several lines, so "
+        "fences inside blockquotes and fences directly below a directive "
+        "comment are accepted. A fence that opens a list item whose "
         "marker sits alone on the line above needs no blank line above it, "
         "because a blank line there would end the list item."
     )
@@ -111,7 +112,11 @@ Some more text here.
             # Check blank line above
             if fence_start_line > 1 and not document.follows_bare_list_marker(fence_start):
                 line_above = document.get_line(fence_start_line - 1)
-                if line_above is not None and not is_blank_line(line_above):
+                if (
+                    line_above is not None
+                    and not is_blank_line(line_above)
+                    and fence_start_line - 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=fence_start_line,
@@ -126,7 +131,11 @@ Some more text here.
             # Check blank line below
             if closed and fence_end_line < len(document.lines):
                 line_below = document.get_line(fence_end_line + 1)
-                if line_below is not None and not is_blank_line(line_below):
+                if (
+                    line_below is not None
+                    and not is_blank_line(line_below)
+                    and fence_end_line + 1 not in document.comment_block_lines
+                ):
                     violations.append(
                         Violation(
                             line=fence_end_line,
@@ -158,13 +167,19 @@ Some more text here.
 
             # Fix blank line below
             if closed and fence_end < num_doc_lines:
-                if not is_blank_line(lines[fence_end]):
+                if (
+                    not is_blank_line(lines[fence_end])
+                    and fence_end + 1 not in document.comment_block_lines
+                ):
                     lines.insert(fence_end, document.blank_line_between(fence_end, fence_end + 1))
                     changed = True
 
             # Fix blank line above
             if fence_start > 0 and not document.follows_bare_list_marker(fence_start):
-                if not is_blank_line(lines[fence_start - 1]):
+                if (
+                    not is_blank_line(lines[fence_start - 1])
+                    and fence_start not in document.comment_block_lines
+                ):
                     blank = document.blank_line_between(fence_start, fence_start + 1)
                     lines.insert(fence_start, blank)
                     changed = True

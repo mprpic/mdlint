@@ -272,6 +272,19 @@ class TestMD054:
         assert violations[0].column == 1
         assert "Inline link" in violations[0].message
 
+    def test_unclosed_inline_link(self, rule: MD054) -> None:
+        """An unclosed inline link is checked in linear time, not by exponential backtracking."""
+        config = MD054Config(inline=False)
+        content = load_fixture("md054", "unclosed_inline_link.md")
+        doc = Document(Path("unclosed_inline_link.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 5
+        assert violations[0].column == 1
+        assert "Inline link" in violations[0].message
+
     def test_multiple_links_on_same_line(self, rule: MD054) -> None:
         """Multiple links on the same line are each checked."""
         config = MD054Config(inline=False)

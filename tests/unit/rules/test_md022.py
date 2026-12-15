@@ -287,6 +287,21 @@ class TestMD022:
 
         assert rule.check(doc, config) == []
 
+    def test_multiline_comment_counts_as_blank(self, rule: MD022, config: MD022Config) -> None:
+        """Every line of an HTML block holding only a comment separates a heading like a blank.
+
+        A comment inside a paragraph, or an HTML block with text after the comment, does not.
+        """
+        content = load_fixture("md022", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (24, "Expected 1 blank line(s) above heading, found 0"),
+            (30, "Expected 1 blank line(s) above heading, found 0"),
+        ]
+
     def test_heading_in_blockquote_missing_blanks(self, rule: MD022, config: MD022Config) -> None:
         """A heading inside a blockquote still needs separation from quoted text."""
         content = load_fixture("md022", "blockquote_missing_blank.md")
@@ -500,3 +515,24 @@ class TestMD022Fix:
         content = load_fixture("md022", "bare_list_marker.md")
         doc = Document(Path("test.md"), content)
         assert rule.fix(doc, config) is None
+
+    def test_fix_keeps_multiline_comment_attached(self, rule: MD022, config: MD022Config) -> None:
+        """Only headings not separated by a comment-only HTML block get a blank line."""
+        content = load_fixture("md022", "comment_multiline.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        lines = content.split("\n")
+        assert result == "\n".join([*lines[:23], "", *lines[23:29], "", *lines[29:]])
+
+    def test_fix_counts_multiline_comment_after_insertions(self, rule: MD022) -> None:
+        """Comment lines still count as blank below a heading once blank lines shift them."""
+        config = MD022Config(lines_above=3, lines_below=3)
+        content = load_fixture("md022", "comment_multiline_tight.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        assert result == "# A\n\n<!--\n-->\n# B\n"
+        assert rule.fix(Document(Path("test.md"), result), config) is None
