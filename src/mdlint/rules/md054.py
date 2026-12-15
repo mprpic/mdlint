@@ -94,8 +94,9 @@ Reference links [like this][ref] are also used.
     AUTOLINK_PATTERN = re.compile(r"<((?:https?|ftp)://[^>\s]+|[^@>\s]+@[^@>\s]+\.[^@>\s]+)>")
 
     # Pattern to match inline links/images: [text](url) or ![alt](url)
-    # Supports one level of balanced parentheses in URLs (e.g. Wikipedia links)
-    INLINE_LINK_PATTERN = re.compile(r"(!?)\[([^\]]*)\]\(((?:[^()]*|\([^()]*\))*)\)")
+    # Supports one level of balanced parentheses in URLs (e.g. Wikipedia links).
+    # The possessive [^()]++ keeps an unclosed "[text](" from backtracking exponentially.
+    INLINE_LINK_PATTERN = re.compile(r"(!?)\[([^\]]*)\]\(((?:[^()]++|\([^()]*\))*)\)")
 
     # Pattern to match full reference links/images: [text][ref]
     FULL_REFERENCE_PATTERN = re.compile(r"(!?)\[([^\]]+)\]\[([^\]]+)\]")
