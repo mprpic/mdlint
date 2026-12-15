@@ -77,12 +77,18 @@ HTML image without alt attribute:
     # Pattern to match HTML img tags
     # Matches: <img>, <img ...> or <img ... />; a ">" inside a quoted attribute value does not end
     # the tag, and the attributes may span lines
-    HTML_IMG_PATTERN = re.compile(
-        r"""<\s*img(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>""", re.IGNORECASE
+    HTML_IMG_PATTERN = re.compile(r"""<img(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>""", re.IGNORECASE)
+
+    # Pattern to match an img tag that is valid CommonMark raw HTML (an open tag); outside an HTML
+    # block, anything else (e.g. `<img "a.png">`) renders as literal text
+    COMMONMARK_IMG_PATTERN = re.compile(
+        r"""<img(?:\s+[a-z_:][a-z0-9_.:-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
+        r"""\s*/?>""",
+        re.IGNORECASE,
     )
 
     # Pattern to find where an img tag may start; the tag may continue on the next line
-    HTML_IMG_START_PATTERN = re.compile(r"<\s*img(?=[\s/>]|$)", re.IGNORECASE)
+    HTML_IMG_START_PATTERN = re.compile(r"<img(?=[\s/>]|$)", re.IGNORECASE)
 
     # Pattern to match alt attribute in HTML
     # Matches: alt="value", alt='value', or alt=value
@@ -236,6 +242,10 @@ HTML image without alt attribute:
 
             if (
                 not match
+                or (
+                    line_num not in document.html_block_lines
+                    and not self.COMMONMARK_IMG_PATTERN.fullmatch(match.group(0))
+                )
                 or column in skip_columns
                 or self._is_escaped(line, start.start(), line_num, document)
             ):

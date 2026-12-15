@@ -68,25 +68,37 @@ Some text here.
 
         markdown-it-py splits lists with mixed markers into separate
         tokens; merge consecutive ranges so they are treated as one list.
+        Only ranges in the same blockquote are merged: a list that ends a
+        quote and a list right after the quote are separate lists.
         """
         list_ranges: list[tuple[int, int]] = []
+        # Index of the innermost open blockquote for each range (-1 outside quotes)
+        range_quotes: list[int] = []
+        quote_stack: list[int] = []
         nesting = 0
 
-        for token in document.tokens:
-            if token.type in ("bullet_list_open", "ordered_list_open"):
+        for index, token in enumerate(document.tokens):
+            if token.type == "blockquote_open":
+                quote_stack.append(index)
+            elif token.type == "blockquote_close":
+                quote_stack.pop()
+            elif token.type in ("bullet_list_open", "ordered_list_open"):
                 if nesting == 0 and token.map:
                     list_start = token.map[0] + 1  # 1-indexed
                     list_end = token.map[1]  # 1-indexed last line
+                    quote = quote_stack[-1] if quote_stack else -1
 
-                    # Merge with previous range if they are adjacent
-                    if list_ranges:
+                    # Merge with previous range if they are adjacent in the same quote
+                    if (
+                        list_ranges
+                        and range_quotes[-1] == quote
+                        and list_ranges[-1][1] + 1 >= list_start
+                    ):
                         prev_start, prev_end = list_ranges[-1]
-                        if prev_end + 1 >= list_start:
-                            list_ranges[-1] = (prev_start, max(prev_end, list_end))
-                        else:
-                            list_ranges.append((list_start, list_end))
+                        list_ranges[-1] = (prev_start, max(prev_end, list_end))
                     else:
                         list_ranges.append((list_start, list_end))
+                        range_quotes.append(quote)
 
                 nesting += 1
             elif token.type in ("bullet_list_close", "ordered_list_close"):

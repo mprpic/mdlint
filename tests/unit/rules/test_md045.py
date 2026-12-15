@@ -304,6 +304,15 @@ class TestMD045:
             (26, 41),
         ]
 
+    def test_malformed_img_tags(self, rule: MD045, config: MD045Config) -> None:
+        """Text that is not a valid open tag renders as text outside an HTML block."""
+        content = load_fixture("md045", "malformed_img.md")
+        doc = Document(Path("malformed_img.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(16, 6), (20, 1)]
+
     def test_img_in_front_matter_ignored(self, rule: MD045, config: MD045Config) -> None:
         """An img tag in front matter is metadata, not an image."""
         content = "---\ntitle: The <img> element\n---\n\n# Title\n"

@@ -237,6 +237,47 @@ class TestMD041:
         assert violations[0].column == 1
         assert violations[0].context == "Not a heading."
 
+    def test_html_heading_after_comment_in_same_block(
+        self, rule: MD041, config: MD041Config
+    ) -> None:
+        """An HTML block that opens with a comment and has more HTML is not a heading."""
+        content = load_fixture("md041", "comment_html_h1.md")
+        doc = Document(Path("comment_html_h1.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 1
+        assert violations[0].column == 1
+        assert violations[0].message == "First line should be a top-level h1 heading"
+
+    def test_html_wrong_level_after_comment_in_same_block(
+        self, rule: MD041, config: MD041Config
+    ) -> None:
+        """A comment opening an HTML block does not hide the content that follows it."""
+        content = load_fixture("md041", "comment_html_h2.md")
+        doc = Document(Path("comment_html_h2.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 1
+        assert violations[0].column == 1
+        assert violations[0].message == "First line should be a top-level h1 heading"
+
+    def test_html_block_not_starting_with_heading(self, rule: MD041, config: MD041Config) -> None:
+        """An HTML block is judged by its first tag, not by a heading nested later in it."""
+        content = load_fixture("md041", "html_div_h1.md")
+        doc = Document(Path("html_div_h1.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 1
+        assert violations[0].line == 1
+        assert violations[0].column == 1
+        assert violations[0].context == '<div align="center">'
+        assert violations[0].message == "First line should be a top-level h1 heading"
+
     # --- allow_preamble tests ---
 
     def test_allow_preamble_with_heading(self, rule: MD041) -> None:
