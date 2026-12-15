@@ -164,6 +164,15 @@ class TestMD032:
 
         assert [v.line for v in violations] == [2, 3]
 
+    def test_list_directly_after_quoted_list(self, rule: MD032, config: MD032Config) -> None:
+        """A list in a blockquote and a list right outside it are separate lists."""
+        content = load_fixture("md032", "blockquote_adjacent_list.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, 2, 6, 7, 11, 12]
+
 
 class TestMD032Fix:
     @pytest.fixture
@@ -251,3 +260,15 @@ class TestMD032Fix:
         fixed_doc = Document(Path("test.md"), result)
         assert rule.fix(fixed_doc, config) is None
         assert MD028().check(fixed_doc, MD028Config()) == []
+
+    def test_fix_list_directly_after_quoted_list(self, rule: MD032, config: MD032Config) -> None:
+        """A blank line added next to a quoted list keeps `>` only within the quote."""
+        content = load_fixture("md032", "blockquote_adjacent_list.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == (
+            "> * Quoted item\n\n* Item after quote\n\nText.\n\n"
+            "* Item before quote\n\n> * Quoted item\n\nText.\n\n"
+            "> > * Nested quoted item\n>\n> * Quoted item\n"
+        )
+        assert rule.fix(Document(Path("test.md"), result), config) is None
