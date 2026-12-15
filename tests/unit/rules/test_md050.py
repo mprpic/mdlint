@@ -154,6 +154,15 @@ Then uses **asterisks** later.
         assert violations[0].line == 2
         assert violations[0].column == 5
 
+    def test_intraword_asterisks_not_flagged(self, rule: MD050, config: MD050Config) -> None:
+        """Strong touching a word character or an underscore is not flagged for underscore."""
+        content = load_fixture("md050", "intraword_asterisk.md")
+        doc = Document(Path("intraword_asterisk.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(11, 5)]
+
     def test_strong_in_list(self, rule: MD050, config: MD050Config) -> None:
         """Strong markers in list items."""
         content = load_fixture("md050", "list.md")
@@ -291,6 +300,13 @@ class TestMD050Fix:
         assert result is not None
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_fix_skips_intraword_asterisks(self, rule: MD050, config: MD050Config) -> None:
+        """Fix leaves intraword strong alone and converts the rest."""
+        content = load_fixture("md050", "intraword_asterisk.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == content.replace("**regular**", "__regular__")
 
     def test_fix_empty_document(self, rule: MD050, config: MD050Config) -> None:
         """Fix returns None for empty document."""

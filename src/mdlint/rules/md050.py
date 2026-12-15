@@ -3,7 +3,7 @@ from typing import Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
-from mdlint.rules.md049 import emphasis_marker_positions
+from mdlint.rules.md049 import emphasis_marker_positions, is_intraword
 from mdlint.violation import Violation
 
 
@@ -101,6 +101,13 @@ But this uses __underscores__ for bold.
                 if expected_style is None:
                     expected_style = current_style
                 elif current_style != expected_style:
+                    # Intraword strong can only use asterisks per CommonMark spec, so
+                    # don't flag it when expecting underscores.
+                    if expected_style == "underscore" and is_intraword(
+                        document, token.children, positions, i
+                    ):
+                        continue
+
                     violations.append(
                         Violation(
                             line=line,
@@ -158,7 +165,10 @@ But this uses __underscores__ for bold.
                         continue
 
                     position = positions.get(i)
-                    should_fix = self.MARKUP_TO_STYLE[marker] != expected_style
+                    should_fix = self.MARKUP_TO_STYLE[marker] != expected_style and not (
+                        expected_style == "underscore"
+                        and is_intraword(document, token.children, positions, i)
+                    )
                     fix_stack.append(position if should_fix else None)
                     continue
 

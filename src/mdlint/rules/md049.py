@@ -96,6 +96,60 @@ def emphasis_marker_positions(
     return positions
 
 
+def _is_word_char(char: str) -> bool:
+    # markdownlint's intraword test is ``\w``, which includes "_": a new "_" next to one
+    # merges into a longer delimiter run. isalnum() also covers non-ASCII letters, next to
+    # which "_" cannot open or close emphasis either.
+    return char.isalnum() or char == "_"
+
+
+def is_intraword(
+    document: Document,
+    children: list[Token],
+    positions: dict[int, tuple[int, int]],
+    open_index: int,
+) -> bool:
+    """Tell whether an em/strong touches a word character before its opener or after its closer.
+
+    Shared by MD049 and MD050: underscores cannot replace asterisks there without changing
+    what renders, so CommonMark restricts intraword emphasis to asterisks. The raw source
+    is used when both markers have positions, as it also shows characters that are not in an
+    adjacent text token (the markup of an enclosing em/strong, for one).
+    """
+    open_type = children[open_index].type
+    close_type = open_type.replace("_open", "_close")
+    close_index = None
+    depth = 0
+    for index in range(open_index, len(children)):
+        if children[index].type == open_type:
+            depth += 1
+        elif children[index].type == close_type:
+            depth -= 1
+            if depth == 0:
+                close_index = index
+                break
+
+    if open_index in positions and close_index in positions:
+        open_line, open_column = positions[open_index]
+        close_line, close_column = positions[close_index]
+        open_raw = document.get_line(open_line) or ""
+        close_raw = document.get_line(close_line) or ""
+        before = open_raw[open_column - 2] if open_column > 1 else ""
+        after_column = close_column - 1 + len(children[close_index].markup)
+        after = close_raw[after_column : after_column + 1]
+    else:
+        prev = children[open_index - 1] if open_index > 0 else None
+        before = prev.content[-1:] if prev is not None and prev.type == "text" else ""
+        following = (
+            children[close_index + 1]
+            if close_index is not None and close_index + 1 < len(children)
+            else None
+        )
+        after = following.content[:1] if following is not None and following.type == "text" else ""
+
+    return any(_is_word_char(char) for char in (before, after) if char)
+
+
 @dataclass
 class MD049Config(RuleConfig):
     """Configuration for MD049 rule."""
@@ -197,8 +251,8 @@ But this uses _italic_ with underscores.
                     # Intraword emphasis can only use asterisks per
                     # CommonMark spec, so don't flag it when expecting
                     # underscores.
-                    if expected_style == "underscore" and self._is_intraword_emphasis(
-                        token.children, i
+                    if expected_style == "underscore" and is_intraword(
+                        document, token.children, positions, i
                     ):
                         continue
 
@@ -216,35 +270,6 @@ But this uses _italic_ with underscores.
                     )
 
         return violations
-
-    @staticmethod
-    def _is_intraword_emphasis(children: list, em_open_index: int) -> bool:
-        """Check if emphasis is intraword (underscores can't replace it)."""
-        # Check if preceded by alphanumeric character
-        if em_open_index > 0:
-            prev = children[em_open_index - 1]
-            if prev.type == "text" and prev.content and prev.content[-1].isalnum():
-                return True
-
-        # Find matching em_close and check if followed by alphanumeric
-        depth = 0
-        for j in range(em_open_index, len(children)):
-            if children[j].type == "em_open":
-                depth += 1
-            elif children[j].type == "em_close":
-                depth -= 1
-                if depth == 0:
-                    if j + 1 < len(children):
-                        next_token = children[j + 1]
-                        if (
-                            next_token.type == "text"
-                            and next_token.content
-                            and next_token.content[0].isalnum()
-                        ):
-                            return True
-                    break
-
-        return False
 
     def fix(self, document: Document, config: MD049Config) -> str | None:
         """Fix emphasis style by replacing markers to match expected style."""
@@ -297,7 +322,7 @@ But this uses _italic_ with underscores.
                         and position[0] not in code_block_lines
                         and not (
                             expected_style == "underscore"
-                            and self._is_intraword_emphasis(token.children, i)
+                            and is_intraword(document, token.children, positions, i)
                         )
                     )
                     fix_stack.append(position if should_fix else None)

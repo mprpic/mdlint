@@ -166,6 +166,17 @@ class TestMD049:
         assert len(violations) == 1
         assert violations[0].column == 24
 
+    def test_intraword_next_to_underscores_not_flagged(
+        self, rule: MD049, config: MD049Config
+    ) -> None:
+        """Emphasis touching an underscore is intraword: a new "_" would merge with it."""
+        content = load_fixture("md049", "intraword_underscore.md")
+        doc = Document(Path("intraword_underscore.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(15, 1)]
+
     def test_empty_document(self, rule: MD049, config: MD049Config) -> None:
         """Empty document produces no violations."""
         doc = Document(Path("empty.md"), "")
@@ -291,6 +302,13 @@ class TestMD049Fix:
         assert "*a*1" in result
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_fix_skips_emphasis_next_to_underscores(self, rule: MD049, config: MD049Config) -> None:
+        """Fix leaves emphasis touching an underscore alone and converts the rest."""
+        content = load_fixture("md049", "intraword_underscore.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, config)
+        assert result == content.replace("*regular*", "_regular_")
 
     def test_fix_empty_document(self, rule: MD049, config: MD049Config) -> None:
         """Fix returns None for empty document."""
