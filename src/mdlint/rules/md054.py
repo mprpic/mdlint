@@ -213,7 +213,9 @@ Reference links [like this][ref] are also used.
                         )
                     )
 
-            # Check reference-style links/images (full, collapsed, shortcut)
+            # Check reference-style links/images (full, collapsed, shortcut). Allowed
+            # styles are still matched so their ranges are claimed: otherwise the label
+            # of an allowed full reference ([text][ref]) would match as a shortcut.
             # Each entry: (allowed, pattern, ref_id_group, style_name)
             ref_checks: list[tuple[bool, re.Pattern, int, str]] = [
                 (config.full, self.FULL_REFERENCE_PATTERN, 3, "Full reference"),
@@ -221,8 +223,6 @@ Reference links [like this][ref] are also used.
                 (config.shortcut, self.SHORTCUT_REFERENCE_PATTERN, 2, "Shortcut reference"),
             ]
             for allowed, pattern, ref_group, style_name in ref_checks:
-                if allowed:
-                    continue
                 for match in pattern.finditer(line):
                     column = match.start() + 1
 
@@ -238,7 +238,7 @@ Reference links [like this][ref] are also used.
                     ref_id = normalize_reference_label(match.group(ref_group))
 
                     # Only report if reference definition exists
-                    if ref_id in reference_definitions:
+                    if not allowed and ref_id in reference_definitions:
                         link_type = "image" if is_image else "link"
                         violations.append(
                             Violation(

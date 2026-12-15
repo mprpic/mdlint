@@ -137,6 +137,19 @@ class TestMD054:
         assert len(violations) == 2
         assert violations[0].rule_id == "MD054"
 
+    def test_shortcut_disallowed_ignores_full_and_collapsed_labels(self, rule: MD054) -> None:
+        """The labels of allowed full and collapsed references are not shortcut references."""
+        config = MD054Config(shortcut=False)
+        content = load_fixture("md054", "shortcut_with_other_references.md")
+        doc = Document(Path("shortcut_with_other_references.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (7, 3, "Shortcut reference link style not allowed"),
+            (7, 33, "Shortcut reference image style not allowed"),
+        ]
+
     def test_reference_definitions(self, rule: MD054) -> None:
         """Labels match definitions as CommonMark does, and definition lines are skipped.
 
