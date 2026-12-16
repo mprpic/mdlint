@@ -69,6 +69,9 @@ mdlint check --fix docs/
 
 # Fix stdin and output result to stdout
 cat README.md | mdlint check --fix -
+
+# Preview fixes as a diff without writing files
+mdlint check --diff docs/
 ```
 
 Not all rules support auto-fixing. When `--fix` is used, fixable violations are corrected automatically and any

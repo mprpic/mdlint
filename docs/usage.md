@@ -162,6 +162,28 @@ content through external formatters.
 The exit code behavior is unchanged: exit code `1` if any violations remain after fixing, `0` if all violations were
 fixed or there were none.
 
+### Previewing fixes
+
+Use `--diff` to see the changes that `--fix` would make. mdlint prints them as a unified diff and does not write any
+files:
+
+```bash
+# Show the fixes for every file under docs/
+mdlint check --diff docs/
+
+# Show the fixes for stdin
+cat README.md | mdlint check --diff -
+```
+
+`--diff` applies the same fixes as `--fix`. It prints a diff for each file that would change. Then it reports the
+violations that would remain, as `--fix` does. Each diff keeps the line endings of its file. The `---` and `+++`
+headers name the file by its path, so you can apply the output with `patch -p0` or `git apply -p0`.
+
+You cannot use `--diff` together with `--fix` or with `--format json`.
+
+The exit code is `1` if any file would change or any violations would remain. It is `0` if there is nothing to change
+or report. A CI job can run `mdlint check --diff` to fail when files are not fixed.
+
 ## Viewing rule documentation
 
 List all available rules:

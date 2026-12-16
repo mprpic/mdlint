@@ -420,3 +420,65 @@ class TestFixGrowthBounded:
         _, fixed = Linter().fix_stdin(content)
 
         assert fixed.count("\n") <= content.count("\n") + 1
+
+
+class TestLinterDiffFile:
+    """Linter.diff_file() reports the changes fix_file() would make without writing them."""
+
+    def test_diff_file_does_not_write(self, tmp_path) -> None:
+        """The file keeps its content and mtime, and the diff shows the fix."""
+        content = load_fixture("linter", "trailing_spaces.md")
+        test_file = tmp_path / "test.md"
+        test_file.write_text(content, encoding="utf-8")
+        mtime = test_file.stat().st_mtime_ns
+
+        result = Linter(enabled_rules={"MD009"}).diff_file(test_file)
+
+        assert test_file.read_text(encoding="utf-8") == content
+        assert test_file.stat().st_mtime_ns == mtime
+        assert result.was_fixed is False
+        assert result.violations == []
+        assert result.diff == (
+            f"--- {test_file}\n+++ {test_file}\n"
+            "@@ -1,4 +1,4 @@\n # Title\n \n Trailing\n-Text   \n+Text\n"
+        )
+
+    def test_diff_keeps_crlf_and_bom(self) -> None:
+        """Lines diff with the endings and BOM fixes keep, so only real changes show."""
+        content = "\ufeff" + load_fixture("linter", "trailing_spaces.md").replace("\n", "\r\n")
+
+        result = Linter(enabled_rules={"MD009"}).diff_file(Path("test.md"), content=content)
+
+        assert result.diff == (
+            "--- test.md\n+++ test.md\n"
+            "@@ -1,4 +1,4 @@\n \ufeff# Title\r\n \r\n Trailing\r\n-Text   \r\n+Text\r\n"
+        )
+
+    def test_diff_marks_missing_final_newline(self) -> None:
+        """A last line without a newline gets the marker patch needs."""
+        content = load_fixture("md047", "invalid.md")
+
+        result = Linter(enabled_rules={"MD047"}).diff_file(Path("test.md"), content=content)
+
+        last_line = content.rsplit("\n", 1)[-1]
+        assert result.diff.endswith(f"-{last_line}\n\\ No newline at end of file\n+{last_line}\n")
+
+    def test_diff_empty_when_nothing_to_fix(self) -> None:
+        """A file fixes would not change has no diff."""
+        content = load_fixture("linter", "clean.md")
+
+        result = Linter().diff_file(Path("test.md"), content=content)
+
+        assert result.diff == ""
+        assert LintResult(files=[result]).exit_code == 0
+
+    def test_diff_without_violations_exits_one(self) -> None:
+        """A file fixes would change fails the run even when no violation remains."""
+        content = load_fixture("linter", "trailing_spaces.md")
+
+        result = Linter(enabled_rules={"MD009"}).diff_file(Path("test.md"), content=content)
+
+        lint_result = LintResult(files=[result])
+        assert lint_result.files_with_diff == 1
+        assert lint_result.total_violations == 0
+        assert lint_result.exit_code == 1

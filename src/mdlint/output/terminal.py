@@ -113,7 +113,7 @@ def print_results(
     if result.total_violations > 0:
         violations = _pluralize(result.total_violations, "violation")
         files = _pluralize(result.files_with_violations, "file")
-        remaining = " remaining" if result.files_fixed > 0 else ""
+        remaining = " remaining" if result.files_fixed or result.files_with_diff else ""
         problems.append(f"{violations}{remaining} in {files}")
     if result.files_with_errors > 0:
         problems.append(f"errors in {_pluralize(result.files_with_errors, 'file')}")
@@ -123,6 +123,10 @@ def print_results(
         fixed = _pluralize(result.files_fixed, "file")
         status = summary[0].upper() + summary[1:] if summary else "All files valid"
         console.print(f"[green]✓[/green] Fixed {fixed}. {status} ({checked} checked)")
+    elif result.files_with_diff > 0:
+        would_fix = _pluralize(result.files_with_diff, "file")
+        status = f" {summary[0].upper()}{summary[1:]}" if summary else ""
+        console.print(f"[red]✘[/red] Would fix {would_fix}.{status} ({checked} checked)")
     elif summary:
         console.print(f"[red]✘[/red] Found {summary} ({checked} checked)")
     else:
