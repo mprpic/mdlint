@@ -56,7 +56,20 @@ class MD022(Rule[MD022Config]):
         "Front matter is ignored by default, so a heading on the line "
         "immediately after the closing front matter delimiter is not "
         "flagged. Set `include_front_matter` to `true` to require the "
-        "configured number of blank lines there as well."
+        "configured number of blank lines there as well.\n\n"
+        "By default, MD012 allows only one consecutive blank line. If "
+        "`lines_above` or `lines_below` is higher than 1, MD012 reports the "
+        "blank lines that this rule requires. To allow them, set MD012's "
+        "`maximum` to at least that value:\n\n"
+        "```toml\n"
+        "[rules.MD022]\n"
+        "lines_above = 2\n"
+        "\n"
+        "[rules.MD012]\n"
+        "maximum = 2\n"
+        "```\n\n"
+        "With this setting, MD012 allows two consecutive blank lines anywhere "
+        "in the document, not only around headings."
     )
 
     rationale = (

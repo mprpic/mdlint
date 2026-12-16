@@ -34,7 +34,11 @@ class MD012(Rule[MD012Config]):
         "documents. It triggers when the number of consecutive blank lines "
         "exceeds the configured maximum (default: 1). Multiple consecutive "
         "blank lines inside code blocks and front matter are excluded and "
-        "will not trigger this rule."
+        "will not trigger this rule.\n\n"
+        "This rule also checks blank lines around headings. If MD022's "
+        "`lines_above` or `lines_below` is higher than 1, this rule reports "
+        "the blank lines that MD022 requires. To allow them, set `maximum` "
+        "to at least that value."
     )
 
     rationale = (
