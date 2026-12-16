@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
@@ -73,7 +73,7 @@ class MD004(Rule[MD004Config]):
 + Item with plus
 """
 
-    MARKER_TO_STYLE = {
+    MARKER_TO_STYLE: ClassVar[dict[str, str]] = {
         "*": "asterisk",
         "+": "plus",
         "-": "dash",
@@ -146,7 +146,7 @@ class MD004(Rule[MD004Config]):
 
         return violations
 
-    STYLE_TO_MARKER = {
+    STYLE_TO_MARKER: ClassVar[dict[str, str]] = {
         "asterisk": "*",
         "plus": "+",
         "dash": "-",

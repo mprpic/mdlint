@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import emphasis
@@ -208,7 +208,7 @@ This text has *italic* with asterisks.
 But this uses _italic_ with underscores.
 """
 
-    MARKER_TO_STYLE = {
+    MARKER_TO_STYLE: ClassVar[dict[str, str]] = {
         "*": "asterisk",
         "_": "underscore",
     }

@@ -16,7 +16,7 @@ _RULE_PAGE_RE = re.compile(r"^rules/(mdl?\d+)\.md$")
 _nav = None
 
 
-def on_config(config):  # noqa: ARG001
+def on_config(config):
     """Reload rule modules so that live-reload picks up source changes."""
     # Reload individual rule modules first, then the package itself
     # so RULE_REGISTRY is rebuilt from fresh module state.
@@ -40,7 +40,7 @@ def _build_rule_doc(rule_id: str) -> str:
         type_hint = f.type
         # Handle string annotations by evaluating them
         if isinstance(type_hint, str):
-            type_hint = eval(type_hint, dict(vars(config_class)))  # noqa: S307
+            type_hint = eval(type_hint, dict(vars(config_class)))
         if get_origin(type_hint) is Literal:
             args = get_args(type_hint)
             if args:
@@ -139,7 +139,7 @@ def _build_rules_index_table() -> str:
     return "\n".join(lines)
 
 
-def on_page_read_source(page, config) -> str | None:  # noqa: ARG001
+def on_page_read_source(page, config) -> str | None:
     """Generate source content for rule pages (runs before front matter parsing)."""
     match = _RULE_PAGE_RE.match(page.file.src_path)
     if match:
@@ -149,14 +149,14 @@ def on_page_read_source(page, config) -> str | None:  # noqa: ARG001
     return None
 
 
-def on_page_markdown(markdown: str, page, config, files) -> str:  # noqa: ARG001
+def on_page_markdown(markdown: str, page, config, files) -> str:
     """Generate the rules table for the rules index page."""
     if page.file.src_path == "rules/index.md":
         return markdown.rstrip("\n") + "\n\n" + _build_rules_index_table()
     return markdown
 
 
-def on_nav(nav, config, files):  # noqa: ARG001
+def on_nav(nav, config, files):
     """Keep the navigation for building llms.txt once page titles are known."""
     global _nav
     _nav = nav

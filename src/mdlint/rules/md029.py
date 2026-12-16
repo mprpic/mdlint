@@ -150,7 +150,7 @@ class MD029(Rule[MD029Config]):
                 message=f"Ordered list item prefix: expected {expected}, found {number}",
                 context=line_content,
             )
-            for (number, line, line_content), expected in zip(items, expected_numbers)
+            for (number, line, line_content), expected in zip(items, expected_numbers, strict=True)
             if number != expected
         ]
 
@@ -187,7 +187,7 @@ class MD029(Rule[MD029Config]):
             expected_numbers = self._expected_numbers(style, [item.number for item in items])
             padding = self._alignment_padding(items)
             # The first number sets where the rendered list starts, so it is never changed.
-            for item, expected in zip(items[1:], expected_numbers[1:]):
+            for item, expected in zip(items[1:], expected_numbers[1:], strict=True):
                 if item.number != expected:
                     replacements.append((item, self._render_digits(item, expected, padding)))
 

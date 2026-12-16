@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from typing import ClassVar
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
@@ -58,12 +59,12 @@ Underscores also fail: __ bold __ and _ italic _.
 """
 
     # Emphasis markers, longest first to avoid partial overlaps
-    MARKERS = ["***", "**", "*", "___", "__", "_"]
+    MARKERS = ("***", "**", "*", "___", "__", "_")
 
     # Patterns for each marker: match exact marker + content + same marker.
     # Asterisks use [*\w] boundary to prevent matching inside words or longer runs.
     # Underscores use \w boundary (which includes _ itself) for the same purpose.
-    _PATTERNS: dict[str, re.Pattern[str]] = {
+    _PATTERNS: ClassVar[dict[str, re.Pattern[str]]] = {
         "***": re.compile(r"(?<![*\w])\*\*\*(?!\*)(.+?)(?<!\*)\*\*\*(?![*\w])"),
         "**": re.compile(r"(?<![*\w])\*\*(?!\*)(.+?)(?<!\*)\*\*(?![*\w])"),
         "*": re.compile(r"(?<![*\w])\*(?!\*)(.+?)(?<!\*)\*(?![*\w])"),

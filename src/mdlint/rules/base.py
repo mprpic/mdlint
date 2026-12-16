@@ -52,7 +52,7 @@ class Rule(ABC, Generic[ConfigT]):
             List of violations found.
         """
 
-    def fix(self, document: Document, config: ConfigT) -> str | None:  # noqa: ARG002
+    def fix(self, document: Document, config: ConfigT) -> str | None:
         """Fix violations in the document. Override in fixable rules.
 
         Returns fixed content string, or None if nothing was fixed.

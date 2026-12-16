@@ -105,7 +105,7 @@ $ less bar
         """Check for unnecessary dollar signs in code blocks."""
         violations: list[Violation] = []
 
-        for content_start, content_end, content_lines in self._find_dollar_blocks(document):
+        for content_start, _content_end, content_lines in self._find_dollar_blocks(document):
             # content_start is 0-indexed; violation lines are 1-indexed
             current_line = content_start + 1
             for line in content_lines:
