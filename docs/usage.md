@@ -176,7 +176,8 @@ cat README.md | mdlint check --diff -
 ```
 
 `--diff` applies the same fixes as `--fix`. It prints a diff for each file that would change. Then it reports the
-violations that would remain, as `--fix` does. Each diff keeps the line endings of its file. The `---` and `+++`
+violations that would remain, as `--fix` does. Their line numbers refer to the fixed file, so they match the file after
+you apply the diff. Each diff keeps the line endings of its file. The `---` and `+++`
 headers name the file by its path, so you can apply the output with `patch -p0` or `git apply -p0`.
 
 You cannot use `--diff` together with `--fix` or with `--format json`.
@@ -261,5 +262,5 @@ Suppression comments are automatically exempt from triggering MD033 (`no-inline-
 | Code | Meaning                                                                                                      |
 |------|--------------------------------------------------------------------------------------------------------------|
 | 0    | No violations and no errors                                                                                  |
-| 1    | Violations found, even if some files could not be read                                                       |
+| 1    | Violations found, even if some files could not be read; with `--diff`, also when any file would change       |
 | 2    | Invalid configuration, unknown rule or missing path; or files could not be read and no violations were found |

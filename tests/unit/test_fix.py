@@ -429,12 +429,12 @@ class TestLinterDiffFile:
         """The file keeps its content and mtime, and the diff shows the fix."""
         content = load_fixture("linter", "trailing_spaces.md")
         test_file = tmp_path / "test.md"
-        test_file.write_text(content, encoding="utf-8")
+        test_file.write_bytes(content.encode("utf-8"))
         mtime = test_file.stat().st_mtime_ns
 
         result = Linter(enabled_rules={"MD009"}).diff_file(test_file)
 
-        assert test_file.read_text(encoding="utf-8") == content
+        assert test_file.read_bytes() == content.encode("utf-8")
         assert test_file.stat().st_mtime_ns == mtime
         assert result.was_fixed is False
         assert result.violations == []

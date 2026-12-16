@@ -120,22 +120,31 @@ class TestCLIDiff:
         assert "--diff cannot be used with --fix" in result.output
         assert fixable_file.read_bytes() == original
 
-    @pytest.mark.parametrize("newline", ["\n", "\r\n"])
+    @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+    @pytest.mark.parametrize("name", ["doc.md", "my dir/my doc.md"])
     @pytest.mark.skipif(shutil.which("patch") is None, reason="patch is not installed")
-    def test_patch_applies_same_result_as_fix(self, fixable_file, newline) -> None:
+    def test_patch_applies_same_result_as_fix(self, tmp_path, monkeypatch, newline, name) -> None:
         """The whole --diff output, report included, applied with patch matches --fix."""
-        fixable_file.write_bytes(fixable_file.read_bytes().replace(b"\n", newline.encode()))
+        monkeypatch.chdir(tmp_path)
+        content = fixture_path("cli", "fixable.md").read_bytes().replace(b"\n", newline.encode())
+        path = Path(name)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(content)
         fixed_copy = Path("fixed.md")
-        fixed_copy.write_bytes(fixable_file.read_bytes())
+        fixed_copy.write_bytes(content)
         runner = CliRunner()
 
-        diff_result = runner.invoke(cli, ["check", "--diff", str(fixable_file)])
+        diff_result = runner.invoke(cli, ["check", "--diff", name])
         runner.invoke(cli, ["check", "--fix", str(fixed_copy)])
+        # --binary stops patch on Windows from writing LF lines back as CRLF
         subprocess.run(
-            ["patch", "-p0"], input=diff_result.output_bytes, check=True, capture_output=True
+            ["patch", "-p0", "--binary"],
+            input=diff_result.output_bytes,
+            check=True,
+            capture_output=True,
         )
 
-        assert fixable_file.read_bytes() == fixed_copy.read_bytes()
+        assert path.read_bytes() == fixed_copy.read_bytes()
 
     def test_diff_reports_remaining_violations(self, fixable_file) -> None:
         """Violations no fix covers are reported after the diff."""

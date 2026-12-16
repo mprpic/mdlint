@@ -125,8 +125,8 @@ def print_results(
         console.print(f"[green]✓[/green] Fixed {fixed}. {status} ({checked} checked)")
     elif result.files_with_diff > 0:
         would_fix = _pluralize(result.files_with_diff, "file")
-        status = f" {summary[0].upper()}{summary[1:]}" if summary else ""
-        console.print(f"[red]✘[/red] Would fix {would_fix}.{status} ({checked} checked)")
+        status = f". {summary[0].upper()}{summary[1:]}" if summary else ""
+        console.print(f"[red]✘[/red] Would fix {would_fix}{status} ({checked} checked)")
     elif summary:
         console.print(f"[red]✘[/red] Found {summary} ({checked} checked)")
     else:

@@ -25,8 +25,9 @@ MAX_FIX_PASSES = 10
 
 _BOM = "\ufeff"
 _LINE_ENDING = re.compile(r"\r\n?|\n")
-# A line with its ending, or the unterminated last line
-_LINE = re.compile(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+")
+# A line up to and including "\n", or the unterminated last line. Like `patch`, this keeps
+# "\r" as part of the line, so CRLF lines keep their ending and a lone CR is not a break.
+_LINE = re.compile(r"[^\n]*\n|[^\n]+")
 
 # How Linter._process_files() handles each file
 Mode = Literal["lint", "fix", "diff"]
@@ -53,12 +54,13 @@ def _unified_diff(path: Path, before: str, after: str) -> str:
     """A unified diff of a file's content, which `patch -p0` and `git apply -p0` can apply.
 
     Lines keep their own endings so that CRLF files diff as they are written, and a last
-    line without one gets the marker `patch` needs to reproduce that.
+    line without one gets the marker `patch` needs to reproduce that. A name with a space
+    ends with a tab, as `git diff` writes it, or `patch` would stop reading it at the space.
     """
-    lines = difflib.unified_diff(_LINE.findall(before), _LINE.findall(after), str(path), str(path))
+    name = f"{path}\t" if " " in str(path) else str(path)
+    lines = difflib.unified_diff(_LINE.findall(before), _LINE.findall(after), name, name)
     return "".join(
-        line if line.endswith(("\n", "\r")) else f"{line}\n\\ No newline at end of file\n"
-        for line in lines
+        line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n" for line in lines
     )
 
 
