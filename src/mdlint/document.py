@@ -574,7 +574,8 @@ class Document:
             return
         skip = len(self.container_prefix(line_number))
         text = line[skip:]
-        for (cell_start, cell_end), contents in zip(_table_cell_ranges(text), cells):
+        # A row can have more cells than the header; the parser drops the extra ones.
+        for (cell_start, cell_end), contents in zip(_table_cell_ranges(text), cells, strict=False):
             cell = text[cell_start:cell_end]
             offset = skip + cell_start
             for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):

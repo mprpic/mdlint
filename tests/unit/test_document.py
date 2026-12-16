@@ -108,7 +108,7 @@ class TestIsBlankLine:
 
 class TestContainerPrefix:
     # (line, container_prefix, continuation_prefix, blank_container_line)
-    CASES = [
+    CASES = (
         (1, "", "", ""),  # front matter delimiter
         (2, "", "", ""),  # front matter body
         (5, "", "", ""),  # plain paragraph
@@ -141,7 +141,7 @@ class TestContainerPrefix:
         (63, "  ", "  ", ""),  # table inside a list item
         (64, "  ", "  ", ""),
         (65, "  ", "  ", ""),
-    ]
+    )
 
     @pytest.fixture
     def doc(self) -> Document:

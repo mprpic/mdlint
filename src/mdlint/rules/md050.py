@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
@@ -65,7 +65,7 @@ This text uses **asterisks** for bold.
 But this uses __underscores__ for bold.
 """
 
-    MARKUP_TO_STYLE = {
+    MARKUP_TO_STYLE: ClassVar[dict[str, str]] = {
         "**": "asterisk",
         "__": "underscore",
     }

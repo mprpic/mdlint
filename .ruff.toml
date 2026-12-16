@@ -7,4 +7,6 @@ extend-exclude = ["tests/fixtures"]
 
 [lint]
 # https://docs.astral.sh/ruff/rules/
-select = ["F", "E", "W", "I", "N"]
+select = ["F", "E", "W", "I", "N", "PLC0415", "B", "UP", "PT", "RUF"]
+# MD026 and MD036 look for full-width punctuation at the end of headings.
+allowed-confusables = ["，", "；", "：", "！", "？"]

@@ -7,6 +7,8 @@ from mdlint.document import Document
 from mdlint.linter import MAX_FIX_PASSES, FileResult, Linter, LintResult
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
+from mdlint.rules.md001 import MD001, MD001Config
+from mdlint.rules.md013 import MD013
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
@@ -17,8 +19,6 @@ class TestRuleFixDefault:
     def test_fix_returns_none(self) -> None:
         """Default fix() returns None (nothing to fix)."""
         # Use any concrete rule to test the default behavior
-        from mdlint.rules.md001 import MD001, MD001Config  # noqa: PLC0415
-
         rule = MD001()
         document = Document(Path("test.md"), "# Heading\n")
         result = rule.fix(document, MD001Config())
@@ -27,8 +27,6 @@ class TestRuleFixDefault:
 
     def test_fixable_false_by_default(self) -> None:
         """Rules without fix() override are not fixable."""
-        from mdlint.rules.md013 import MD013  # noqa: PLC0415
-
         rule = MD013()
 
         assert rule.fixable is False

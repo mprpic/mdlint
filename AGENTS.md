@@ -30,7 +30,6 @@ uv run mkdocs build --strict; rm -rf site/          # build the docs, then delet
   (`docs/assets/playground.js`). Keep the playground on it so both accept and reject the same settings.
 - Map a rule ID or name written by a user to its ID with `resolve_rule_id()`, as CLI flags, config files and inline
   directives do.
-- Imports go at the top of the file; import inside a function only to avoid a circular import.
 - In `docs/`, link to other pages by their `.md` source path: the build publishes each page's Markdown at that path
   for agents, and those links keep working there.
 

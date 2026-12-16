@@ -138,7 +138,9 @@ Contact us at user@example.com for support.
 
         for (first, last), has_links in blocks.items():
             skips = [len(document.container_prefix(n)) for n in range(first + 1, last + 1)]
-            parts = [line[skip:] for line, skip in zip(document.lines[first:last], skips)]
+            parts = [
+                line[skip:] for line, skip in zip(document.lines[first:last], skips, strict=False)
+            ]
             text = "\n".join(parts)
             line_starts = [0]
             for part in parts[:-1]:

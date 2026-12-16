@@ -17,6 +17,7 @@ from mdlint.config import (
     parse_toml_file,
     resolve_rule_names,
 )
+from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.md003 import MD003Config
 from mdlint.rules.md007 import MD007Config
 from mdlint.rules.md013 import MD013Config
@@ -178,8 +179,6 @@ class TestBuildRuleConfigs:
         result = build_rule_configs({})
 
         # Should create default configs for all registered rules
-        from mdlint.rules import RULE_REGISTRY
-
         for rule_id in RULE_REGISTRY:
             assert rule_id in result
 
@@ -189,8 +188,6 @@ class TestBuildRuleConfigs:
         result = build_rule_configs(data)
 
         # Should create default configs for all registered rules
-        from mdlint.rules import RULE_REGISTRY
-
         assert len(result) == len(RULE_REGISTRY)
 
     def test_rule_section_by_name(self) -> None:
@@ -287,7 +284,7 @@ class TestBuildRuleConfigsErrors:
         )
 
     def test_rules_not_a_table(self) -> None:
-        with pytest.raises(ConfigError, match="^rules: Expected a table"):
+        with pytest.raises(ConfigError, match=r"^rules: Expected a table"):
             build_rule_configs({"rules": ["MD013"]})
 
 
@@ -318,7 +315,7 @@ class TestResolveRuleNames:
         assert resolve_rule_names(["md013", "line-length", "MD001"]) == ["MD013", "MD013", "MD001"]
 
     def test_unknown_names_raise(self) -> None:
-        with pytest.raises(ConfigError, match="^Unknown rule\\(s\\): MD999, nope$"):
+        with pytest.raises(ConfigError, match=r"^Unknown rule\(s\): MD999, nope$"):
             resolve_rule_names(["MD001", "MD999", "nope"])
 
 
@@ -362,7 +359,7 @@ class TestLoadConfigErrors:
             load_config()
 
     def test_invalid_inline_toml(self) -> None:
-        with pytest.raises(ConfigError, match="^<inline>: Invalid TOML: "):
+        with pytest.raises(ConfigError, match=r"^<inline>: Invalid TOML: "):
             load_config(config_path="MD013.line_length=[")
 
     def test_missing_config_file(self, tmp_path: Path) -> None:
@@ -383,7 +380,7 @@ class TestLoadConfigErrors:
             load_config(config_path=str(config_file))
 
     def test_inline_rule_error_names_source(self) -> None:
-        with pytest.raises(ConfigError, match="^<inline>: rules.MD029.style: Expected one of"):
+        with pytest.raises(ConfigError, match=r"^<inline>: rules\.MD029\.style: Expected one of"):
             load_config(config_path="MD029.style='one-or-ordered'")
 
     def test_unknown_top_level_key(self, tmp_path: Path) -> None:
@@ -408,7 +405,7 @@ class TestLoadConfigErrors:
             load_config(config_path=str(config_file))
 
     def test_unknown_key_in_inline_config(self) -> None:
-        with pytest.raises(ConfigError, match="^<inline>: selct: Unknown option"):
+        with pytest.raises(ConfigError, match=r"^<inline>: selct: Unknown option"):
             load_config(config_path="select = ['MD001']\nselct = ['MD002']")
 
     @pytest.mark.parametrize("key", ["select", "ignore"])
@@ -547,8 +544,6 @@ class TestEnabledRules:
 
     def test_no_config_enables_all(self) -> None:
         """Empty config enables all registered rules."""
-        from mdlint.rules import RULE_REGISTRY
-
         config = Configuration()
 
         assert config.enabled_rules == set(RULE_REGISTRY.keys())
@@ -561,8 +556,6 @@ class TestEnabledRules:
 
     def test_ignore_subtracts_from_all(self) -> None:
         """ignore subtracts from all rules when no select."""
-        from mdlint.rules import RULE_REGISTRY
-
         config = Configuration(ignore=["MD001", "MD003"])
 
         expected = set(RULE_REGISTRY.keys()) - {"MD001", "MD003"}

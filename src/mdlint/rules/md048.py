@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
@@ -83,12 +83,12 @@ echo "Hello"
 ~~~
 """
 
-    CHAR_TO_STYLE = {
+    CHAR_TO_STYLE: ClassVar[dict[str, str]] = {
         "`": "backtick",
         "~": "tilde",
     }
 
-    STYLE_TO_CHAR = {
+    STYLE_TO_CHAR: ClassVar[dict[str, str]] = {
         "backtick": "`",
         "tilde": "~",
     }

@@ -80,14 +80,14 @@ Here is a [used link][example].
 
     # Patterns that extract reference labels from different link/image syntaxes.
     # Each pattern's group(1) captures the label that references a definition.
-    REFERENCE_USE_PATTERNS = [
+    REFERENCE_USE_PATTERNS = (
         re.compile(r"\[[^\]]*\]\[([^\]]+)\]"),  # Full: [text][ref]
         re.compile(r"\[([^\]]+)\]\[\]"),  # Collapsed: [text][]
         re.compile(r"(?<!!)\[([^\]]+)\](?!\[|\()"),  # Shortcut: [text]
         re.compile(r"!\[[^\]]*\]\[([^\]]+)\]"),  # Image full: ![alt][ref]
         re.compile(r"!\[([^\]]+)\]\[\]"),  # Image collapsed: ![alt][]
         re.compile(r"!\[([^\]]+)\](?!\[|\()"),  # Image shortcut: ![alt]
-    ]
+    )
 
     def _parse_definitions_and_references(
         self, document: Document, config: MD053Config
