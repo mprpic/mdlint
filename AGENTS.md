@@ -176,6 +176,18 @@ included whatever their extension, unless they match an `exclude` pattern.
 - Always use file-level (top-of-file) imports; only use function-level imports if absolutely necessary (e.g., to avoid
   circular imports)
 
+## Changelog Entries
+
+Release notes are compiled from `Changelog:` commit trailers; there is no changelog file. Add one only for a change
+worth announcing to users (a new option, rule or output field, a change that can break a setup, a fix for a bug users
+hit), written for users and placed with the other trailers, continuation lines indented. Merge pull requests with a
+merge commit so trailers survive. The convention started on 2026-12-16; older commits have no trailers. To list the
+entries for a release:
+
+```bash
+git log <previous-tag>..HEAD --reverse --format='%(trailers:key=Changelog,valueonly,unfold)' | grep .
+```
+
 ## Key Patterns
 
 - **Registry Pattern**: Rules are registered in `RULE_REGISTRY` in `rules/__init__.py`
