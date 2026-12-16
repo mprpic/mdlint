@@ -1,13 +1,16 @@
 # Lazy on Python 3.15+
-__lazy_modules__ = ["concurrent.futures"]
+__lazy_modules__ = ["concurrent.futures", "difflib"]
 
+import difflib
 import fnmatch
 import os
 import re
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 from mdlint.document import Document
 from mdlint.rules import RULE_REGISTRY
@@ -22,6 +25,12 @@ MAX_FIX_PASSES = 10
 
 _BOM = "\ufeff"
 _LINE_ENDING = re.compile(r"\r\n?|\n")
+# A line up to and including "\n", or the unterminated last line. Like `patch`, this keeps
+# "\r" as part of the line, so CRLF lines keep their ending and a lone CR is not a break.
+_LINE = re.compile(r"[^\n]*\n|[^\n]+")
+
+# How Linter._process_files() handles each file
+Mode = Literal["lint", "fix", "diff"]
 
 
 def _split_encoding(text: str) -> tuple[str, str, str]:
@@ -39,6 +48,20 @@ def _split_encoding(text: str) -> tuple[str, str, str]:
     match = _LINE_ENDING.search(text)
     newline = match.group() if match else "\n"
     return bom, newline, _LINE_ENDING.sub("\n", text[len(bom) :])
+
+
+def _unified_diff(path: Path, before: str, after: str) -> str:
+    """A unified diff of a file's content, which `patch -p0` and `git apply -p0` can apply.
+
+    Lines keep their own endings so that CRLF files diff as they are written, and a last
+    line without one gets the marker `patch` needs to reproduce that. A name with a space
+    ends with a tab, as `git diff` writes it, or `patch` would stop reading it at the space.
+    """
+    name = f"{path}\t" if " " in str(path) else str(path)
+    lines = difflib.unified_diff(_LINE.findall(before), _LINE.findall(after), name, name)
+    return "".join(
+        line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n" for line in lines
+    )
 
 
 def _rendering(content: str) -> str:
@@ -61,6 +84,9 @@ class FileResult:
         violations: All violations found.
         error: Error message if file couldn't be read.
         content: File content for context display.
+        was_fixed: Whether fixes were written to the file.
+        diff: Unified diff of the changes fixes would make, when previewing them with --diff;
+            empty if there are none.
         refused_fixes: IDs of rules whose fix was not applied because it would change how the
             document renders, so their violations remain for the user to fix by hand.
     """
@@ -70,6 +96,7 @@ class FileResult:
     error: str | None = None
     content: str | None = None
     was_fixed: bool = False
+    diff: str = ""
     refused_fixes: list[str] = field(default_factory=list)
 
 
@@ -104,6 +131,11 @@ class LintResult:
         return sum(1 for f in self.files if f.was_fixed)
 
     @property
+    def files_with_diff(self) -> int:
+        """Files that fixes would change, when previewing them with --diff."""
+        return sum(1 for f in self.files if f.diff)
+
+    @property
     def total_violations(self) -> int:
         """Sum of all violations."""
         return sum(len(f.violations) for f in self.files)
@@ -114,10 +146,11 @@ class LintResult:
 
         Returns:
             0: No violations, no errors.
-            1: Violations found (with or without errors).
+            1: Violations found, or files that --diff shows fixes would change (with or
+                without errors).
             2: Errors only (no violations).
         """
-        if self.total_violations > 0:
+        if self.total_violations > 0 or self.files_with_diff > 0:
             return 1
         if self.files_with_errors > 0:
             return 2
@@ -197,11 +230,11 @@ def _process_file_worker(
     rule_configs: dict[str, RuleConfig],
     enabled_rules: set[str],
     *,
-    fix: bool,
+    mode: Mode,
 ) -> FileResult:
     """Worker function for parallel file processing. Must be top-level for pickling."""
     linter = Linter(rule_configs=rule_configs, enabled_rules=enabled_rules)
-    return linter.fix_file(path) if fix else linter.lint_file(path)
+    return linter._processor(mode)(path)
 
 
 class Linter:
@@ -280,15 +313,9 @@ class Linter:
         return self.lint_file(Path("<stdin>"), content=content)
 
     def fix_file(self, path: Path, content: str | None = None) -> FileResult:
-        """Fix and lint a single file.
+        """Fix and lint a single file, writing the fixed content back if it changed.
 
-        Fixable rules run in passes, and a pass is repeated because one rule's fix can create
-        work for a rule that already ran. Every pass after the first must reduce the number of
-        unsuppressed violations of fixable rules or it is discarded: this stops fixes that never
-        resolve their own violation from growing the file on each pass, and since the count is
-        a function of the content, a strictly decreasing count also rules out cycles. At most
-        MAX_FIX_PASSES passes run. The result is written back if it changed, then remaining
-        violations are collected from all rules.
+        See _fix() for how fixes are applied.
 
         Args:
             path: File path.
@@ -296,6 +323,50 @@ class Linter:
 
         Returns:
             FileResult with remaining violations and was_fixed flag.
+        """
+        result, _, fixed = self._fix(path, content)
+        if result.was_fixed and path != Path("<stdin>"):
+            try:
+                path.write_text(fixed, encoding="utf-8", newline="")
+            except OSError as e:
+                return FileResult(path=path, error=str(e))
+        return result
+
+    def diff_file(self, path: Path, content: str | None = None) -> FileResult:
+        """Compute the fixes for a single file and report them as a diff, without writing.
+
+        Args:
+            path: File path.
+            content: Optional content (if already read, e.g., stdin).
+
+        Returns:
+            FileResult with the violations fixing would leave and a diff of the changes. Its
+            was_fixed flag is False because nothing is written.
+        """
+        result, original, fixed = self._fix(path, content)
+        if result.was_fixed:
+            result.was_fixed = False
+            result.diff = _unified_diff(path, original, fixed)
+        return result
+
+    def _fix(self, path: Path, content: str | None = None) -> tuple[FileResult, str, str]:
+        """Fix and lint a single file without writing it.
+
+        Fixable rules run in passes, and a pass is repeated because one rule's fix can create
+        work for a rule that already ran. Every pass after the first must reduce the number of
+        unsuppressed violations of fixable rules or it is discarded: this stops fixes that never
+        resolve their own violation from growing the file on each pass, and since the count is
+        a function of the content, a strictly decreasing count also rules out cycles. At most
+        MAX_FIX_PASSES passes run, then remaining violations are collected from all rules.
+
+        Args:
+            path: File path.
+            content: Optional content (if already read, e.g., stdin).
+
+        Returns:
+            Tuple of (FileResult with remaining violations and was_fixed flag, content as
+            read, fixed content as it would be written). Both contents keep the input's BOM
+            and line endings; they are "" if the file could not be read.
         """
         try:
             if content is None:
@@ -323,10 +394,8 @@ class Linter:
                     break
                 document, cached_violations, remaining = fixed, pass_cache, fixed_remaining
 
-            content = document.content
-            was_fixed = content != original
-            if was_fixed and path != Path("<stdin>"):
-                path.write_text(bom + content.replace("\n", newline), encoding="utf-8", newline="")
+            fixed_content = document.content
+            was_fixed = fixed_content != original
 
             # Collect final violations from all rules, reusing cached results
             # for fixable rules already checked against the final document.
@@ -340,13 +409,14 @@ class Linter:
             violations = filter_suppressed(document, violations)
             violations.sort(key=lambda v: (v.line, v.column))
 
-            result = FileResult(path=path, violations=violations, content=content)
+            result = FileResult(path=path, violations=violations, content=fixed_content)
             result.was_fixed = was_fixed
             result.refused_fixes = self._refused_fixes(document, fixable, cached_violations)
-            return result
+            written = bom + fixed_content.replace("\n", newline) if was_fixed else content
+            return result, content, written
 
         except (OSError, UnicodeDecodeError) as e:
-            return FileResult(path=path, error=str(e))
+            return FileResult(path=path, error=str(e)), "", ""
 
     @staticmethod
     def _count_unsuppressed(
@@ -440,11 +510,8 @@ class Linter:
         Returns:
             Tuple of (FileResult with remaining violations, fixed content).
         """
-        result = self.fix_file(Path("<stdin>"), content=content)
-        if result.content is None:
-            return result, content
-        bom, newline, _ = _split_encoding(content)
-        return result, bom + result.content.replace("\n", newline)
+        result, _, fixed = self._fix(Path("<stdin>"), content=content)
+        return result, fixed if result.error is None else content
 
     def fix_paths(
         self,
@@ -465,7 +532,28 @@ class Linter:
         files = discover_files(
             paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
         )
-        return self._process_files(files, fix=True)
+        return self._process_files(files, mode="fix")
+
+    def diff_paths(
+        self,
+        paths: list[Path],
+        respect_gitignore: bool = True,
+        exclude_patterns: list[str] | None = None,
+    ) -> LintResult:
+        """Compute fixes for multiple files or directories and report them as diffs.
+
+        Args:
+            paths: List of file or directory paths.
+            respect_gitignore: Whether to respect .gitignore patterns.
+            exclude_patterns: Glob patterns to exclude files/directories.
+
+        Returns:
+            Aggregated LintResult; no file is written.
+        """
+        files = discover_files(
+            paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
+        )
+        return self._process_files(files, mode="diff")
 
     def lint_paths(
         self,
@@ -486,12 +574,15 @@ class Linter:
         files = discover_files(
             paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
         )
-        return self._process_files(files, fix=False)
+        return self._process_files(files, mode="lint")
 
     _PARALLEL_THRESHOLD = 64
 
-    def _process_files(self, files: list[Path], *, fix: bool) -> LintResult:
-        process_fn = self.fix_file if fix else self.lint_file
+    def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
+        return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
+
+    def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
+        process_fn = self._processor(mode)
         workers = min(os.cpu_count() or 1, len(files))
 
         if workers < 2 or len(files) < self._PARALLEL_THRESHOLD:
@@ -502,7 +593,7 @@ class Linter:
             _process_file_worker,
             rule_configs=self.rule_configs,
             enabled_rules=enabled_rules,
-            fix=fix,
+            mode=mode,
         )
         with ProcessPoolExecutor(max_workers=workers) as executor:
             results = list(executor.map(worker, files))

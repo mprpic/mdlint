@@ -1,10 +1,13 @@
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from mdlint.cli import cli
-from tests.conftest import fixture_path
+from tests.conftest import fixture_path, load_fixture
 
 
 class TestCLIFix:
@@ -78,3 +81,104 @@ class TestCLIFix:
 
         assert result.exit_code == 0
         assert test_file.read_text() == original
+
+
+class TestCLIDiff:
+    """Integration tests for --diff on the check command."""
+
+    @pytest.fixture(autouse=True)
+    def _no_project_config(self, monkeypatch) -> None:
+        """Prevent tests from picking up the project's .mdlint.toml."""
+        monkeypatch.setattr("mdlint.config.find_config_file", lambda start_dir=None: None)
+
+    @pytest.fixture
+    def fixable_file(self, tmp_path, monkeypatch) -> Path:
+        """A copy of the fixable fixture, named relative to the working directory."""
+        monkeypatch.chdir(tmp_path)
+        path = Path("doc.md")
+        path.write_bytes(fixture_path("cli", "fixable.md").read_bytes())
+        return path
+
+    def test_diff_does_not_modify_files(self, fixable_file) -> None:
+        """--diff leaves file contents and mtimes untouched."""
+        original = fixable_file.read_bytes()
+        mtime = fixable_file.stat().st_mtime_ns
+
+        result = CliRunner().invoke(cli, ["check", "--diff", str(fixable_file)])
+
+        assert result.exit_code == 1
+        assert fixable_file.read_bytes() == original
+        assert fixable_file.stat().st_mtime_ns == mtime
+
+    def test_diff_rejects_fix(self, fixable_file) -> None:
+        """--diff with --fix is a usage error, and the file is left alone."""
+        original = fixable_file.read_bytes()
+
+        result = CliRunner().invoke(cli, ["check", "--fix", "--diff", str(fixable_file)])
+
+        assert result.exit_code == 2
+        assert "--diff cannot be used with --fix" in result.output
+        assert fixable_file.read_bytes() == original
+
+    @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+    @pytest.mark.parametrize("name", ["doc.md", "my dir/my doc.md"])
+    @pytest.mark.skipif(shutil.which("patch") is None, reason="patch is not installed")
+    def test_patch_applies_same_result_as_fix(self, tmp_path, monkeypatch, newline, name) -> None:
+        """The whole --diff output, report included, applied with patch matches --fix."""
+        monkeypatch.chdir(tmp_path)
+        content = fixture_path("cli", "fixable.md").read_bytes().replace(b"\n", newline.encode())
+        path = Path(name)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(content)
+        fixed_copy = Path("fixed.md")
+        fixed_copy.write_bytes(content)
+        runner = CliRunner()
+
+        diff_result = runner.invoke(cli, ["check", "--diff", name])
+        runner.invoke(cli, ["check", "--fix", str(fixed_copy)])
+        # --binary stops patch on Windows from writing LF lines back as CRLF
+        subprocess.run(
+            ["patch", "-p0", "--binary"],
+            input=diff_result.output_bytes,
+            check=True,
+            capture_output=True,
+        )
+
+        assert path.read_bytes() == fixed_copy.read_bytes()
+
+    def test_diff_reports_remaining_violations(self, fixable_file) -> None:
+        """Violations no fix covers are reported after the diff."""
+        result = CliRunner().invoke(cli, ["check", "--diff", str(fixable_file)])
+
+        diff_end = result.output.index("+end\n")
+        assert result.output.index("MD025", diff_end) > diff_end
+        assert "Would fix 1 file. 1 violation remaining in 1 file" in result.output
+
+    def test_diff_clean_file(self) -> None:
+        """A file with nothing to fix or report exits 0 with no diff."""
+        path = fixture_path("cli", "clean.md")
+
+        result = CliRunner().invoke(cli, ["check", "--diff", str(path)])
+
+        assert result.exit_code == 0
+        assert "---" not in result.output
+        assert "All files valid" in result.output
+
+    def test_diff_stdin(self) -> None:
+        """--diff on stdin prints the diff of the input against its fixed version."""
+        content = load_fixture("linter", "trailing_spaces.md")
+
+        result = CliRunner().invoke(cli, ["check", "--diff", "-"], input=content)
+
+        assert result.exit_code == 1
+        assert result.output.startswith("--- <stdin>\n+++ <stdin>\n")
+        assert "-Text   \n+Text\n" in result.output
+
+    def test_diff_rejects_json(self) -> None:
+        """--diff with --format json is a usage error."""
+        path = fixture_path("cli", "clean.md")
+
+        result = CliRunner().invoke(cli, ["check", "--diff", "--format", "json", str(path)])
+
+        assert result.exit_code == 2
+        assert "--diff cannot be used with --format json" in result.output

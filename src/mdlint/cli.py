@@ -54,7 +54,14 @@ def cli() -> None:
                 },
                 {
                     "name": "Output options",
-                    "options": ["--format", "--fix", "--verbose", "--show-files", "--show-context"],
+                    "options": [
+                        "--format",
+                        "--fix",
+                        "--diff",
+                        "--verbose",
+                        "--show-files",
+                        "--show-context",
+                    ],
                 },
             ],
         },
@@ -143,6 +150,12 @@ def cli() -> None:
     default=False,
     help="Auto-fix violations where possible.",
 )
+@click.option(
+    "--diff",
+    is_flag=True,
+    default=False,
+    help="Show the changes --fix would make as a unified diff, without writing files.",
+)
 def check(
     paths: tuple[str, ...],
     output_format: str,
@@ -158,12 +171,18 @@ def check(
     show_files: bool,
     show_context: bool,
     fix: bool,
+    diff: bool,
 ) -> None:
     """Lint Markdown files for style violations.
 
     PATHS can be files or directories. Use '-' for stdin. If no paths provided, lints current
     directory.
     """
+    if diff and fix:
+        raise click.UsageError("--diff cannot be used with --fix.")
+    if diff and output_format == "json":
+        raise click.UsageError("--diff cannot be used with --format json.")
+
     try:
         # Validate every rule flag at once so all unknown names are reported together
         resolve_rule_names(sorted({*select, *ignore, *extend_select, *extend_ignore}))
@@ -197,13 +216,16 @@ def check(
         except UnicodeDecodeError as e:
             click.echo(f"Error: <stdin>: {e}", err=True)
             sys.exit(2)
-        if fix:
+        if diff:
+            file_result = linter.diff_file(Path("<stdin>"), content=content)
+        elif fix:
             file_result, fixed_content = linter.fix_stdin(content)
             # Written as bytes: fix_stdin already restored the input's line endings, and a
             # text-mode stdout (as on Windows) would translate them a second time.
             click.echo(fixed_content.encode("utf-8"), nl=False)
             sys.exit(1 if file_result.violations else 0)
-        file_result = linter.lint_stdin(content)
+        else:
+            file_result = linter.lint_stdin(content)
         result = LintResult(files=[file_result])
     else:
         # Default to current directory if no paths
@@ -236,7 +258,11 @@ def check(
         if verbose:
             click.secho(f"Scanning {len(path_list)} path(s)...", dim=True, err=True)
 
-        if fix:
+        if diff:
+            result = linter.diff_paths(
+                path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
+            )
+        elif fix:
             result = linter.fix_paths(
                 path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
             )
@@ -247,6 +273,12 @@ def check(
 
         if verbose:
             click.secho(f"Found {result.files_checked} file(s)", dim=True, err=True)
+
+    # Diffs are written as bytes, before the report, so that their line endings (CRLF
+    # included, which Rich would strip) reach `patch` unchanged.
+    for file_result in result.files:
+        if file_result.diff:
+            click.echo(file_result.diff.encode("utf-8"), nl=False)
 
     # Output results
     if output_format == "json":

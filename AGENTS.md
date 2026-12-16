@@ -161,7 +161,7 @@ included whatever their extension, unless they match an `exclude` pattern.
 ### Exit Codes
 
 - `0`: No violations, no errors
-- `1`: Violations found (with or without errors)
+- `1`: Violations found (with or without errors), or with `--diff`, files that fixes would change
 - `2`: Errors only (file read failures, invalid config)
 
 ## Code Style
