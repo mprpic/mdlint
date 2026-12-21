@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from markdown_it import MarkdownIt
-from markdown_it.rules_inline import emphasis
+from markdown_it.rules_inline import emphasis, image
 from markdown_it.rules_inline.state_inline import StateInline
 from markdown_it.token import Token
 
@@ -29,14 +29,45 @@ def _record_delimiter_offsets(state: StateInline, silent: bool) -> bool:
     return True
 
 
+def flatten_inline(children: list[Token]) -> list[Token]:
+    """List inline children with the tokens of each image's alt text after the image.
+
+    markdown-it nests alt text emphasis in the image token, where markdownlint still checks it.
+    """
+    flat: list[Token] = []
+    for child in children:
+        flat.append(child)
+        if child.type == "image" and child.children:
+            flat.extend(flatten_inline(child.children))
+    return flat
+
+
+def _shift_image_offsets(state: StateInline, silent: bool) -> bool:
+    """Run markdown-it's image rule, making the delimiter offsets in its alt text absolute.
+
+    The alt text is parsed on its own, so its delimiters are tagged relative to the label.
+    """
+    start = state.pos
+    if not image(state, silent):
+        return False
+    if not silent:
+        for child in flatten_inline(state.tokens[-1].children or []):
+            if "delimiter_offset" in child.meta:
+                child.meta["delimiter_offset"] += start + 2
+    return True
+
+
 _OFFSET_PARSER = MarkdownIt()
 _OFFSET_PARSER.inline.ruler.at("emphasis", _record_delimiter_offsets)
+_OFFSET_PARSER.inline.ruler.at("image", _shift_image_offsets)
 
 
 def emphasis_marker_positions(
     document: Document, token: Token, line_cursors: dict[int, int]
 ) -> dict[int, tuple[int, int]]:
     """Map the em/strong children of an inline token to the raw (line, column) of their markup.
+
+    Children are indexed as in ``flatten_inline()``, which includes image alt text.
 
     Shared by MD049 and MD050 so that fixes rewrite the markers themselves. The inline
     content is re-parsed with delimiter offsets recorded, and the offsets are trusted only
@@ -65,14 +96,14 @@ def emphasis_marker_positions(
 
     wanted = [
         (index, child)
-        for index, child in enumerate(token.children or [])
+        for index, child in enumerate(flatten_inline(token.children or []))
         if child.type in _EMPHASIS_TYPES
     ]
     if not wanted:
         return {}
     reparsed = [
         child
-        for child in _OFFSET_PARSER.parseInline(token.content)[0].children or []
+        for child in flatten_inline(_OFFSET_PARSER.parseInline(token.content)[0].children or [])
         if child.type in _EMPHASIS_TYPES
     ]
     if [(c.type, c.markup) for c in reparsed] != [(c.type, c.markup) for _, c in wanted]:
@@ -229,8 +260,9 @@ But this uses _italic_ with underscores.
                 continue
 
             positions = emphasis_marker_positions(document, token, line_cursors)
+            children = flatten_inline(token.children)
 
-            for i, child in enumerate(token.children):
+            for i, child in enumerate(children):
                 if child.type != "em_open":
                     continue
 
@@ -252,7 +284,7 @@ But this uses _italic_ with underscores.
                     # CommonMark spec, so don't flag it when expecting
                     # underscores.
                     if expected_style == "underscore" and is_intraword(
-                        document, token.children, positions, i
+                        document, children, positions, i
                     ):
                         continue
 
@@ -284,7 +316,7 @@ But this uses _italic_ with underscores.
             for token in document.tokens:
                 if token.type != "inline" or not token.children:
                     continue
-                for child in token.children:
+                for child in flatten_inline(token.children):
                     if child.type == "em_open" and child.markup in self.MARKER_TO_STYLE:
                         expected_style = self.MARKER_TO_STYLE[child.markup]
                         break
@@ -305,10 +337,11 @@ But this uses _italic_ with underscores.
                 continue
 
             positions = emphasis_marker_positions(document, token, line_cursors)
+            children = flatten_inline(token.children)
             # Opener position of each open em if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
 
-            for i, child in enumerate(token.children):
+            for i, child in enumerate(children):
                 if child.type == "em_open":
                     marker = child.markup
                     if marker not in self.MARKER_TO_STYLE:
@@ -322,7 +355,7 @@ But this uses _italic_ with underscores.
                         and position[0] not in code_block_lines
                         and not (
                             expected_style == "underscore"
-                            and is_intraword(document, token.children, positions, i)
+                            and is_intraword(document, children, positions, i)
                         )
                     )
                     fix_stack.append(position if should_fix else None)

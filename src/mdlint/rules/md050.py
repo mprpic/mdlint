@@ -3,7 +3,7 @@ from typing import ClassVar, Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
-from mdlint.rules.md049 import emphasis_marker_positions, is_intraword
+from mdlint.rules.md049 import emphasis_marker_positions, flatten_inline, is_intraword
 from mdlint.violation import Violation
 
 
@@ -85,8 +85,9 @@ But this uses __underscores__ for bold.
                 continue
 
             positions = emphasis_marker_positions(document, token, line_cursors)
+            children = flatten_inline(token.children)
 
-            for i, child in enumerate(token.children):
+            for i, child in enumerate(children):
                 if child.type != "strong_open":
                     continue
 
@@ -104,7 +105,7 @@ But this uses __underscores__ for bold.
                     # Intraword strong can only use asterisks per CommonMark spec, so
                     # don't flag it when expecting underscores.
                     if expected_style == "underscore" and is_intraword(
-                        document, token.children, positions, i
+                        document, children, positions, i
                     ):
                         continue
 
@@ -134,7 +135,7 @@ But this uses __underscores__ for bold.
             for token in document.tokens:
                 if token.type != "inline" or not token.children:
                     continue
-                for child in token.children:
+                for child in flatten_inline(token.children):
                     if child.type == "strong_open" and child.markup in self.MARKUP_TO_STYLE:
                         expected_style = self.MARKUP_TO_STYLE[child.markup]
                         break
@@ -155,10 +156,11 @@ But this uses __underscores__ for bold.
                 continue
 
             positions = emphasis_marker_positions(document, token, line_cursors)
+            children = flatten_inline(token.children)
             # Opener position of each open strong if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
 
-            for i, child in enumerate(token.children):
+            for i, child in enumerate(children):
                 if child.type == "strong_open":
                     marker = child.markup
                     if marker not in self.MARKUP_TO_STYLE:
@@ -167,7 +169,7 @@ But this uses __underscores__ for bold.
                     position = positions.get(i)
                     should_fix = self.MARKUP_TO_STYLE[marker] != expected_style and not (
                         expected_style == "underscore"
-                        and is_intraword(document, token.children, positions, i)
+                        and is_intraword(document, children, positions, i)
                     )
                     fix_stack.append(position if should_fix else None)
                     continue

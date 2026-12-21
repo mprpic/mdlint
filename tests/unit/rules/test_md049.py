@@ -200,6 +200,17 @@ class TestMD049:
             (12, 11),
         ]
 
+    def test_image_alt_text(self, rule: MD049) -> None:
+        """Emphasis in image alt text is checked and can set the consistent style."""
+        content = load_fixture("md049", "image_alt.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, MD049Config())
+        assert [(v.line, v.column) for v in violations] == [(5, 6)]
+
+        violations = rule.check(doc, MD049Config(style="asterisk"))
+        assert [(v.line, v.column) for v in violations] == [(3, 6), (7, 11), (7, 63), (9, 7)]
+
 
 class TestMD049Fix:
     @pytest.fixture
@@ -336,3 +347,23 @@ class TestMD049Fix:
         assert lines[11] == "| `_a_` | *a* |"
         assert rule.check(Document(Path("test.md"), result), config) == []
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_image_alt_text(self, rule: MD049) -> None:
+        """Fix rewrites markers in image alt text and takes the consistent style from them."""
+        content = load_fixture("md049", "image_alt.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, MD049Config())
+        assert result is not None
+        assert result.split("\n")[4] == "Then _asterisk_ emphasis is inconsistent."
+
+        config = MD049Config(style="asterisk")
+        result = rule.fix(doc, config)
+        assert result is not None
+        lines = result.split("\n")
+        assert lines[2] == "![An *underscored* word](a.png) sets the style."
+        assert lines[6] == (
+            "[![Linked *alt*](b.png)](https://example.com) and ![Reference *alt*][ref]."
+        )
+        assert lines[8:10] == ["![Two *line", "alt* text](c.png)"]
+        assert rule.check(Document(Path("test.md"), result), config) == []
