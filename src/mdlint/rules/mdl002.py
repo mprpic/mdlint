@@ -8,7 +8,9 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import cache, lru_cache, partial
+from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from markdown_it.common.normalize_url import normalizeLink
@@ -26,8 +28,14 @@ _MD051 = MD051()
 # Sources, by extension, that site generators build a page from
 _PAGE_SOURCES = (*sorted(MARKDOWN_EXTENSIONS), ".mdx", ".rst", ".ipynb")
 
-# A document's fragments as MD051 collects them, and their lowercase forms mapped to them
-_Fragments = tuple[dict[str, int], dict[str, str]]
+# The opening of a template tag, whose value is not known here
+_TEMPLATE_PATTERN = re.compile(r"\{[{%]")
+
+
+class _Fragments(NamedTuple):
+    known: dict[str, int]  # as MD051 collects them
+    lowercase: dict[str, str]  # lowercase forms mapped to the known ones
+    complete: bool  # False if a heading holds a template tag, so its fragment is not known
 
 
 # The caches below last as long as the process, because each file checked in a worker process
@@ -50,8 +58,15 @@ def _names_in(directory: Path) -> frozenset[str]:
 
 
 def _index_fragments(document: Document) -> _Fragments:
-    fragments = _MD051.collect_fragments(document)
-    return fragments, {key.lower(): key for key in fragments}
+    known = _MD051.collect_fragments(document)
+    return _Fragments(
+        known=known,
+        lowercase={key.lower(): key for key in known},
+        complete=not any(
+            token.type == "heading_open" and _TEMPLATE_PATTERN.search(content.content)
+            for token, content in pairwise(document.tokens)
+        ),
+    )
 
 
 @lru_cache(maxsize=1024)
@@ -137,10 +152,15 @@ class MDL002(Rule[MDL002Config]):
         "systems that ignore case.\n\n"
         "A link to a page that a site generator builds from another file is accepted: "
         "`guide.html`, `guide/` and `guide` are all valid if `guide.md` exists, or the same "
-        "name with an `.mdx`, `.rst` or `.ipynb` extension. Fragments on such links, and on "
-        "links to directories, are not checked.\n\n"
+        "name with an `.mdx`, `.rst` or `.ipynb` extension. Such a link can also be relative to "
+        "the address of the published page: `../setup/` in `guide.md` is valid if `setup.md` is "
+        "next to it. Fragments on such links, and on links to directories, are not checked.\n\n"
+        "A destination that starts with `/` and has no file extension, or `.html`, is often an "
+        "address on a published site, such as `/docs/setup/`. It is checked only if the `root` "
+        "option is set, or if a file with the same name in a different case exists.\n\n"
         "URLs with a scheme or a host and destinations that hold template tags (`{{ ... }}` or "
-        "`{% ... %}`) are skipped, and nothing is ever fetched from the "
+        "`{% ... %}`) are skipped, and so are fragments that match no anchor in a file with such "
+        "tags in its headings. Nothing is ever fetched from the "
         "network. Links that are only a fragment are left to MD051. Input read from stdin has "
         "no location to resolve links against, so it is not checked."
     )
@@ -179,9 +199,6 @@ See also the [setup notes][setup].
     # A URL with a scheme or, as in "//example.com", only a host
     EXTERNAL_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//")
 
-    # The opening of a template tag, whose value is not known here
-    TEMPLATE_PATTERN = re.compile(r"\{[{%]")
-
     # A script or style element with content, which is code rather than HTML
     SCRIPT_PATTERN = re.compile(
         r"(<(script|style)\b[^>]*>)(.*?)(?=</\2|\Z)", re.IGNORECASE | re.DOTALL
@@ -202,7 +219,7 @@ See also the [setup notes][setup].
         own_fragments = cache(partial(_index_fragments, document))
         for line_num, column, destination in self._links(document):
             decoded = unquote(destination)
-            if self.TEMPLATE_PATTERN.search(decoded) or (ignored and ignored.search(decoded)):
+            if _TEMPLATE_PATTERN.search(decoded) or (ignored and ignored.search(decoded)):
                 continue
             message = self._problem(document, destination, config, own_fragments)
             if message:
@@ -242,22 +259,32 @@ See also the [setup notes][setup].
         if target is None or (path.endswith("/") and not target.is_dir()):
             if self._is_built_page(base, relative):
                 return None
+            if path.endswith("/") or posixpath.splitext(path)[1] in ("", ".html"):
+                # This can be the address of a page on the published site
+                if path.startswith("/"):
+                    if not config.root and not suggestion:
+                        return None
+                elif document.path.stem not in ("index", "_index", "README"):
+                    # guide.md can be published as guide/, which its links are then relative to
+                    page = base / document.path.stem
+                    if _find(page, relative)[0] or self._is_built_page(page, relative):
+                        return None
             hint = f" (did you mean {suggestion}?)" if suggestion else ""
             return f"Linked file not found: {path}{hint}"
 
         if not fragment or target.suffix.lower() not in MARKDOWN_EXTENSIONS:
             return None
         if target == Path(os.path.abspath(document.path)):
-            fragments, lowercase = own_fragments()
+            fragments = own_fragments()
         else:
             try:
-                fragments, lowercase = _read_fragments(target, target.stat().st_mtime_ns)
+                fragments = _read_fragments(target, target.stat().st_mtime_ns)
             except (OSError, UnicodeDecodeError):
                 return None  # a directory, or a file whose anchors cannot be known
         match = _MD051.classify_fragment(
-            f"#{fragment}", fragments, lowercase, MD051Config(), ignored_pattern_re=None
+            f"#{fragment}", fragments.known, fragments.lowercase, MD051Config(), None
         )
-        if match is None:
+        if match is None or (not match and not fragments.complete):
             return None
         hint = f" (did you mean {match}?)" if match else ""
         return f"Link fragment #{fragment} not found in {path}{hint}"

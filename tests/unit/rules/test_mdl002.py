@@ -113,6 +113,34 @@ class TestMDL002:
             (3, 67, "Linked file not found: guide.md/index.html")
         ]
 
+    def test_page_addresses(self) -> None:
+        """Only links to pages can be relative to the published page, not ones to files."""
+        assert summarize(check_fixture("page_addresses.md")) == [
+            (5, 1, "Linked file not found: ../missing/"),
+            (5, 25, "Linked file not found: ../guide.md"),
+            (5, 46, "Linked file not found: ../img/architecture.svg"),
+        ]
+
+    @pytest.mark.parametrize("name", ["index.md", "_index.md", "README.md"])
+    def test_index_page_address(self, tmp_path: Path, name: str) -> None:
+        """An index page is published at its directory, so nothing changes for its links."""
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "guide.md").write_text("# Guide\n")
+
+        assert check_file(tmp_path / "docs" / name, "[a](../guide/) [b](guide/)\n") == [
+            "Linked file not found: ../guide/"
+        ]
+
+    def test_templated_headings(self) -> None:
+        """A fragment may come from a heading whose text is only known to the template."""
+        assert summarize(check_fixture("templated_headings.md")) == [
+            (
+                7,
+                55,
+                "Link fragment #SETUP not found in templated_headings.md (did you mean #setup?)",
+            )
+        ]
+
     def test_resolved_against_linking_file(self) -> None:
         assert summarize(check_fixture("nested/setup.md")) == [
             (5, 3, "Linked file not found: guide.md")
@@ -275,3 +303,20 @@ class TestRoot:
     def test_config_dir_is_not_an_option(self) -> None:
         with pytest.raises(ConfigError, match="Unknown option"):
             build_configuration({"rules": {"MDL002": {"config_dir": "docs"}}})
+
+    @pytest.mark.parametrize("link", ["/setup/", "/setup", "/setup.html", "/docs/v1.2/"])
+    def test_site_address(self, project: Path, link: str) -> None:
+        """A page address on a published site is only checked against a configured root."""
+        (project / ".git").mkdir()
+        content = f"[a]({link})\n"
+
+        assert check_file(project / "a.md", content) == []
+        config = MDL002Config(root=str(project))
+        assert check_file(project / "a.md", content, config) == [f"Linked file not found: {link}"]
+
+    def test_site_address_in_wrong_case(self, project: Path) -> None:
+        (project / ".git").mkdir()
+
+        assert check_file(project / "a.md", "[a](/Docs/)\n") == [
+            "Linked file not found: /Docs/ (did you mean docs?)"
+        ]
