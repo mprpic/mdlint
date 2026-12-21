@@ -15,7 +15,8 @@ from typing import Literal
 from mdlint.document import Document
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
-from mdlint.suppression import filter_suppressed
+from mdlint.rules.mdl001 import MDL001
+from mdlint.suppression import filter_suppressed, find_unused_directives
 from mdlint.violation import Violation
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
@@ -264,6 +265,7 @@ class Linter:
                 config = self.rule_configs.get(rule_id, rule_class.config_class())
                 rule = rule_class()
                 self._rules.append((rule, config))
+        self._rules_by_id = {rule.id: (rule, config) for rule, config in self._rules}
 
     def lint_file(
         self, path: Path, content: str | None = None, document: Document | None = None
@@ -291,7 +293,7 @@ class Linter:
             for rule, config in self._rules:
                 violations.extend(rule.check(document, config))
 
-            violations = filter_suppressed(document, violations)
+            violations = self._suppress(document, violations)
 
             # Sort violations by line number
             violations.sort(key=lambda v: (v.line, v.column))
@@ -406,7 +408,7 @@ class Linter:
                 else:
                     violations.extend(rule.check(document, config))
 
-            violations = filter_suppressed(document, violations)
+            violations = self._suppress(document, violations)
             violations.sort(key=lambda v: (v.line, v.column))
 
             result = FileResult(path=path, violations=violations, content=fixed_content)
@@ -417,6 +419,17 @@ class Linter:
 
         except (OSError, UnicodeDecodeError) as e:
             return FileResult(path=path, error=str(e)), "", ""
+
+    def _suppress(self, document: Document, violations: list[Violation]) -> list[Violation]:
+        """Drop suppressed violations, after adding MDL001's reports of unused directives.
+
+        MDL001 needs every rule's violations from before suppression, so it runs here rather
+        than in its check(). Its own reports can be suppressed like any other violation.
+        """
+        if MDL001.id in self._rules_by_id:
+            unused = find_unused_directives(document, violations, self._rules_by_id)
+            violations = violations + unused
+        return filter_suppressed(document, violations)
 
     @staticmethod
     def _count_unsuppressed(

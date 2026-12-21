@@ -234,8 +234,8 @@ Rules can be referenced by ID or by name, in any case, and separated by spaces, 
 <!-- mdlint: disable no-inline-html, MD013 -->
 ```
 
-Unknown rule IDs and names are silently ignored; the remaining rules in the directive still apply. A directive that
-names only unknown rules has no effect.
+Unknown rule IDs and names are reported by [MDL001](rules/mdl001.md) and otherwise ignored; the remaining rules in
+the directive still apply. A directive that names only unknown rules has no effect.
 
 You can selectively re-enable specific rules after a disable comment:
 
@@ -256,6 +256,25 @@ Suppress one or more rules for just the line immediately following the comment:
 ```
 
 Suppression comments are automatically exempt from triggering MD033 (`no-inline-html`) violations
+
+### Unused directives
+
+A directive tends to outlive the violation it was added for. [MDL001](rules/mdl001.md) (`unused-suppression`), which
+is enabled by default, reports a `disable` or `disable-next-line` directive that names a rule with no violation in the
+lines it covers, and any rule name it does not recognize. A directive naming several rules is reported with only the
+ones that suppress nothing:
+
+```text
+README.md (1)
+3:1  MDL001  Unused suppression: MD013
+```
+
+It leaves alone directives for rules the run does not check (deselected with `select` or `ignore`), directives that
+name no rule, since they also cover rules that did not run, and directives inside code blocks. To turn it off, add
+`MDL001` to `ignore`, or suppress a single report with `<!-- mdlint: disable-next-line MDL001 -->` above the directive.
+
+Only rule names are checked. A comment that is not a valid directive, such as `<!-- mdlint: disable-line MD013 -->`,
+is an ordinary HTML comment: it suppresses nothing and is not reported.
 
 ## Exit codes
 

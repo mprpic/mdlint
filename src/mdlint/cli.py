@@ -310,8 +310,11 @@ def rule(rule_id: str | None, show_examples: bool) -> None:
     if rule_id is None:
         # List all rules
         console.print("[bold]Available rules:[/bold]\n")
+        id_width = max(len(rid) for rid in RULE_REGISTRY)
         for rid, rule_class in sorted(RULE_REGISTRY.items()):
-            console.print(f"  [yellow]{rid}[/yellow]  {rule_class.name:20}  {rule_class.summary}")
+            console.print(
+                f"  [yellow]{rid:<{id_width}}[/yellow]  {rule_class.name:20}  {rule_class.summary}"
+            )
         raise SystemExit(0)  # ty doesn't recognize sys.exit(0) as terminating function
 
     # Accept numeric input (e.g., "1" -> "MD001"), or a rule ID or name in any case
