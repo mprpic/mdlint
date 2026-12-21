@@ -349,3 +349,28 @@ class TestMD039:
         assert lines[6] == r"Plain [\*bar\*](https://example.com/) has no spaces."
         assert lines[8] == r"[\#tag\!]"
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_tabs_in_link_text(self, rule: MD039, config: MD039Config) -> None:
+        """Tabs at the edges of link text are detected and stripped like spaces."""
+        content = load_fixture("md039", "tabs.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+        result = rule.fix(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "Link text has leading space(s)"),
+            (5, 1, "Link text has trailing space(s)"),
+            (7, 5, "Link text has leading space(s)"),
+            (7, 5, "Link text has trailing space(s)"),
+            (9, 1, "Link text has leading space(s)"),
+        ]
+        assert result is not None
+        lines = result.splitlines()
+        assert lines[2] == "[Tabbed leading](https://example.com/)"
+        assert lines[4] == "[Tabbed trailing](https://example.com/)"
+        assert (
+            lines[6] == "See [mixed](https://example.com/) and [tab\tinside](https://example.com/)."
+        )
+        assert lines[8] == "[ref][ref]"
+        assert rule.fix(Document(Path("test.md"), result), config) is None

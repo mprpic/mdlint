@@ -22,8 +22,8 @@ class MD039(Rule[MD039Config]):
     config_class = MD039Config
 
     description = (
-        "This rule is triggered when a link contains spaces at the beginning "
-        "or end of the link text. The link text is the portion inside the "
+        "This rule is triggered when a link contains spaces or tabs at the "
+        "beginning or end of the link text. The link text is the portion inside the "
         "square brackets."
     )
 
@@ -123,8 +123,8 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
                     search_offset = match.end()
 
                     if raw_text:
-                        has_leading = raw_text != raw_text.lstrip(" ")
-                        has_trailing = raw_text != raw_text.rstrip(" ")
+                        has_leading = raw_text != raw_text.lstrip(" \t")
+                        has_trailing = raw_text != raw_text.rstrip(" \t")
 
                         if has_leading or has_trailing:
                             yield line_num, column, match[1], has_leading, has_trailing
