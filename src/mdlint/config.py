@@ -350,8 +350,13 @@ def build_configuration(config_data: dict, source: str | None = None) -> Configu
             valid = ", ".join(_TOP_LEVEL_KEYS)
             raise ConfigError(f"{key}: Unknown option (valid options: {valid})")
 
+    rules = build_rule_configs(config_data)
+    if source and source != "<inline>":
+        for rule_config in rules.values():
+            rule_config.config_dir = Path(source).resolve().parent
+
     return Configuration(
-        rules=build_rule_configs(config_data),
+        rules=rules,
         select=_rule_list(config_data, "select"),
         ignore=_rule_list(config_data, "ignore"),
         exclude=_string_list(config_data, "exclude"),

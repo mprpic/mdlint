@@ -10,7 +10,9 @@ from mdlint.violation import Violation
 class RuleConfig:
     """Base configuration for rules."""
 
-    pass
+    # Directory of the config file in use, as a Path, for options that hold a path. Not annotated,
+    # because an annotation would make it a dataclass field, and every field is a user option.
+    config_dir = None
 
 
 ConfigT = TypeVar("ConfigT", bound=RuleConfig)
@@ -27,6 +29,10 @@ class Rule(ABC, Generic[ConfigT]):
     # Whether fix() only changes how the Markdown is written, not what it renders. The fix
     # engine discards such a fix if the rendered HTML changes, leaving the violation reported.
     preserves_rendering: bool = False
+
+    # Whether the rule looks at files around the document, so that it reports nothing for stdin.
+    # Suppressions of such a rule are then not judged as unused.
+    needs_path: bool = False
 
     # Extended documentation
     description: str | None = None  # Detailed explanation of what the rule checks
