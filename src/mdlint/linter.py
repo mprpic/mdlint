@@ -12,14 +12,12 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from mdlint.document import Document
+from mdlint.document import MARKDOWN_EXTENSIONS, Document
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
 from mdlint.suppression import filter_suppressed, find_unused_directives
 from mdlint.violation import Violation
-
-MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
 
 # Upper bound on fix passes per file; see Linter.fix_file().
 MAX_FIX_PASSES = 10
@@ -427,7 +425,12 @@ class Linter:
         than in its check(). Its own reports can be suppressed like any other violation.
         """
         if MDL001.id in self._rules_by_id:
-            unused = find_unused_directives(document, violations, self._rules_by_id)
+            checked = {
+                rule_id: (rule, config)
+                for rule_id, (rule, config) in self._rules_by_id.items()
+                if not (rule.needs_path and document.path == Path("<stdin>"))
+            }
+            unused = find_unused_directives(document, violations, checked)
             violations = violations + unused
         return filter_suppressed(document, violations)
 

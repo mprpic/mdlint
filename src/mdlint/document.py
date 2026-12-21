@@ -9,6 +9,8 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.front_matter import front_matter_plugin
 
+MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
+
 _BLANK_LINE_PATTERN = re.compile(r"(?:\s|>|<!--(?:(?!-->).)*-->)*")
 _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
@@ -406,6 +408,32 @@ class Document:
             positions.setdefault(line_num, set()).update(
                 range(column, column + len(match.group(group)))
             )
+        return positions
+
+    @cached_property
+    def html_comment_positions(self) -> dict[int, set[int]]:
+        """Map 1-indexed line numbers to the 1-indexed columns inside HTML comments.
+
+        A browser ends a comment only at its ``-->``, while the parser ends an HTML block such
+        as ``<div>`` at a blank line, even one inside a comment. A ``<!--`` inside a code block
+        or code span is literal text and opens no comment.
+        """
+        positions: dict[int, set[int]] = {}
+        content = self.content
+        pos = 0
+        while match := _HTML_COMMENT.search(content, pos):
+            line_num = content.count("\n", 0, match.start()) + 1
+            line_start = content.rfind("\n", 0, match.start()) + 1
+            column = match.start() - line_start + 1
+            if line_num in self.code_block_lines or column in self.code_span_positions.get(
+                line_num, set()
+            ):
+                pos = match.start() + 1
+                continue
+            for i, text in enumerate(match.group().split("\n")):
+                start = column if i == 0 else 1
+                positions.setdefault(line_num + i, set()).update(range(start, start + len(text)))
+            pos = match.end()
         return positions
 
     @cached_property

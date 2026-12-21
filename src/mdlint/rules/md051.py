@@ -114,7 +114,7 @@ Another [bad link](#missing-section) here.
         is the correctly-cased fragment for case mismatches, or "" if not found at all.
         """
         code_block_lines = document.code_block_lines
-        fragments = self._collect_fragments(document)
+        fragments = self.collect_fragments(document)
         fragments_lower: dict[str, str] = {k.lower(): k for k in fragments}
         code_span_positions = document.code_span_positions
         definition_lines = {
@@ -136,7 +136,7 @@ Another [bad link](#missing-section) here.
 
                 start, end = self._destination_span(line, match.start(2), match.end(2))
                 destination = line[start:end]
-                result = self._classify_fragment(
+                result = self.classify_fragment(
                     destination, fragments, fragments_lower, config, ignored_pattern_re
                 )
                 if result is not None:
@@ -151,7 +151,7 @@ Another [bad link](#missing-section) here.
                     line, prefix_len + ref_match.start(2), prefix_len + ref_match.end(2)
                 )
                 destination = line[start:end]
-                result = self._classify_fragment(
+                result = self.classify_fragment(
                     destination, fragments, fragments_lower, config, ignored_pattern_re
                 )
                 if result is not None:
@@ -175,7 +175,7 @@ Another [bad link](#missing-section) here.
             stop += 1
         return start, stop
 
-    def _classify_fragment(
+    def classify_fragment(
         self,
         destination: str,
         fragments: dict[str, int],
@@ -263,8 +263,10 @@ Another [bad link](#missing-section) here.
 
         return "\n".join(lines)
 
-    def _collect_fragments(self, document: Document) -> dict[str, int]:
+    def collect_fragments(self, document: Document) -> dict[str, int]:
         """Collect all valid fragments from the document.
+
+        MDL002 uses this too, to check fragments of links to other files.
 
         Returns:
             Dict mapping fragment strings (with #) to occurrence count.
