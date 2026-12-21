@@ -142,12 +142,16 @@ class TestParseDirectives:
 
         assert len(directives) == 1
         assert directives[0].rule_ids == ["MD033"]
+        assert directives[0].unknown_names == ["MD999"]
 
     def test_only_unknown_names_not_blanket(self) -> None:
         doc = _make_doc("<!-- mdlint: disable MD999 no-such-rule -->\n")
         directives = _parse_directives(doc)
 
-        assert len(directives) == 0
+        assert len(directives) == 1
+        assert directives[0].rule_ids == []
+        assert directives[0].unknown_names == ["MD999", "no-such-rule"]
+        assert not directives[0].blanket
 
 
 class TestIsSuppressed:
@@ -207,6 +211,10 @@ class TestIsSuppressed:
         assert _is_suppressed("MD001", 3, directives)
         assert _is_suppressed("MD013", 3, directives)
         assert not _is_suppressed("MD001", 4, directives)
+
+    def test_only_unknown_names_suppress_nothing(self) -> None:
+        directives = [Directive(line=1, kind="disable", rule_ids=[], unknown_names=["MD999"])]
+        assert not _is_suppressed("MD001", 2, directives)
 
     def test_not_suppressed_before_directive(self) -> None:
         directives = [Directive(line=5, kind="disable", rule_ids=["MD001"])]

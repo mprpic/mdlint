@@ -56,6 +56,25 @@ class TestCLICheck:
         assert result.exit_code == 1
         assert "MD001" in result.output
 
+    @pytest.mark.parametrize(
+        ("args", "reported"),
+        [
+            ([], True),
+            (["--ignore", "MDL001"], False),
+            (["--extend-ignore", "unused-suppression"], False),
+            # MD033 is checked, but MDL001 itself is not selected
+            (["--select", "MD033"], False),
+        ],
+    )
+    def test_check_unused_directive(self, args: list[str], reported: bool) -> None:
+        """MDL001 reports unused directives by default and is selected like any rule."""
+        runner = CliRunner()
+        content = load_fixture("mdl001", "invalid.md")
+
+        result = runner.invoke(cli, ["check", *args, "-"], input=content)
+
+        assert ("MDL001" in result.output) is reported
+
     def test_check_json_output(self) -> None:
         """Check with JSON output format."""
         runner = CliRunner()

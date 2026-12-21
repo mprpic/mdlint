@@ -1,8 +1,11 @@
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from mdlint.document import Document
 from mdlint.rules import resolve_rule_id
+from mdlint.rules.base import Rule, RuleConfig
+from mdlint.rules.mdl001 import MDL001
 from mdlint.violation import Violation
 
 DIRECTIVE_PATTERN = re.compile(
@@ -16,7 +19,13 @@ class Directive:
 
     line: int  # 1-indexed line number
     kind: str  # "disable", "enable", or "disable-next-line"
-    rule_ids: list[str]  # Empty list means all rules
+    rule_ids: list[str]  # Empty list means all rules, unless unknown_names is set
+    unknown_names: list[str] = field(default_factory=list)  # Names no rule matches
+
+    @property
+    def blanket(self) -> bool:
+        """Whether the directive applies to all rules because it names none."""
+        return not self.rule_ids and not self.unknown_names
 
 
 def _parse_directives(document: Document) -> list[Directive]:
@@ -31,11 +40,17 @@ def _parse_directives(document: Document) -> list[Directive]:
         if match:
             kind = match.group(1)
             names = (match.group(2) or "").replace(",", " ").split()
-            rule_ids = [rule_id for name in names if (rule_id := resolve_rule_id(name))]
-            # A directive that only names unknown rules must not widen into "all rules".
-            if names and not rule_ids:
-                continue
-            directives.append(Directive(line=line_num, kind=kind, rule_ids=rule_ids))
+            rule_ids: list[str] = []
+            unknown_names: list[str] = []
+            for name in dict.fromkeys(names):
+                rule_id = resolve_rule_id(name)
+                if rule_id:
+                    rule_ids.append(rule_id)
+                else:
+                    unknown_names.append(name)
+            directives.append(
+                Directive(line=line_num, kind=kind, rule_ids=rule_ids, unknown_names=unknown_names)
+            )
 
     return directives
 
@@ -49,6 +64,9 @@ def _is_suppressed(rule_id: str, line: int, directives: list[Directive]) -> bool
     for d in directives:
         if d.line > line:
             break
+        # A directive that only names unknown rules must not widen into "all rules".
+        if not d.rule_ids and not d.blanket:
+            continue
 
         if d.kind == "disable-next-line":
             if d.line + 1 == line:
@@ -104,5 +122,94 @@ def filter_suppressed(document: Document, violations: list[Violation]) -> list[V
             continue
 
         result.append(v)
+
+    return result
+
+
+def _reach(
+    directive: Directive, rule_id: str, directives: list[Directive], last_line: int
+) -> tuple[int, int]:
+    """Lines on which a disable directive could suppress a violation of one rule.
+
+    A range ends before the first later enable of the rule, even past another disable of the
+    same rule, so the reach can be wider than what the directive alone is needed for. That can
+    leave an unneeded directive unreported, but never reports one that is needed.
+    """
+    if directive.kind == "disable-next-line":
+        return directive.line + 1, directive.line + 1
+    for d in directives:
+        if d.line > directive.line and d.kind == "enable" and (d.blanket or rule_id in d.rule_ids):
+            return directive.line, d.line - 1
+    return directive.line, last_line
+
+
+def _needed_on_its_own_line(
+    document: Document, directive: Directive, rule: Rule, config: RuleConfig, count: int
+) -> bool:
+    """Whether deleting the directive line gives the rule more than `count` violations.
+
+    is_blank_line() counts a comment line as blank, so a directive can itself satisfy a rule
+    that wants a blank line, such as MD022 above a heading. That rule then reports nothing in
+    the directive's reach, yet deleting the directive brings its violation back.
+    """
+    lines = document.lines[: directive.line - 1] + document.lines[directive.line :]
+    return len(rule.check(Document(document.path, "\n".join(lines)), config)) > count
+
+
+def _directive_violation(document: Document, directive: Directive, message: str) -> Violation:
+    line = document.lines[directive.line - 1]
+    return Violation(
+        line=directive.line,
+        column=len(line) - len(line.lstrip()) + 1,
+        rule_id=MDL001.id,
+        rule_name=MDL001.name,
+        message=message,
+        context=line,
+    )
+
+
+def find_unused_directives(
+    document: Document,
+    violations: list[Violation],
+    checked_rules: Mapping[str, tuple[Rule, RuleConfig]],
+) -> list[Violation]:
+    """Report directives that suppress nothing, as MDL001 violations.
+
+    A rule cannot see other rules' violations, so the linter calls this with every violation
+    found before suppression, and with the rules that ran (by ID) to check a directive that
+    looks unused once more. Only those rules are judged: a rule that did not run reported
+    nothing, which says nothing about whether its directive is needed. Directives naming no
+    rule are not judged either, since they also cover rules that did not run.
+    """
+    directives = _parse_directives(document)
+    if not directives:
+        return []
+
+    violation_lines: dict[str, list[int]] = {}
+    for v in violations:
+        violation_lines.setdefault(v.rule_id, []).append(v.line)
+
+    result: list[Violation] = []
+    for d in directives:
+        if d.unknown_names:
+            message = f"Unknown rule in suppression directive: {', '.join(d.unknown_names)}"
+            result.append(_directive_violation(document, d, message))
+        if d.kind == "enable":
+            continue
+
+        unused = []
+        for rule_id in dict.fromkeys(d.rule_ids):
+            if rule_id == MDL001.id or rule_id not in checked_rules:
+                continue
+            start, end = _reach(d, rule_id, directives, len(document.lines))
+            lines = violation_lines.get(rule_id, [])
+            if any(start <= n <= end for n in lines):
+                continue
+            rule, config = checked_rules[rule_id]
+            if not _needed_on_its_own_line(document, d, rule, config, len(lines)):
+                unused.append(rule_id)
+        if unused:
+            message = f"Unused suppression: {', '.join(unused)}"
+            result.append(_directive_violation(document, d, message))
 
     return result

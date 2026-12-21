@@ -93,6 +93,23 @@ class TestTerminalRefusedFix:
         assert "MD055 fix not applied: it would change how the document renders" in output
 
 
+class TestTerminalViolations:
+    """Tests for the violation lines in terminal output."""
+
+    def test_messages_aligned_across_rule_id_lengths(self) -> None:
+        """MDLxxx IDs are longer than MDxxx IDs; messages still start in one column."""
+        violations = [
+            Violation(line=3, column=1, rule_id="MDL001", rule_name="test", message="First"),
+            Violation(line=7, column=7, rule_id="MD033", rule_name="test", message="Second"),
+        ]
+        file_result = FileResult(path=Path("test.md"), violations=violations)
+
+        output = _capture_terminal_output(LintResult(files=[file_result]))
+
+        assert "3:1  MDL001  First" in output
+        assert "7:7  MD033   Second" in output
+
+
 class TestTerminalContext:
     """Tests for terminal output with --show-context."""
 

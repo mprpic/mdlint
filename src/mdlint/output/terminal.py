@@ -64,9 +64,11 @@ def print_results(
         console = Console(soft_wrap=True)
 
     max_lc_width = 0
+    max_id_width = 0
     for f in result.files:
         for v in f.violations:
             max_lc_width = max(max_lc_width, len(f"{v.line}:{v.column}"))
+            max_id_width = max(max_id_width, len(v.rule_id))
 
     for file_result in result.files:
         if file_result.error:
@@ -84,7 +86,7 @@ def print_results(
             line_col = f"{violation.line}:{violation.column}"
             text = Text()
             text.append(f"{line_col:>{max_lc_width}}  ", style="dim")
-            text.append(f"{violation.rule_id}  ", style="yellow")
+            text.append(f"{violation.rule_id:<{max_id_width}}  ", style="yellow")
             text.append(violation.message)
             console.print(text)
 
