@@ -380,3 +380,79 @@ Some text.
         assert [(v.line, v.column, v.message) for v in violations] == [
             (5, 24, "Element <span> is not allowed"),
         ]
+
+    def test_link_title_not_html(self, rule: MD033, config: MD033Config) -> None:
+        """A tag inside a link or reference definition title is text, not HTML."""
+        content = load_fixture("md033", "link_title.md")
+        doc = Document(Path("link_title.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (17, 29, "Element <br> is not allowed"),
+            (19, 29, "Element <u> is not allowed"),
+            (19, 49, "Element <cite> is not allowed"),
+        ]
+
+    def test_link_title_allowed_elements(self, rule: MD033) -> None:
+        """Allowed lists still apply to the real elements next to link titles."""
+        content = load_fixture("md033", "link_title.md")
+        doc = Document(Path("link_title.md"), content)
+        config = MD033Config(allowed_elements=["u"], table_allowed_elements=["br"])
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(19, 49)]
+
+    def test_cdata_processing_instruction_declaration_ignored(
+        self, rule: MD033, config: MD033Config
+    ) -> None:
+        """A tag inside CDATA, a processing instruction or a declaration is not an element."""
+        content = load_fixture("md033", "opaque_html.md")
+        doc = Document(Path("opaque_html.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (15, 35, "Element <b> is not allowed"),
+        ]
+
+    def test_tag_in_quoted_attribute_value_ignored(self, rule: MD033, config: MD033Config) -> None:
+        """A tag inside a quoted attribute value is part of the enclosing tag."""
+        content = load_fixture("md033", "quoted_attribute.md")
+        doc = Document(Path("quoted_attribute.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "Element <div> is not allowed"),
+            (5, 8, "Element <abbr> is not allowed"),
+            (7, 8, "Element <abbr> is not allowed"),
+            (11, 3, "Element <br> is not allowed"),
+        ]
+
+    def test_quoted_attribute_allowed_elements(self, rule: MD033) -> None:
+        """Allowed lists match the enclosing tag, not the tags inside its attributes."""
+        content = load_fixture("md033", "quoted_attribute.md")
+        doc = Document(Path("quoted_attribute.md"), content)
+        config = MD033Config(allowed_elements=["abbr"], table_allowed_elements=["br"])
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(3, 1)]
+
+    def test_unclosed_inline_opaque_html_does_not_hide_later_paragraphs(
+        self, rule: MD033, config: MD033Config
+    ) -> None:
+        """A stray ``<?`` or ``<!--`` in prose does not hide HTML after a blank line."""
+        content = load_fixture("md033", "unclosed_opaque_html.md")
+        doc = Document(Path("unclosed_opaque_html.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (5, 6, "Element <b> is not allowed"),
+            (7, 7, "Element <b> is not allowed"),
+            (11, 6, "Element <i> is not allowed"),
+            (13, 5, "Element <i> is not allowed"),
+        ]

@@ -37,8 +37,9 @@ class MD033(Rule[MD033Config]):
 
     description = (
         "This rule detects the use of raw HTML elements within Markdown content. "
-        "HTML elements in code blocks, HTML comments and front matter are not "
-        "flagged, nor are tags with an escaped `<` (`\\<div>`)."
+        "HTML elements in code blocks, HTML comments, CDATA sections and front "
+        "matter are not flagged, nor are tags with an escaped `<` (`\\<div>`), "
+        "tag-like text in link titles or in another tag's quoted attribute values."
     )
 
     rationale = (
@@ -75,39 +76,97 @@ Some text with <span>inline HTML</span> inside.
     # Does NOT match: </tag>, autolinks like <https://...> or <mailto:...>,
     # text like <a/b> (a "/" after the name must end the tag, as in CommonMark)
     # or text like < div> (CommonMark allows no whitespace after the "<")
+    # A quoted attribute value is consumed whole, so a ">" or a tag inside it neither ends
+    # the tag nor counts as another element; a stray quote is ordinary text.
     HTML_TAG_PATTERN = re.compile(
-        r"<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)\s*[^>]*?>",
+        r"<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)"
+        r"""(?>[^>"'=]+|=\s*"[^"]*"|=\s*'[^']*'|[="'])*>""",
         re.IGNORECASE,
     )
 
-    @staticmethod
-    def _get_html_comment_positions(document: Document) -> dict[int, set[int]]:
-        """Get positions inside HTML comments.
+    # HTML whose content is not markup: comments, CDATA sections, processing instructions
+    # and declarations, as CommonMark defines them
+    OPAQUE_HTML_PATTERN = re.compile(
+        r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<![A-Za-z][^>]*>",
+        re.DOTALL,
+    )
 
-        Processes the full document content to correctly handle multi-line
-        comments that span across lines.
+    BLANK_LINE_PATTERN = re.compile(r"\n[ \t]*\n")
+
+    # The title of an inline link or image, or of a reference definition, as in
+    # [a](b "title"); it may sit on the next line, but not after a blank line. The lookahead
+    # lets every "](" and "]:" start a match.
+    LINK_TITLE_PATTERN = re.compile(
+        r"\](?=(?:\(|(:))[ \t]*\n?[ \t]*"
+        r"(?:<(?:[^<>\n\\]|\\.)*>|(?!<)(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))+)"
+        r"(?:[ \t]+\n?|\n)[ \t]*"
+        r'("(?:[^"\\\n]|\\.|\n(?![ \t]*\n))*"'
+        r"|'(?:[^'\\\n]|\\.|\n(?![ \t]*\n))*'"
+        r"|\((?:[^()\\\n]|\\.|\n(?![ \t]*\n))*\))"
+        r"[ \t]*(?(1)$|\n?[ \t]*\)))",
+        re.MULTILINE,
+    )
+
+    @staticmethod
+    def _add_span(positions: dict[int, set[int]], content: str, start: int, end: int) -> None:
+        """Add the 1-indexed columns of content[start:end], line by line, to positions."""
+        line_num = content.count("\n", 0, start) + 1
+        column = start - content.rfind("\n", 0, start)  # 1-indexed
+        for i, text in enumerate(content[start:end].split("\n")):
+            cols = positions.setdefault(line_num + i, set())
+            first = column if i == 0 else 1
+            cols.update(range(first, first + len(text)))
+
+    def _get_opaque_html_positions(self, document: Document) -> dict[int, set[int]]:
+        """Get positions inside HTML comments, CDATA sections, processing instructions and
+        declarations, whose text is not markup even where it reads like a tag.
+
+        Processes the full document content because these may span several lines. One that
+        opens in code is skipped, so that, say, a `<?php` in a code block does not hide the
+        HTML up to the next `?>`. So is one that runs across a blank line outside an HTML
+        block: inline HTML stays within its paragraph, so a stray `<?` or `<!--` in prose
+        does not hide the HTML in later paragraphs.
 
         Returns:
             Dict mapping 1-indexed line numbers to sets of 1-indexed
-            positions that are inside HTML comments.
+            positions that are inside such HTML.
         """
-        comment_positions: dict[int, set[int]] = {}
+        positions: dict[int, set[int]] = {}
+        content = document.content
+        pos = 0
+        while match := self.OPAQUE_HTML_PATTERN.search(content, pos):
+            line_num = content.count("\n", 0, match.start()) + 1
+            column = match.start() - content.rfind("\n", 0, match.start())
+            if (
+                line_num in document.code_block_lines
+                or line_num in document.front_matter_lines
+                or column in document.code_span_positions.get(line_num, set())
+                or (
+                    line_num not in document.html_block_lines
+                    and self.BLANK_LINE_PATTERN.search(match.group())
+                )
+            ):
+                pos = match.start() + 1
+                continue
+            self._add_span(positions, content, match.start(), match.end())
+            pos = match.end()
+        return positions
 
-        for match in re.finditer(r"<!--.*?-->", document.content, re.DOTALL):
-            match_lines = match.group().split("\n")
-            start_line = document.content[: match.start()].count("\n") + 1
-            last_newline = document.content.rfind("\n", 0, match.start())
-            start_col = match.start() - last_newline  # 1-indexed
+    def _get_link_title_positions(self, document: Document) -> dict[int, set[int]]:
+        """Get positions inside link titles, which are text even where they read like a tag.
 
-            for i, mline in enumerate(match_lines):
-                line_num = start_line + i
-                cols = comment_positions.setdefault(line_num, set())
-                if i == 0:
-                    cols.update(range(start_col, start_col + len(mline)))
-                else:
-                    cols.update(range(1, len(mline) + 1))
-
-        return comment_positions
+        Returns:
+            Dict mapping 1-indexed line numbers to sets of 1-indexed positions.
+        """
+        positions: dict[int, set[int]] = {}
+        content = document.content
+        for match in self.LINK_TITLE_PATTERN.finditer(content):
+            if match.group(1):
+                line_num = content.count("\n", 0, match.start()) + 1
+                if line_num not in document.reference_definition_lines:
+                    continue
+            self._add_span(positions, content, match.start(2), match.end(2))
+        return positions
 
     def check(self, document: Document, config: MD033Config) -> list[Violation]:
         """Check for inline HTML violations."""
@@ -127,8 +186,11 @@ Some text with <span>inline HTML</span> inside.
         # Get inline code span positions per line
         code_span_positions = document.code_span_positions
 
-        # Get HTML comment positions (handles multi-line comments)
-        comment_positions = self._get_html_comment_positions(document)
+        # Get positions inside comments, CDATA and the like (handles multi-line ones)
+        opaque_positions = self._get_opaque_html_positions(document)
+
+        # Get positions inside link titles
+        link_title_positions = self._get_link_title_positions(document)
 
         # Get lines inside tables
         table_lines: set[int] = set()
@@ -158,8 +220,12 @@ Some text with <span>inline HTML</span> inside.
                 if column in code_span_positions.get(line_num, set()):
                     continue
 
-                # Check if this match is inside an HTML comment
-                if column in comment_positions.get(line_num, set()):
+                # Check if this match is inside an HTML comment, CDATA section or the like
+                if column in opaque_positions.get(line_num, set()):
+                    continue
+
+                # A link title is text, not HTML
+                if column in link_title_positions.get(line_num, set()):
                     continue
 
                 # A link destination in angle brackets is not HTML
