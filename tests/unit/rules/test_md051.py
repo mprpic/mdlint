@@ -458,6 +458,18 @@ Bad link: [test](#missing)
         assert len(violations) == 1
         assert "#fake-anchor" in violations[0].message
 
+    def test_html_anchor_forms(self, rule: MD051, config: MD051Config) -> None:
+        """Anchors with special characters, unquoted values or wrapped tags are found."""
+        content = load_fixture("md051", "html_anchor_forms.md")
+        doc = Document(Path("html_anchor_forms.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (25, "Expected: #foo:bar; Actual: #Foo:Bar"),
+            (25, "Link fragment #in-code not found in document"),
+        ]
+
 
 class TestMD051Fix:
     @pytest.fixture

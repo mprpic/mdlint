@@ -81,20 +81,25 @@ Another [bad link](#missing-section) here.
     # Pattern to match inline links: [text](destination)
     INLINE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 
+    # The value of an HTML attribute, with or without quotes
+    _ATTRIBUTE_VALUE = r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))"""
+
     # Pattern to match HTML id attribute (not attributes ending in "id", such as data-id)
-    HTML_ID_PATTERN = re.compile(r'(?<!\S)id\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+    HTML_ID_PATTERN = re.compile(r"(?<!\S)id" + _ATTRIBUTE_VALUE, re.IGNORECASE)
 
     # Pattern to match HTML name attribute (for <a> tags)
-    HTML_NAME_PATTERN = re.compile(r'(?<!\S)name\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+    HTML_NAME_PATTERN = re.compile(r"(?<!\S)name" + _ATTRIBUTE_VALUE, re.IGNORECASE)
 
-    # Pattern to match opening HTML tags
-    HTML_TAG_PATTERN = re.compile(r"<\s*([a-zA-Z][a-zA-Z0-9]*)\s*([^>]*)>", re.IGNORECASE)
+    # Pattern to match opening HTML tags, whose quoted attribute values may contain < and >
+    HTML_TAG_PATTERN = re.compile(
+        r"""<\s*([a-zA-Z][a-zA-Z0-9]*)\s*((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
+    )
 
     # Pattern to match custom anchor syntax {#anchor-name} in headings
     CUSTOM_ANCHOR_PATTERN = re.compile(r"\{(#[a-z\d]+(?:[-_]+[a-z\d]+)*)\}")
 
-    # Pattern to match GitHub line fragment syntax
-    LINE_FRAGMENT_PATTERN = re.compile(r"^#(?:L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?|L\d+)$")
+    # Pattern to match GitHub (#L3-L5) and GitLab (#L3-5) line fragment syntax
+    LINE_FRAGMENT_PATTERN = re.compile(r"^#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$")
 
     # Characters that need URL-encoding in fragments
     _UNSAFE_FRAGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]")
@@ -109,7 +114,7 @@ Another [bad link](#missing-section) here.
         is the correctly-cased fragment for case mismatches, or "" if not found at all.
         """
         code_block_lines = document.code_block_lines
-        fragments = self._collect_fragments(document, code_block_lines)
+        fragments = self._collect_fragments(document)
         fragments_lower: dict[str, str] = {k.lower(): k for k in fragments}
         code_span_positions = document.code_span_positions
         definition_lines = {
@@ -197,7 +202,8 @@ Another [bad link](#missing-section) here.
         decoded_fragment = unquote(fragment_text)
         encoded_destination = "#" + self._encode_fragment(decoded_fragment)
 
-        if encoded_destination in fragments:
+        # Heading slugs are stored percent-encoded, but HTML anchors as they are written
+        if encoded_destination in fragments or f"#{decoded_fragment}" in fragments:
             return None
 
         matching_key = fragments_lower.get(destination.lower())
@@ -257,7 +263,7 @@ Another [bad link](#missing-section) here.
 
         return "\n".join(lines)
 
-    def _collect_fragments(self, document: Document, code_block_lines: set[int]) -> dict[str, int]:
+    def _collect_fragments(self, document: Document) -> dict[str, int]:
         """Collect all valid fragments from the document.
 
         Returns:
@@ -293,24 +299,25 @@ Another [bad link](#missing-section) here.
                             if anchor not in fragments:
                                 fragments[anchor] = 1
 
-        # Collect fragments from HTML anchors (skip code blocks)
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in code_block_lines:
+        # Collect fragments from HTML anchors. Block content is searched as a whole because a
+        # tag can wrap onto the next line.
+        for token in tokens:
+            if token.type not in ("inline", "html_block"):
                 continue
-            for tag_match in self.HTML_TAG_PATTERN.finditer(line):
+            for tag_match in self.HTML_TAG_PATTERN.finditer(token.content):
                 tag_name = tag_match.group(1).lower()
                 attrs = tag_match.group(2)
 
                 # Check for id attribute on any tag
                 id_match = self.HTML_ID_PATTERN.search(attrs)
                 if id_match:
-                    fragments[f"#{id_match.group(1)}"] = 0
+                    fragments[f"#{id_match.group(id_match.lastindex or 0)}"] = 0
 
                 # Check for name attribute on <a> tags
                 if tag_name == "a":
                     name_match = self.HTML_NAME_PATTERN.search(attrs)
                     if name_match:
-                        fragments[f"#{name_match.group(1)}"] = 0
+                        fragments[f"#{name_match.group(name_match.lastindex or 0)}"] = 0
 
         return fragments
 
