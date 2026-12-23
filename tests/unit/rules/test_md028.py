@@ -257,3 +257,31 @@ class TestMD028:
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_callouts_reported_but_not_merged(self, rule: MD028, config: MD028Config) -> None:
+        """Gaps before Obsidian callouts of any type are reported, but the fix keeps them."""
+        content = load_fixture("md028", "callouts.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [4, 7, 9, 11, 16]
+        assert rule.fix(doc, config) is None
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "[!x](url)",
+            "[!x][ref]",
+            "[!x]: url",
+            "![x]",
+            "[![badge](image)](url)",
+            "text [!x]",
+            "- [!x]",
+            "    [!x]",
+        ],
+    )
+    def test_fix_merges_quote_that_is_not_a_callout(
+        self, rule: MD028, config: MD028Config, line: str
+    ) -> None:
+        """Links, images, list items and code that resemble a callout marker are merged."""
+        doc = Document(Path("test.md"), f"> First\n\n> {line}\n")
+        assert rule.fix(doc, config) == f"> First\n>\n> {line}\n"
