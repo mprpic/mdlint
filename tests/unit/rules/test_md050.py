@@ -365,3 +365,45 @@ class TestMD050Fix:
         )
         assert lines[8:10] == ["![Two **line", "alt** text](c.png)"]
         assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize(
+        ("fixture", "converted", "left"),
+        [
+            (
+                "adjacent_underscore.md",
+                [
+                    ("**plain**", "__plain__"),
+                    ("**Note: _nested_**", "__Note: _nested___"),
+                    ("**two**", "__two__"),
+                ],
+                [(3, 1), (5, 1), (5, 18), (9, 10)],
+            ),
+            (
+                "adjacent_asterisk.md",
+                [
+                    ("__plain__", "**plain**"),
+                    ("*__nested__*", "***nested***"),
+                ],
+                [(3, 1), (5, 6)],
+            ),
+        ],
+    )
+    def test_fix_skips_merging_markers(
+        self,
+        rule: MD050,
+        config: MD050Config,
+        fixture: str,
+        converted: list[tuple[str, str]],
+        left: list[tuple[int, int]],
+    ) -> None:
+        """If converting all strong changes the rendering, fix leaves the merging markers."""
+        content = load_fixture("md050", fixture)
+        expected = content
+        for old, new in converted:
+            expected = expected.replace(old, new)
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == expected
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [(v.line, v.column) for v in violations] == left

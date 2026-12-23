@@ -181,6 +181,50 @@ def is_intraword(
     return any(_is_word_char(char) for char in (before, after) if char)
 
 
+def replace_markers(content: str, positions: list[tuple[int, int]], marker: str) -> str:
+    """Overwrite the markup at each 1-indexed (line, column) with a marker of the same length."""
+    lines = content.split("\n")
+    for line_num, column in positions:
+        line = lines[line_num - 1]
+        lines[line_num - 1] = line[: column - 1] + marker + line[column - 1 + len(marker) :]
+    return "\n".join(lines)
+
+
+def convertible_markers(
+    document: Document, token: Token, pairs: list[tuple[tuple[int, int], ...]], marker: str
+) -> list[tuple[int, int]]:
+    """List the marker positions of the em/strong pairs that can change to another marker.
+
+    Shared by MD049 and MD050: a marker next to the same character merges into a longer
+    delimiter run, which can pair up differently (``**_a_**`` is not ``___a___``). If that
+    changes what renders, pairs with such a marker are left alone, which keeps the fix engine
+    from discarding the fixes in the rest of the file.
+    """
+    if not pairs or not token.map:
+        return []
+    start, end = token.map
+    content = "\n".join(document.lines[start:end])
+
+    def convert(positions: list[tuple[int, int]]) -> str:
+        return replace_markers(content, [(line - start, col) for line, col in positions], marker)
+
+    lines = convert([position for pair in pairs for position in pair]).split("\n")
+
+    def touches_marker(line_num: int, column: int) -> bool:
+        line = lines[line_num - start - 1]
+        after = column - 1 + len(marker)
+        return marker[0] in (line[column - 2 : column - 1], line[after : after + 1])
+
+    separate = [pair for pair in pairs if not any(touches_marker(*pos) for pos in pair)]
+    env = document._parse_env
+    rendering = _OFFSET_PARSER.renderInline(content, env)
+    for candidates in (pairs, separate):
+        positions = [position for pair in candidates for position in pair]
+        if _OFFSET_PARSER.renderInline(convert(positions), env) == rendering:
+            return positions
+    return []
+
+
 @dataclass
 class MD049Config(RuleConfig):
     """Configuration for MD049 rule."""
@@ -340,6 +384,7 @@ But this uses _italic_ with underscores.
             children = flatten_inline(token.children)
             # Opener position of each open em if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
+            pairs: list[tuple[tuple[int, int], ...]] = []
 
             for i, child in enumerate(children):
                 if child.type == "em_open":
@@ -370,17 +415,12 @@ But this uses _italic_ with underscores.
                     close_position = positions.get(i)
                     # Rewrite both markers or neither, so a pair is never left mismatched
                     if open_position is not None and close_position is not None:
-                        replacements.extend((open_position, close_position))
+                        pairs.append((open_position, close_position))
                     continue
+
+            replacements.extend(convertible_markers(document, token, pairs, target_marker))
 
         if not replacements:
             return None
 
-        lines = document.content.split("\n")
-        for line_num, column in sorted(replacements, reverse=True):
-            line_idx = line_num - 1
-            col_idx = column - 1
-            line = lines[line_idx]
-            lines[line_idx] = line[:col_idx] + target_marker + line[col_idx + 1 :]
-
-        return "\n".join(lines)
+        return replace_markers(document.content, replacements, target_marker)
