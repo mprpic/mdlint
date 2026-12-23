@@ -2,11 +2,13 @@ import io
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from mdlint.cli import cli
+from mdlint.linter import Linter
 from tests.conftest import fixture_path, load_fixture
 
 
@@ -896,3 +898,91 @@ class TestCLIStartup:
         )
 
         assert result.stdout.splitlines()[-1:] == ["0 False"], result.stderr
+
+
+class TestOverrides:
+    """Settings that apply to some paths only."""
+
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Both directories hold a line longer than 80 characters and a trailing space."""
+        for name in ("docs", "generated"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "a.md").write_text(f"# Title\n\n{'word ' * 18}\n")
+        (tmp_path / ".mdlint.toml").write_text(
+            "select = ['MD009', 'MD013']\n\n"
+            "[[overrides]]\nfiles = ['docs/*.md']\n"
+            "[overrides.rules.MD013]\nline_length = 100\n\n"
+            "[[overrides]]\nfiles = ['generated']\nignore = ['MD009']\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @staticmethod
+    def check(*args: str, stdin: str | None = None) -> dict[str, list[str]]:
+        """The IDs of the rules reported for each file that has violations."""
+        result = CliRunner().invoke(cli, ["check", "--format", "json", *args], input=stdin)
+        return {
+            Path(f["path"]).as_posix(): [v["rule_id"] for v in f["violations"]]
+            for f in json.loads(result.output)["files"]
+        }
+
+    def test_check(self, project: Path) -> None:
+        assert self.check("docs", "generated") == {
+            "docs/a.md": ["MD009"],
+            "generated/a.md": ["MD013"],
+        }
+
+    def test_flags_apply_last(self, project: Path) -> None:
+        assert self.check("--ignore", "MD013", "docs", "generated") == {
+            "docs/a.md": ["MD009"],
+            "generated/a.md": ["MD009"],
+        }
+
+    def test_stdin_uses_top_level_settings(self, project: Path) -> None:
+        content = (project / "docs" / "a.md").read_text()
+        config = "select=['MD009', 'MD013']\noverrides=[{files=['*'], ignore=['MD013']}]"
+
+        reported = self.check("--config", config, "-", stdin=content)
+
+        assert sorted(reported["<stdin>"]) == ["MD009", "MD013"]
+
+    @pytest.mark.parametrize("mode", [[], ["--fix"]])
+    def test_unused_directives(self, project: Path, mode: list[str]) -> None:
+        """A directive is only judged by the rules that run on its file."""
+        for name in ("docs", "generated"):
+            (project / name / "a.md").write_text("<!-- mdlint: disable MD009 -->\n\n# Title\n")
+
+        reported = self.check(*mode, "--extend-select", "MDL001", "docs", "generated")
+
+        assert reported == {"docs/a.md": ["MDL001"]}
+
+    def test_verbose_mentions_overrides(self, project: Path) -> None:
+        result = CliRunner().invoke(cli, ["check", "--verbose", "docs"])
+
+        assert "Linting with these rules enabled (before overrides): MD009, MD013" in result.output
+
+    def test_fix(self, project: Path) -> None:
+        before = (project / "generated" / "a.md").read_text()
+
+        self.check("--fix", "docs", "generated")
+
+        assert (project / "docs" / "a.md").read_text() == before.replace(" \n", "\n")
+        assert (project / "generated" / "a.md").read_text() == before
+
+    def test_worker_processes(self, project: Path) -> None:
+        """Enough files to be checked in parallel, where the settings are pickled."""
+        for i in range(Linter._PARALLEL_THRESHOLD):
+            (project / "docs" / f"{i}.md").write_text(f"# Title\n\n{'word' * 22}\n")
+
+        reported = self.check("--extend-ignore", "MD009", "docs", "generated")
+
+        assert reported == {"generated/a.md": ["MD013"]}
+
+    def test_invalid_override(self, project: Path) -> None:
+        (project / ".mdlint.toml").write_text("[[overrides]]\nignore = ['MD009']\n")
+
+        result = CliRunner().invoke(cli, ["check", "docs"])
+
+        assert result.exit_code == 2
+        assert "overrides[0].files: Expected at least one" in result.output

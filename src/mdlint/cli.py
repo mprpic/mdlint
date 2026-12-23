@@ -3,6 +3,7 @@ __lazy_modules__ = ["rich.markdown", "rich.syntax"]
 
 import dataclasses
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Literal, get_args, get_origin
 
@@ -14,7 +15,13 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 
 from mdlint import __version__
-from mdlint.config import ConfigError, apply_cli_overrides, load_config, resolve_rule_names
+from mdlint.config import (
+    ConfigError,
+    apply_cli_overrides,
+    load_config,
+    resolve_file_config,
+    resolve_rule_names,
+)
 from mdlint.linter import Linter, LintResult, discover_files
 from mdlint.output.json import format_json
 from mdlint.output.terminal import print_results
@@ -189,21 +196,25 @@ def check(
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(2)
-    config = apply_cli_overrides(
-        config,
-        select=tuple(resolve_rule_names(select)),
-        ignore=tuple(resolve_rule_names(ignore)),
-        extend_select=tuple(resolve_rule_names(extend_select)),
-        extend_ignore=tuple(resolve_rule_names(extend_ignore)),
-    )
+    cli_flags = {
+        "select": tuple(resolve_rule_names(select)),
+        "ignore": tuple(resolve_rule_names(ignore)),
+        "extend_select": tuple(resolve_rule_names(extend_select)),
+        "extend_ignore": tuple(resolve_rule_names(extend_ignore)),
+    }
+    config_for_file = None
+    if config.overrides:
+        config_for_file = partial(resolve_file_config, config=config, cli_flags=cli_flags)
+    config = apply_cli_overrides(config, **cli_flags)
 
     if verbose and config.source:
         click.secho(f"Using config: {config.source}", dim=True, err=True)
 
-    linter = Linter(rule_configs=config.rules, enabled_rules=config.enabled_rules)
+    linter = Linter(config.rules, config.enabled_rules, config_for_file)
     if verbose:
+        scope = " (before overrides)" if config.overrides else ""
         click.secho(
-            f"Linting with these rules enabled: {', '.join(sorted(config.enabled_rules))}",
+            f"Linting with these rules enabled{scope}: {', '.join(sorted(config.enabled_rules))}",
             dim=True,
             err=True,
         )

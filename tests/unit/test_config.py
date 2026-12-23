@@ -1,3 +1,4 @@
+import os
 import re
 import tempfile
 import tomllib
@@ -13,16 +14,20 @@ from mdlint.config import (
     build_rule_configs,
     find_config_file,
     load_config,
+    matches_patterns,
     parse_inline_config,
     parse_toml_file,
+    resolve_file_config,
     resolve_rule_names,
 )
 from mdlint.rules import RULE_REGISTRY
+from mdlint.rules.base import RuleConfig
 from mdlint.rules.md003 import MD003Config
 from mdlint.rules.md007 import MD007Config
 from mdlint.rules.md013 import MD013Config
 from mdlint.rules.md033 import MD033Config
 from mdlint.rules.md041 import MD041Config
+from mdlint.rules.mdl002 import MDL002Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
 from tests.conftest import fixture_path
 
@@ -454,7 +459,8 @@ class TestLoadConfigErrors:
             load_config(config_path=str(config_file))
 
         assert str(exc_info.value) == (
-            f"{config_file}: selct: Unknown option (valid options: exclude, ignore, rules, select)"
+            f"{config_file}: selct: Unknown option "
+            "(valid options: exclude, ignore, overrides, rules, select)"
         )
 
     def test_unknown_key_in_pyproject(self, tmp_path: Path) -> None:
@@ -651,3 +657,269 @@ class TestEnabledRules:
         config = Configuration(select=["MD001", "MD003"], ignore=["MD010"])
 
         assert config.enabled_rules == {"MD001", "MD003"}
+
+
+class TestMatchesPatterns:
+    @pytest.fixture
+    def base(self, tmp_path: Path) -> Path:
+        (tmp_path / "docs" / "adr").mkdir(parents=True)
+        (tmp_path / "README.md").touch()
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        ("path", "pattern", "expected"),
+        [
+            # An existing directory or file
+            ("docs/adr/0001.md", "docs/adr", True),
+            ("docs/adr/old/0001.md", "docs/adr/", True),
+            ("docs/adr.md", "docs/adr", False),
+            ("README.md", "README.md", True),
+            ("docs/README.md", "README.md", False),
+            # Globs, in which "*" also matches "/"
+            ("docs/adr/0001.md", "docs/adr/*.md", True),
+            ("docs/adr/old/0001.md", "docs/adr/*.md", True),
+            ("docs/guide.md", "docs/adr/*.md", False),
+            # A single part of the path
+            ("docs/CHANGELOG.md", "CHANGELOG.md", True),
+            ("a/generated/b.md", "generated", True),
+            ("notes.tmp.md", "*.tmp.md", True),
+        ],
+    )
+    def test_patterns(self, base: Path, path: str, pattern: str, expected: bool) -> None:
+        assert matches_patterns(Path(path), [pattern], base) is expected
+
+
+class TestOverrides:
+    """Overrides change the settings of the files they match."""
+
+    @staticmethod
+    def for_file(
+        overrides: list[dict], path: str = "docs/a.md", **settings: object
+    ) -> Configuration:
+        for override in overrides:
+            override.setdefault("files", ["docs/*"])
+        return build_configuration({**settings, "overrides": overrides}).for_file(Path(path))
+
+    def test_other_files_keep_the_settings(self) -> None:
+        config = build_configuration({"overrides": [{"files": ["docs/*"], "ignore": ["MD001"]}]})
+
+        assert config.for_file(Path("README.md")) is config
+
+    def test_options_merge_by_key(self) -> None:
+        """Rules may be named differently in each place, and later overrides win."""
+        rules = {"MD013": {"line_length": 100, "strict": True}}
+        config = self.for_file(
+            [
+                {"rules": {"line-length": {"line_length": 120, "code_blocks": False}}},
+                {"rules": {"md013": {"line_length": 140}}},
+                {"files": ["other/*"], "rules": {"MD013": {"line_length": 1}}},
+            ],
+            rules=rules,
+        )
+
+        assert config.rules["MD013"] == MD013Config(line_length=140, strict=True, code_blocks=False)
+
+    def test_top_level_settings_are_not_modified(self) -> None:
+        config = build_configuration(
+            {
+                "ignore": ["MD001"],
+                "overrides": [
+                    {
+                        "files": ["docs/*"],
+                        "ignore": ["MD003"],
+                        "rules": {"MD013": {"line_length": 1}},
+                    }
+                ],
+            }
+        )
+        config.for_file(Path("docs/a.md"))
+
+        assert config.ignore == ["MD001"]
+        assert config.rules["MD013"] == MD013Config()
+
+    def test_option_set_to_its_default(self) -> None:
+        """An option written in an override counts even if it equals the rule's default."""
+        config = self.for_file(
+            [{"rules": {"MD013": {"line_length": MD013Config().line_length}}}],
+            rules={"MD013": {"line_length": 200}},
+        )
+
+        assert config.rules["MD013"] == MD013Config()
+
+    @pytest.mark.parametrize(
+        ("select", "ignore", "overrides", "expected"),
+        [
+            # Both lists add to the ones so far
+            (["MD001"], [], [{"select": ["MD003"]}], {"MD001", "MD003"}),
+            (["MD001", "MD003"], ["MD001"], [{"ignore": ["MD003"]}], set()),
+            # select brings back an ignored rule; within one override, ignore wins
+            (["MD001"], ["MD001"], [{"select": ["MD001"]}], {"MD001"}),
+            (["MD001"], [], [{"select": ["MD003"], "ignore": ["MD003"]}], {"MD001"}),
+            # Later overrides win
+            (["MD001"], [], [{"ignore": ["MD001"]}, {"select": ["md001"]}], {"MD001"}),
+            (["MD001"], [], [{"select": ["MD003"]}, {"ignore": ["MD003"]}], {"MD001"}),
+            # Replacing the lists
+            ([], ["MD001"], [{"select": ["MD001"], "replace_selection": True}], {"MD001"}),
+            (
+                ["MD001", "MD003"],
+                ["MD003"],
+                [{"replace_selection": True}, {"ignore": ["MD001"]}],
+                set(RULE_REGISTRY) - {"MD001"},
+            ),
+        ],
+    )
+    def test_rule_selection(
+        self, select: list[str], ignore: list[str], overrides: list[dict], expected: set[str]
+    ) -> None:
+        config = self.for_file(overrides, select=select, ignore=ignore)
+
+        assert config.enabled_rules == expected
+
+    def test_select_without_a_top_level_list(self) -> None:
+        """All rules run then, so adding one must not turn the others off."""
+        config = self.for_file([{"select": ["MD001"]}], ignore=["MD001", "MD003"])
+
+        assert config.enabled_rules == set(RULE_REGISTRY) - {"MD003"}
+
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [
+            ({}, {"MD001", "MD005"}),
+            ({"select": ("MD003", "MD004")}, {"MD003"}),
+            ({"ignore": ("MD001",)}, {"MD004", "MD005"}),
+            ({"extend_select": ("MD003",)}, {"MD001", "MD003", "MD005"}),
+            ({"extend_ignore": ("MD005",)}, {"MD001"}),
+        ],
+    )
+    def test_cli_flags_apply_last(
+        self, flags: dict[str, tuple[str, ...]], expected: set[str]
+    ) -> None:
+        config = build_configuration(
+            {
+                "select": ["MD001", "MD004"],
+                "overrides": [{"files": ["docs/*"], "select": ["MD005"], "ignore": ["MD004"]}],
+            }
+        )
+
+        resolved = resolve_file_config(Path("docs/a.md"), config, flags)
+
+        assert resolved.enabled_rules == expected
+
+    @pytest.mark.parametrize("cwd", [".", "docs", "elsewhere"])
+    @pytest.mark.parametrize("absolute", [True, False])
+    def test_files_are_relative_to_the_config_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cwd: str, absolute: bool
+    ) -> None:
+        for name in ("docs", "elsewhere"):
+            (tmp_path / name).mkdir()
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text(
+            '[[overrides]]\nfiles = ["docs/*.md"]\n[overrides.rules.MDL002]\nroot = "docs"\n'
+        )
+        monkeypatch.chdir(tmp_path / cwd)
+        config = load_config(str(config_file))
+
+        def rule_config(name: str) -> RuleConfig:
+            path = tmp_path / name
+            path = path if absolute else Path(os.path.relpath(path))
+            return config.for_file(path).rules["MDL002"]
+
+        assert rule_config("docs/a.md") == MDL002Config(root="docs")
+        assert rule_config("docs/a.md").config_dir == tmp_path.resolve()
+        assert rule_config("elsewhere/a.md") == MDL002Config()
+
+    def test_symlinked_config_file(self, tmp_path: Path) -> None:
+        """A shared config applies to the project that links to it, not to its own directory."""
+        for name in ("project", "shared"):
+            (tmp_path / name).mkdir()
+        shared = tmp_path / "shared" / "mdlint.toml"
+        shared.write_text('[[overrides]]\nfiles = ["docs/*.md"]\nignore = ["MD024"]\n')
+        link = tmp_path / "project" / ".mdlint.toml"
+        link.symlink_to(shared)
+
+        config = load_config(str(link))
+
+        path = tmp_path / "project" / "docs" / "a.md"
+        assert "MD024" not in config.for_file(path).enabled_rules
+        assert config.rules["MDL002"].config_dir == (tmp_path / "project").resolve()
+
+    def test_symlinked_file_matches_by_its_own_name(self, tmp_path: Path) -> None:
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "README.md").touch()
+        (tmp_path / "docs" / "index.md").symlink_to(tmp_path / "README.md")
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text('[[overrides]]\nfiles = ["docs/*.md"]\nignore = ["MD024"]\n')
+
+        config = load_config(str(config_file))
+
+        assert "MD024" not in config.for_file(tmp_path / "docs" / "index.md").enabled_rules
+        assert "MD024" in config.for_file(tmp_path / "README.md").enabled_rules
+
+    def test_file_on_another_drive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Windows has no relative path between drives, but patterns for names still match."""
+
+        def relpath(path: Path, start: Path) -> str:
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+        monkeypatch.setattr(os.path, "relpath", relpath)
+        config = build_configuration({"overrides": [{"files": ["*.tmp.md"], "ignore": ["MD024"]}]})
+
+        assert "MD024" not in config.for_file(Path("a.tmp.md")).enabled_rules
+        assert "MD024" in config.for_file(Path("a.md")).enabled_rules
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            'overrides=[{files=["docs/*"], ignore=["MD024"]}]',
+            '[[overrides]]\nfiles = ["docs/*"]\nignore = ["MD024"]',
+        ],
+    )
+    def test_inline_config(self, value: str) -> None:
+        """Without a config file, files are relative to the current directory."""
+        config = load_config(value)
+
+        assert "MD024" not in config.for_file(Path("docs/a.md")).enabled_rules
+        assert "MD024" in config.for_file(Path("a.md")).enabled_rules
+
+    def test_pyproject(self, tmp_path: Path) -> None:
+        config_file = tmp_path / "pyproject.toml"
+        config_file.write_text(
+            '[[tool.mdlint.overrides]]\nfiles = ["CHANGELOG.md"]\nignore = ["MD024"]\n'
+        )
+
+        config = load_config(str(config_file))
+
+        assert "MD024" not in config.for_file(tmp_path / "CHANGELOG.md").enabled_rules
+        assert "MD024" in config.enabled_rules
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            ({"files": ["a"]}, "overrides: Expected a list of tables, each written as"),
+            (["docs"], 'overrides[0]: Expected a table, got "docs"'),
+            ([{}], "overrides[0].files: Expected at least one path or glob pattern"),
+            ([{"files": []}], "overrides[0].files: Expected at least one path or glob pattern"),
+            ([{"files": "docs"}], "overrides[0].files: Expected a list of strings"),
+            ([{"files": ["a"], "exclude": []}], "overrides[0].exclude: Unknown option"),
+            ([{"files": ["a"], "ignore": ["x"]}], "overrides[0].ignore: Unknown rule(s): x"),
+            (
+                [{"files": ["a"], "replace_selection": "yes"}],
+                "overrides[0].replace_selection: Expected a boolean",
+            ),
+            (
+                [{"files": ["a"]}, {"files": ["a"], "rules": {"MD13": {}}}],
+                "overrides[1].rules.MD13: Unknown rule",
+            ),
+            (
+                [{"files": ["a"], "rules": {"MD013": {"line-length": 1}}}],
+                "overrides[0].rules.MD013.line-length: Unknown option",
+            ),
+            (
+                [{"files": ["a"], "rules": {"MD013": {"line_length": "1"}}}],
+                "overrides[0].rules.MD013.line_length: Expected an integer",
+            ),
+        ],
+    )
+    def test_invalid(self, overrides: object, message: str) -> None:
+        with pytest.raises(ConfigError, match=f"^{re.escape(message)}"):
+            build_configuration({"overrides": overrides})

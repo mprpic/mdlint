@@ -126,6 +126,16 @@ ignore = ["MD041"]
 style = "atx"
 ```
 
+Settings can differ between paths:
+
+```toml
+[[overrides]]
+files = ["CHANGELOG.md"]
+ignore = ["MD024"]
+```
+
+See [Configuration](https://mdlint.dev/configuration/#settings-for-some-files-only) for details.
+
 mdlint uses a single configuration file: the one passed with `--config`, or else the first one found by searching from
 the current directory upward (`.mdlint.toml` before `pyproject.toml` in each directory). Settings from other files are
 not merged in.
