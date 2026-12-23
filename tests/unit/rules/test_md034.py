@@ -525,6 +525,23 @@ Some text:
             (16, 13, "Bare URL used: https://example.com/bare"),
         ]
 
+    def test_fix_after_backslash(self, rule: MD034, config: MD034Config) -> None:
+        """An address is not wrapped after a backslash that would escape the bracket."""
+        content = load_fixture("md034", "backslashes.md")
+        doc = Document(Path("backslashes.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3, 3, 5, 7, 9]
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result is not None
+        assert result.splitlines()[2::2] == [
+            r"See \https://example.com/a and <https://example.com/b> now.",
+            r"See \\<https://example.com/c> now.",
+            r"Write to first\_last@example.com now.",
+            r"> - See \\\https://example.com/d now.",
+        ]
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

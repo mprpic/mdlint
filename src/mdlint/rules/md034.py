@@ -275,10 +275,13 @@ Contact us at user@example.com for support.
         """Fix bare URLs and emails by wrapping them in angle brackets.
 
         GFM links some addresses that are not valid in angle brackets, such as foo@a-.com.
-        Those are left alone, because the brackets would show up as text.
+        Those are left alone, because the brackets would show up as text. So are addresses
+        after a backslash, which would escape the opening bracket.
         """
         matches_by_line: dict[int, list[tuple[int, int, str]]] = {}
         for line_num, start, end, bare_text in self._find_bare_urls(document):
+            if self._is_escaped(document.lines[line_num - 1], start):
+                continue
             if AUTOLINK_RE.match(bare_text) or EMAIL_RE.match(bare_text):
                 matches_by_line.setdefault(line_num, []).append((start, end, bare_text))
 
