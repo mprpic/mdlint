@@ -3,6 +3,8 @@ import re
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
+from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
+
 from mdlint.document import RAW_HTML_PATTERN, Document, normalize_reference_label
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
@@ -253,10 +255,15 @@ Contact us at user@example.com for support.
         ]
 
     def fix(self, document: Document, config: MD034Config) -> str | None:
-        """Fix bare URLs and emails by wrapping them in angle brackets."""
+        """Fix bare URLs and emails by wrapping them in angle brackets.
+
+        GFM links some addresses that are not valid in angle brackets, such as foo@a-.com.
+        Those are left alone, because the brackets would show up as text.
+        """
         matches_by_line: dict[int, list[tuple[int, int, str]]] = {}
         for line_num, start, end, bare_text in self._find_bare_urls(document):
-            matches_by_line.setdefault(line_num, []).append((start, end, bare_text))
+            if AUTOLINK_RE.match(bare_text) or EMAIL_RE.match(bare_text):
+                matches_by_line.setdefault(line_num, []).append((start, end, bare_text))
 
         if not matches_by_line:
             return None

@@ -1,5 +1,6 @@
 import bisect
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_inline import StateInline, link
 from markdown_it.token import Token
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
@@ -59,6 +61,14 @@ def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent
     return True
 
 
+class Link(NamedTuple):
+    """An inline or reference link, located by the brackets around its text."""
+
+    text: str  # as written, without container prefixes
+    opening: tuple[int, int]  # 1-indexed line and 0-indexed column of the "["
+    closing: tuple[int, int]  # the same for the "]"
+
+
 @dataclass
 class _Container:
     """A blockquote or list item, as needed to peel its prefix off each line it spans."""
@@ -66,6 +76,23 @@ class _Container:
     kind: str  # "blockquote" or "list_item"
     start: int  # 0-indexed line of the opening marker
     width: int = 0  # list items: columns from the item's start to its content column
+
+
+def _link_rule(state: StateInline, silent: bool) -> bool:
+    """Run markdown-it's link rule, tagging the link with the offsets of its text's brackets.
+
+    Link text cannot be found again from its parsed tokens, which drop spaces around line
+    breaks and decode entities, so ``link_open.meta["text_brackets"]`` holds the offsets of
+    the "[" and the "]" in the content of the token that has the link among its children.
+    """
+    start = state.pos
+    first_new = len(state.tokens)
+    if not link(state, silent):
+        return False
+    if not silent:
+        opener = next(token for token in state.tokens[first_new:] if token.type == "link_open")
+        opener.meta["text_brackets"] = (start, state.md.helpers.parseLinkLabel(state, start))
+    return True
 
 
 def _next_column(column: int, char: str) -> int:
@@ -147,9 +174,9 @@ _HTML_ATTRIBUTE = (
 
 # CommonMark's raw HTML, which markdown-it parses as inline HTML: open and closing tags,
 # comments, processing instructions, declarations and CDATA. Their whitespace includes line
-# breaks, so a tag can wrap onto the next line.
+# breaks, so a tag can wrap onto the next line. Group 1 is the element name of an open tag.
 RAW_HTML_PATTERN = re.compile(
-    r"<[A-Za-z][A-Za-z0-9-]*" + _HTML_ATTRIBUTE + r"*\s*/?>"
+    r"<([A-Za-z][A-Za-z0-9-]*)" + _HTML_ATTRIBUTE + r"*\s*/?>"
     r"|</[A-Za-z][A-Za-z0-9-]*\s*>"
     r"|<!---?>|<!--(?:[^-]|-[^-]|--[^>])*-->"
     r"|<\?[\s\S]*?\?>"
@@ -307,6 +334,7 @@ class Document:
         if cls._parser is None:
             cls._parser = MarkdownIt().enable("table")
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
+            cls._parser.inline.ruler.at("link", _link_rule)
         return cls._parser
 
     @classmethod
@@ -640,6 +668,79 @@ class Document:
             for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):
                 columns = range(offset + span_start + 1, offset + span_end + 1)
                 code_columns.setdefault(line_number, set()).update(columns)
+
+    def inline_sources(self) -> Iterator[tuple[int, str]]:
+        """Yield the 1-indexed first line and the source of each text parsed as inline content.
+
+        A link or code span can wrap onto the next line but not into another block or table
+        cell. Container prefixes and the cells before a cell are replaced by spaces, so a
+        column in the text is the column in the file.
+        """
+        seen_rows: set[int] = set()
+        for index, token in enumerate(self.tokens):
+            if token.type != "inline" or not token.map:
+                continue
+            start, end = token.map
+            lines = self._block_source(start, end)
+            if self.tokens[index - 1].type not in ("th_open", "td_open"):
+                yield start + 1, "\n".join(lines)
+            elif start not in seen_rows:  # the cells of a row share its map
+                seen_rows.add(start)
+                for cell_start, cell_end in _table_cell_ranges(lines[0]):
+                    yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
+
+    @cached_property
+    def links(self) -> list[Link]:
+        """The inline and reference links, in document order, without autolinks and HTML links."""
+        links: list[Link] = []
+        search_from: dict[int, int] = {}  # the cells of a table row share a line
+        for index, token in enumerate(self.tokens):
+            if token.type != "inline" or not token.children or not token.map:
+                continue
+
+            # The parser drops the backslash of an escaped pipe in a table cell.
+            in_cell = self.tokens[index - 1].type in ("th_open", "td_open")
+            pipe = "\\|" if in_cell else "|"
+            starts: list[int] = []  # of each line in the content
+            columns: list[int] = []  # of each line's first character in the file
+            offset = 0
+            for line_num, part in enumerate(token.content.split("\n"), start=token.map[0] + 1):
+                source = part.strip().replace("|", pipe)
+                # The parser replaces NUL characters.
+                line = (self.get_line(line_num) or "").replace("\0", "\ufffd")
+                columns.append(line.find(source, search_from.get(line_num, 0)))
+                search_from[line_num] = columns[-1] + len(source)
+                starts.append(offset)
+                offset += len(part) + 1
+
+            for child in token.children:
+                if "text_brackets" not in child.meta:
+                    continue
+                positions: list[tuple[int, int]] = []
+                for bracket in child.meta["text_brackets"]:
+                    row = bisect.bisect_right(starts, bracket) - 1
+                    before = token.content[starts[row] : bracket].lstrip().replace("|", pipe)
+                    positions.append((token.map[0] + 1 + row, columns[row] + len(before)))
+                start, end = child.meta["text_brackets"]
+                links.append(Link(token.content[start + 1 : end], *positions))
+        return links
+
+    def html_block_sources(self) -> Iterator[tuple[int, str]]:
+        """Yield the 1-indexed first line and the source of each HTML block.
+
+        Container prefixes are replaced by spaces, as in `inline_sources`.
+        """
+        for token in self.tokens:
+            if token.type == "html_block" and token.map:
+                yield token.map[0] + 1, "\n".join(self._block_source(*token.map))
+
+    def _block_source(self, start: int, end: int) -> list[str]:
+        """The 0-indexed lines [start, end) with their container prefixes replaced by spaces."""
+        prefixes = [len(prefix) for prefix, _ in self._container_prefixes[start:end]]
+        return [
+            " " * skip + line[skip:]
+            for skip, line in zip(prefixes, self.lines[start:end], strict=True)
+        ]
 
     # Pattern to match reference definitions: [ref]: destination [optional title]
     # It only approximates the syntax on a single line without container prefixes; use

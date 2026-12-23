@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 
 from mdlint.document import Document
@@ -63,11 +64,12 @@ All headings have unique content.
     def _get_heading_text(tokens: list, index: int) -> str:
         """Extract heading text from the inline token following a heading_open.
 
-        A setext heading's text can span several lines; joining them with spaces
-        lets it match the same text written on one line, as markdownlint does.
+        A setext heading's text can span several lines. Joining them with spaces, without
+        indentation or a single trailing space, lets it match the same text written on one
+        line. Two trailing spaces are kept: they are a hard break, which shows as two lines.
         """
         if index + 1 < len(tokens) and tokens[index + 1].type == "inline":
-            return tokens[index + 1].content.replace("\n", " ")
+            return re.sub(r"(?:(?<! ) )?\n[ \t]*", " ", tokens[index + 1].content)
         return ""
 
     def check(self, document: Document, config: MD024Config) -> list[Violation]:

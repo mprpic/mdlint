@@ -24,10 +24,12 @@ class MD027(Rule[MD027Config]):
         "This rule is triggered when blockquote lines contain more than one "
         "space after the blockquote marker (`>`). The standard format requires "
         "exactly one space between the `>` and the content. Indentation that "
-        "belongs to a list inside the blockquote is not flagged; MD005 and "
-        "MD007 check it. The fix leaves a line unchanged when removing the "
-        "spaces would turn it into a different block, such as a heading "
-        "underline."
+        "belongs to a list inside the blockquote is not flagged (MD005 and "
+        "MD007 check it), nor is the indentation of an indented code block. "
+        "Extra spaces before a fenced code block or between the markers of "
+        "nested blockquotes are flagged but not fixed. The fix also leaves a "
+        "line unchanged when removing the spaces would turn it into a "
+        "different block, such as a heading underline."
     )
 
     rationale = (
@@ -46,14 +48,14 @@ class MD027(Rule[MD027Config]):
 """
 
     def _find_multiple_space_lines(
-        self, document: Document
+        self, document: Document, expanded: Document
     ) -> list[tuple[int, int, int, int, str]]:
         """Return (line number, column of the `>`, prefix end, spaces end, line) per offender.
 
         The last three describe the line with the tabs in its indentation expanded.
         """
-        skipped = document.code_block_lines | document.html_block_lines
-        expanded = _expand_indent_tabs(document)
+        fence_indents = _fence_indents(document, expanded)
+        skipped = (document.code_block_lines - fence_indents.keys()) | document.html_block_lines
         results: list[tuple[int, int, int, int, str]] = []
 
         for line_num, line in enumerate(expanded.lines, start=1):
@@ -66,17 +68,24 @@ class MD027(Rule[MD027Config]):
             if marker < 0 or len(prefix) - marker > 2:
                 continue
             rest = line[len(prefix) :]
-            text = rest.lstrip(" \t")
-            if len(text) < len(rest):
+            extra = len(rest) - len(rest.lstrip(" \t"))
+            extra = min(extra, fence_indents.get(line_num, extra))
+            if extra:
                 # Tabs before the marker were expanded, so find it in the original line.
                 original = document.lines[line_num - 1]
                 column = _nth_index(original, ">", prefix.count(">"))
-                results.append((line_num, column + 1, len(prefix), len(line) - len(text), line))
+                results.append((line_num, column + 1, len(prefix), len(prefix) + extra, line))
 
         return results
 
     def check(self, document: Document, config: MD027Config) -> list[Violation]:
         """Check for multiple spaces after blockquote marker."""
+        expanded = _expand_indent_tabs(document)
+        # Expanding a tab can reveal another marker, and so another tab, in the prefix.
+        while (further := _expand_indent_tabs(expanded)) is not expanded:
+            expanded = further
+        extras = self._find_multiple_space_lines(document, expanded)
+        reports = [(line_num, column) for line_num, column, *_ in extras]
         return [
             Violation(
                 line=line_num,
@@ -86,23 +95,24 @@ class MD027(Rule[MD027Config]):
                 message="Multiple spaces after blockquote symbol",
                 context=document.get_line(line_num),
             )
-            for line_num, marker, _, _, _ in self._find_multiple_space_lines(document)
+            for line_num, marker in sorted(reports + _marker_gaps(document, expanded))
         ]
 
     def fix(self, document: Document, config: MD027Config) -> str | None:
         """Fix multiple spaces after blockquote marker by collapsing to one."""
+        expanded = _expand_indent_tabs(document)
         lines = document.content.split("\n")
-        changed = False
-        for line_num, _, prefix_end, end, line in self._find_multiple_space_lines(document):
-            if self._changes_block(line[prefix_end:], line[end:]):
+        for line_num, _, start, end, line in self._find_multiple_space_lines(document, expanded):
+            if line_num in document.code_block_lines or self._changes_block(
+                line[start:], line[end:]
+            ):
                 continue
             # With nothing after the spaces, the one space left behind would be trailing
             # whitespace that MD009 flags.
-            prefix = line[:prefix_end] if line[end:] else line[:prefix_end].rstrip()
+            prefix = line[:start] if line[end:] else line[:start].rstrip()
             lines[line_num - 1] = prefix + line[end:]
-            changed = True
-
-        return "\n".join(lines) if changed else None
+        fixed = "\n".join(lines)
+        return fixed if fixed != document.content else None
 
     @staticmethod
     def _changes_block(indented: str, dedented: str) -> bool:
@@ -140,6 +150,56 @@ def _expand_indent_tabs(document: Document) -> Document:
             lines[index] = line[:indent].expandtabs(4) + line[indent:]
             changed = True
     return Document(document.path, "\n".join(lines)) if changed else document
+
+
+def _fence_indents(document: Document, expanded: Document) -> dict[int, int]:
+    """Map the lines of fenced code blocks to how much of their indentation is not code.
+
+    The indentation of the opening fence is also stripped from each content line. The
+    closing fence can have up to three spaces of its own.
+    """
+    indents: dict[int, int] = {}
+    for token in document.tokens:
+        if token.type != "fence" or not token.map:
+            continue
+        start, end = token.map
+        block = range(start + 1, end + 1)
+        opening = expanded.lines[start][len(expanded.container_prefix(block[0])) :]
+        fence = opening.lstrip(" ")
+        depths = {expanded.container_prefix(line_num).count(">") for line_num in block}
+        # markdown-it continues a nested quote at a marker indented four or more columns,
+        # which CommonMark reads as indented code.
+        if len(depths) > 1 or not fence.startswith(token.markup):
+            continue
+        for line_num in block:
+            is_delimiter = line_num in expanded.fence_delimiter_lines
+            indents[line_num] = 3 if is_delimiter else len(opening) - len(fence)
+    return indents
+
+
+def _marker_gaps(document: Document, expanded: Document) -> list[tuple[int, int]]:
+    """Find extra space between the markers of nested quotes, unless a list is between them.
+
+    Returns (line number, column of the `>`) for each.
+    """
+    results: list[tuple[int, int]] = []
+    parents: list[str] = []
+    for token in expanded.tokens:
+        if token.nesting != 1:
+            continue
+        parents[token.level :] = [token.type]
+        if parents[-2:] != ["blockquote_open"] * 2 or not token.map:
+            continue
+        depth = parents.count("blockquote_open")
+        for line_num in range(token.map[0] + 1, token.map[1] + 1):
+            prefix = expanded.container_prefix(line_num)
+            markers = [i for i, char in enumerate(prefix) if char == ">"]
+            if len(markers) < depth:  # lazy continuation line
+                continue
+            if markers[depth - 1] - markers[depth - 2] > 2:
+                column = _nth_index(document.lines[line_num - 1], ">", depth - 1) + 1
+                results.append((line_num, column))
+    return results
 
 
 def _nth_index(text: str, char: str, count: int) -> int:

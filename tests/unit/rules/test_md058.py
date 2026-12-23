@@ -231,17 +231,6 @@ class TestMD058:
 
         assert len(violations) == 0
 
-    def test_table_after_front_matter(self, rule: MD058, config: MD058Config) -> None:
-        """Table immediately after front matter without blank line triggers violation."""
-        content = "---\ntitle: Test\n---\n| A | B |\n|---|---|\n| 1 | 2 |\n"
-        doc = Document(Path("test.md"), content)
-
-        violations = rule.check(doc, config)
-
-        assert len(violations) == 1
-        assert violations[0].line == 4
-        assert "preceded" in violations[0].message.lower()
-
     def test_fix_corrects_invalid(self, rule: MD058, config: MD058Config) -> None:
         """Fix inserts blank lines around tables in invalid document."""
         content = load_fixture("md058", "invalid.md")
@@ -365,3 +354,19 @@ class TestMD058:
 
         lines = content.split("\n")
         assert result == "\n".join([*lines[:25], "", *lines[25:33], "", *lines[33:]])
+
+    @pytest.mark.parametrize("fixture", ["front_matter_yaml.md", "front_matter_toml.md"])
+    def test_table_directly_below_front_matter(
+        self, rule: MD058, config: MD058Config, fixture: str
+    ) -> None:
+        """Table right after front matter needs a blank line below it but not above."""
+        content = load_fixture("md058", fixture)
+        doc = Document(Path(fixture), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (6, "Table should be followed by a blank line"),
+        ]
+        lines = content.split("\n")
+        assert rule.fix(doc, config) == "\n".join([*lines[:6], "", *lines[6:]])

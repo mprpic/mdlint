@@ -297,3 +297,19 @@ class TestMD032Fix:
             "> > * Nested quoted item\n>\n> * Quoted item\n"
         )
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    @pytest.mark.parametrize("fixture", ["front_matter_yaml.md", "front_matter_toml.md"])
+    def test_list_directly_below_front_matter(
+        self, rule: MD032, config: MD032Config, fixture: str
+    ) -> None:
+        """List right after front matter needs a blank line below it but not above."""
+        content = load_fixture("md032", fixture)
+        doc = Document(Path(fixture), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (5, "Expected blank line below list"),
+        ]
+        lines = content.split("\n")
+        assert rule.fix(doc, config) == "\n".join([*lines[:5], "", *lines[5:]])

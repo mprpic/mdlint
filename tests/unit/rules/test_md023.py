@@ -112,6 +112,19 @@ class TestMD023:
 
         assert len(violations) == 0
 
+    def test_setext_headings_in_blockquotes_not_flagged(
+        self, rule: MD023, config: MD023Config
+    ) -> None:
+        """Only the setext headings outside blockquotes are flagged and fixed."""
+        content = load_fixture("md023", "blockquote_setext.md")
+        doc = Document(Path("blockquote_setext.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [19, 27]
+        fixed = rule.fix(doc, config)
+        assert fixed == content.replace(" Setext after", "Setext after").replace(
+            "   Setext directly", "Setext directly"
+        )
+
     def test_lazy_continuation_not_flagged(self, rule: MD023, config: MD023Config) -> None:
         """Lines indented 4+ columns after a paragraph continue it and are not headings."""
         content = load_fixture("md023", "lazy_continuation.md")

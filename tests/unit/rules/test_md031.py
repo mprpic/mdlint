@@ -371,3 +371,19 @@ class TestMD031:
 
         lines = content.split("\n")
         assert result == "\n".join([*lines[:25], "", *lines[25:33], "", *lines[33:]])
+
+    @pytest.mark.parametrize("fixture", ["front_matter_yaml.md", "front_matter_toml.md"])
+    def test_fence_directly_below_front_matter(
+        self, rule: MD031, config: MD031Config, fixture: str
+    ) -> None:
+        """Code fence right after front matter needs a blank line below it but not above."""
+        content = load_fixture("md031", fixture)
+        doc = Document(Path(fixture), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (6, "Fenced code block should be followed by a blank line"),
+        ]
+        lines = content.split("\n")
+        assert rule.fix(doc, config) == "\n".join([*lines[:6], "", *lines[6:]])

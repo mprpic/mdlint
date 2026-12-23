@@ -25,9 +25,9 @@ class MD028(Rule[MD028Config]):
         "Markdown that may be parsed differently by different implementations.\n\n"
         "The fix merges the two blockquotes by putting a `>` marker on the blank "
         "line. It leaves the blank line alone when the second blockquote is a "
-        "GitHub alert (it starts with a marker such as `[!NOTE]` or `[!WARNING]`), "
-        "because merging would turn the alert marker into plain text inside the "
-        "first blockquote."
+        "GitHub alert or an Obsidian callout (it starts with a marker such as "
+        "`[!NOTE]` or `[!example]`), because merging would turn the marker into "
+        "plain text inside the first blockquote."
     )
 
     rationale = (
@@ -54,8 +54,9 @@ And Jimmy also said:
 > in some parsers, these are treated as the same blockquote.
 """
 
-    # GitHub alert types; the marker must open the blockquote to render as an alert.
-    ALERT_MARKER = re.compile(r"\[!(?:note|tip|important|warning|caution)\]", re.IGNORECASE)
+    # First line of a GitHub alert or Obsidian callout, which allows any type. Text indented
+    # further is code, and a bracket or parenthesis after the marker makes it a link.
+    CALLOUT_LINE = re.compile(r"[ \t>]*>(?: {1,4}|\t)?\[![^\s\[\]][^\[\]]*\](?![(\[:])")
 
     def _find_blank_lines_between_blockquotes(
         self, document: Document
@@ -132,7 +133,7 @@ And Jimmy also said:
         gaps = [
             gap
             for gap in self._find_blank_lines_between_blockquotes(document)
-            if not self._starts_alert(document, gap[2])
+            if not self._starts_callout(document, gap[2])
         ]
         if not gaps:
             return None
@@ -143,8 +144,6 @@ And Jimmy also said:
 
         return "\n".join(lines)
 
-    def _starts_alert(self, document: Document, line_num: int) -> bool:
-        """Whether a blockquote line opens a GitHub alert, which must stay a separate quote."""
-        line = document.get_line(line_num) or ""
-        text = line[len(document.container_prefix(line_num)) :]
-        return self.ALERT_MARKER.match(text) is not None
+    def _starts_callout(self, document: Document, line_num: int) -> bool:
+        """Whether a blockquote line opens an alert or callout, which must stay a separate quote."""
+        return self.CALLOUT_LINE.match(document.get_line(line_num) or "") is not None

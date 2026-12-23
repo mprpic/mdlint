@@ -265,3 +265,27 @@ class TestMD059:
         violations = rule.check(doc, config)
 
         assert [(v.line, v.column) for v in violations] == [(9, 8)]
+
+    def test_multiline_link_text(self, rule: MD059, config: MD059Config) -> None:
+        """Prohibited text that wraps is reported where the link opens, on one line."""
+        content = load_fixture("md059", "multiline.md")
+        doc = Document(Path("multiline.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(3, 1), (6, 7), (9, 10)]
+        assert {v.message for v in violations} == {"Non-descriptive link text: 'click here'"}
+
+    def test_brackets_that_are_not_links(self, rule: MD059, config: MD059Config) -> None:
+        """Undefined references, escaped brackets and HTML blocks hold no Markdown links."""
+        content = load_fixture("md059", "not_links.md")
+        doc = Document(Path("not_links.md"), content)
+
+        assert rule.check(doc, config) == []
+
+    def test_linked_images_not_checked(self, rule: MD059, config: MD059Config) -> None:
+        """The alt text of an image inside a link is not link text."""
+        content = load_fixture("md059", "linked_images.md")
+        doc = Document(Path("linked_images.md"), content)
+
+        assert rule.check(doc, config) == []

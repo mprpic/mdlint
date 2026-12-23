@@ -156,6 +156,53 @@ class TestMD027:
             "  > - Item\n  > \tcontinuation with a tab past the content column\n"
         )
 
+    def test_fenced_code(self, rule: MD027, config: MD027Config) -> None:
+        """The indentation of a fenced block is reported, but not that of the code in it."""
+        content = load_fixture("md027", "fenced_code.md")
+        doc = Document(Path("fenced_code.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            *((line, 2) for line in (3, 4, 5, 6, 9, 10, 11, 12, 16)),
+            *((line, 4) for line in (24, 25, 26, 28, 29, 30)),
+            *((line, 2) for line in (32, 33, 34, 35, 40, 41)),
+        ]
+
+    def test_fenced_code_tabs(self, rule: MD027, config: MD027Config) -> None:
+        """Tabs before a fence or its code count as extra space, tabs in the code do not."""
+        content = load_fixture("md027", "fenced_code_tabs.md")
+        doc = Document(Path("fenced_code_tabs.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [
+            (line, 2) for line in (3, 4, 5, 6, 8, 9, 10, 12, 13, 14)
+        ]
+
+    def test_space_between_markers(self, rule: MD027, config: MD027Config) -> None:
+        """Extra space is reported after every marker of a nested quote, not just the last."""
+        content = load_fixture("md027", "space_between_markers.md")
+        doc = Document(Path("space_between_markers.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            *[(3, 2), (5, 2), (5, 5), (6, 2), (9, 4), (10, 2), (10, 7)],
+            *((line, 4) for line in (12, 13, 14)),
+            *((line, 2) for line in range(16, 25)),
+            *((line, 2) for line in (29, 30, 31, 33, 35)),
+            *[(35, 5), (37, 2), (39, 2), (39, 5), (39, 7)],
+        ]
+
+    @pytest.mark.parametrize("filename", ["fenced_code.md", "fenced_code_tabs.md"])
+    def test_fix_leaves_fenced_code(self, rule: MD027, config: MD027Config, filename: str) -> None:
+        assert rule.fix(Document(Path(filename), load_fixture("md027", filename)), config) is None
+
+    def test_fix_leaves_space_between_markers(self, rule: MD027, config: MD027Config) -> None:
+        """Only the space after the innermost marker is collapsed."""
+        doc = Document(Path("test.md"), ">  >  Text\n>  > - Item\n")
+
+        assert rule.fix(doc, config) == ">  > Text\n>  > - Item\n"
+
     def test_violation_details(self, rule: MD027, config: MD027Config) -> None:
         """Violation includes correct details."""
         content = load_fixture("md027", "invalid.md")

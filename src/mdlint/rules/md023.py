@@ -75,14 +75,10 @@ Headings with leading spaces.
         )
         result: set[int] = set()
 
-        # Find indented setext headings (parsed as heading tokens)
-        list_depth = 0
+        # Find indented setext headings (parsed as heading tokens). Headings inside
+        # list items and blockquotes have a nonzero level.
         for token in document.tokens:
-            if token.type == "list_item_open":
-                list_depth += 1
-            elif token.type == "list_item_close":
-                list_depth -= 1
-            elif token.type == "heading_open" and token.map and list_depth == 0:
+            if token.type == "heading_open" and token.map and token.level == 0:
                 # Setext headings have markup of = or -
                 if token.markup in ("=", "-"):
                     line_num = token.map[0] + 1  # 1-indexed

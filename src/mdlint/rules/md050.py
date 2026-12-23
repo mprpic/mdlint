@@ -3,7 +3,13 @@ from typing import ClassVar, Literal
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
-from mdlint.rules.md049 import emphasis_marker_positions, flatten_inline, is_intraword
+from mdlint.rules.md049 import (
+    convertible_markers,
+    emphasis_marker_positions,
+    flatten_inline,
+    is_intraword,
+    replace_markers,
+)
 from mdlint.violation import Violation
 
 
@@ -159,6 +165,7 @@ But this uses __underscores__ for bold.
             children = flatten_inline(token.children)
             # Opener position of each open strong if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
+            pairs: list[tuple[tuple[int, int], ...]] = []
 
             for i, child in enumerate(children):
                 if child.type == "strong_open":
@@ -183,17 +190,12 @@ But this uses __underscores__ for bold.
                     close_position = positions.get(i)
                     # Rewrite both markers or neither, so a pair is never left mismatched
                     if open_position is not None and close_position is not None:
-                        replacements.extend((open_position, close_position))
+                        pairs.append((open_position, close_position))
                     continue
+
+            replacements.extend(convertible_markers(document, token, pairs, target_marker))
 
         if not replacements:
             return None
 
-        lines = document.content.split("\n")
-        for line_num, column in sorted(replacements, reverse=True):
-            line_idx = line_num - 1
-            col_idx = column - 1
-            line = lines[line_idx]
-            lines[line_idx] = line[:col_idx] + target_marker + line[col_idx + 2 :]
-
-        return "\n".join(lines)
+        return replace_markers(document.content, replacements, target_marker)
