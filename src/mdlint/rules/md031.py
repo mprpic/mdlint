@@ -29,8 +29,9 @@ class MD031(Rule[MD031Config]):
     description = (
         "This rule enforces blank lines around fenced code blocks. It triggers "
         "when code fences are not preceded or followed by blank lines. The first "
-        "code fence in a document does not require a blank line above, and a code "
-        "fence at the end of a document does not require a blank line below. "
+        "code fence in a document does not require a blank line above, even "
+        "directly below front matter, and a code fence at the end of a document "
+        "does not require a blank line below. "
         "Set ``list_items`` to ``false`` to disable this rule for code fences "
         "inside list items. This can be useful when creating tight lists "
         "containing code fences.\n\n"
@@ -116,6 +117,7 @@ Some more text here.
                     line_above is not None
                     and not is_blank_line(line_above)
                     and fence_start_line - 1 not in document.comment_block_lines
+                    and fence_start_line - 1 not in document.front_matter_lines
                 ):
                     violations.append(
                         Violation(
@@ -179,6 +181,7 @@ Some more text here.
                 if (
                     not is_blank_line(lines[fence_start - 1])
                     and fence_start not in document.comment_block_lines
+                    and fence_start not in document.front_matter_lines
                 ):
                     blank = document.blank_line_between(fence_start, fence_start + 1)
                     lines.insert(fence_start, blank)

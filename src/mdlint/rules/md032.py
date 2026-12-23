@@ -23,8 +23,8 @@ class MD032(Rule[MD032Config]):
         "This rule enforces blank lines around lists. It triggers when "
         "lists (ordered or unordered) are not preceded or followed by a "
         "blank line. The first list in a document does not require a blank "
-        "line above, and the last list at the end of a document does not "
-        "require a blank line below.\n\n"
+        "line above, even directly below front matter, and the last list at "
+        "the end of a document does not require a blank line below.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
         "blank, as does every line of a comment that spans several lines, so "
         "lists inside blockquotes and lists directly below a directive comment "
@@ -119,6 +119,7 @@ Some text here.
                     line_above is not None
                     and not is_blank_line(line_above)
                     and list_start - 1 not in document.comment_block_lines
+                    and list_start - 1 not in document.front_matter_lines
                 ):
                     violations.append(
                         Violation(
@@ -191,6 +192,7 @@ Some text here.
                 list_start > 1
                 and not is_blank_line(lines[list_start - 2])
                 and list_start - 1 not in document.comment_block_lines
+                and list_start - 1 not in document.front_matter_lines
             ):
                 lines.insert(
                     list_start - 1, document.blank_line_between(list_start - 1, list_start)
