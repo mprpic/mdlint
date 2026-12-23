@@ -374,3 +374,60 @@ class TestMD039:
         )
         assert lines[8] == "[ref][ref]"
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_text_the_parser_rewrites(self, rule: MD039, config: MD039Config) -> None:
+        """Links are found and fixed in place when parsing changes how their text is written."""
+        content = load_fixture("md039", "rewritten_text.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+        result = rule.fix(doc, config)
+
+        assert [(v.line, v.column, v.message.split()[3]) for v in violations] == [
+            (3, 5, "leading"),
+            (3, 5, "trailing"),
+            (5, 1, "trailing"),
+            (8, 6, "leading"),
+            (9, 37, "leading"),
+            (9, 37, "trailing"),
+            (12, 6, "leading"),
+            (12, 6, "trailing"),
+            (16, 21, "leading"),
+            (16, 21, "trailing"),
+        ]
+        assert result is not None
+        lines = result.split("\n")
+        assert lines[2] == "See [a &amp; b](https://example.com/) here."
+        assert lines[4:6] == ["[foo ", "bar](https://example.com/)"]
+        assert lines[7:10] == [
+            "> 1. [",
+            ">    foo](https://example.com/) and [bar\\",
+            "> baz](https://example.com/)",
+        ]
+        assert lines[11] == "Code [`` a ` ``](https://example.com/) with padding."
+        assert lines[15] == r"| `[ a \| b ](c)` | [a \| b](c) |"
+        assert lines[16:] == content.split("\n")[16:]
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_keeps_spaces_that_affect_rendering(self, rule: MD039, config: MD039Config) -> None:
+        """Spaces that make a hard break or follow a backslash are reported but not removed."""
+        content = load_fixture("md039", "unfixable_spaces.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3, 6]
+        assert rule.fix(doc, config) is None
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("\0 a\n[ b ](https://example.com/)", "\0 a\n[b](https://example.com/)"),  # NUL
+            (
+                "[a\\\\ ](https://example.com/)",
+                "[a\\\\](https://example.com/)",
+            ),  # escaped backslash
+        ],
+    )
+    def test_fix_unusual_characters(
+        self, rule: MD039, config: MD039Config, content: str, expected: str
+    ) -> None:
+        assert rule.fix(Document(Path("test.md"), content), config) == expected

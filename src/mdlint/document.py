@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_inline import StateInline, link
 from markdown_it.token import Token
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
@@ -66,6 +67,23 @@ class _Container:
     kind: str  # "blockquote" or "list_item"
     start: int  # 0-indexed line of the opening marker
     width: int = 0  # list items: columns from the item's start to its content column
+
+
+def _link_rule(state: StateInline, silent: bool) -> bool:
+    """Run markdown-it's link rule, tagging the link with the offsets of its text's brackets.
+
+    Link text cannot be found again from its parsed tokens, which drop spaces around line
+    breaks and decode entities, so ``link_open.meta["text_brackets"]`` holds the offsets of
+    the "[" and the "]" in the content of the token that has the link among its children.
+    """
+    start = state.pos
+    first_new = len(state.tokens)
+    if not link(state, silent):
+        return False
+    if not silent:
+        opener = next(token for token in state.tokens[first_new:] if token.type == "link_open")
+        opener.meta["text_brackets"] = (start, state.md.helpers.parseLinkLabel(state, start))
+    return True
 
 
 def _next_column(column: int, char: str) -> int:
@@ -307,6 +325,7 @@ class Document:
         if cls._parser is None:
             cls._parser = MarkdownIt().enable("table")
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
+            cls._parser.inline.ruler.at("link", _link_rule)
         return cls._parser
 
     @classmethod
