@@ -166,9 +166,9 @@ _HTML_ATTRIBUTE = (
 
 # CommonMark's raw HTML, which markdown-it parses as inline HTML: open and closing tags,
 # comments, processing instructions, declarations and CDATA. Their whitespace includes line
-# breaks, so a tag can wrap onto the next line.
+# breaks, so a tag can wrap onto the next line. Group 1 is the element name of an open tag.
 RAW_HTML_PATTERN = re.compile(
-    r"<[A-Za-z][A-Za-z0-9-]*" + _HTML_ATTRIBUTE + r"*\s*/?>"
+    r"<([A-Za-z][A-Za-z0-9-]*)" + _HTML_ATTRIBUTE + r"*\s*/?>"
     r"|</[A-Za-z][A-Za-z0-9-]*\s*>"
     r"|<!---?>|<!--(?:[^-]|-[^-]|--[^>])*-->"
     r"|<\?[\s\S]*?\?>"
@@ -673,17 +673,30 @@ class Document:
             if token.type != "inline" or not token.map:
                 continue
             start, end = token.map
-            prefixes = [len(prefix) for prefix, _ in self._container_prefixes[start:end]]
-            lines = [
-                " " * skip + line[skip:]
-                for skip, line in zip(prefixes, self.lines[start:end], strict=True)
-            ]
+            lines = self._block_source(start, end)
             if self.tokens[index - 1].type not in ("th_open", "td_open"):
                 yield start + 1, "\n".join(lines)
             elif start not in seen_rows:  # the cells of a row share its map
                 seen_rows.add(start)
                 for cell_start, cell_end in _table_cell_ranges(lines[0]):
                     yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
+
+    def html_block_sources(self) -> Iterator[tuple[int, str]]:
+        """Yield the 1-indexed first line and the source of each HTML block.
+
+        Container prefixes are replaced by spaces, as in `inline_sources`.
+        """
+        for token in self.tokens:
+            if token.type == "html_block" and token.map:
+                yield token.map[0] + 1, "\n".join(self._block_source(*token.map))
+
+    def _block_source(self, start: int, end: int) -> list[str]:
+        """The 0-indexed lines [start, end) with their container prefixes replaced by spaces."""
+        prefixes = [len(prefix) for prefix, _ in self._container_prefixes[start:end]]
+        return [
+            " " * skip + line[skip:]
+            for skip, line in zip(prefixes, self.lines[start:end], strict=True)
+        ]
 
     # Pattern to match reference definitions: [ref]: destination [optional title]
     # It only approximates the syntax on a single line without container prefixes; use

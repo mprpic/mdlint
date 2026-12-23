@@ -1,7 +1,8 @@
 import re
 from dataclasses import dataclass, field
+from itertools import chain
 
-from mdlint.document import Document
+from mdlint.document import RAW_HTML_PATTERN, Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -71,40 +72,36 @@ Some text with <span>inline HTML</span> inside.
 <p>A paragraph using HTML</p>
 """
 
-    # Pattern to match opening HTML tags (not closing tags)
-    # Matches: <tag>, <tag attr="val">, <tag/>, <tag />
-    # Does NOT match: </tag>, autolinks like <https://...> or <mailto:...>,
+    # A tag in an HTML block: a complete tag, which may span several lines (group 1 is the name
+    # of an open tag), or else looser text that a browser still reads as an open tag, such as
+    # <p class="a"id="b"> (groups 2 and 3). In inline content such text is escaped, so it is no tag.
+    # Loose text ends at the line break: "a <b && c" in a script is no tag.
+    # Does NOT match: autolinks like <https://...> or <mailto:...>,
     # text like <a/b> (a "/" after the name must end the tag, as in CommonMark)
     # or text like < div> (CommonMark allows no whitespace after the "<")
     # A quoted attribute value is consumed whole, so a ">" or a tag inside it neither ends
     # the tag nor counts as another element; a stray quote is ordinary text.
-    HTML_TAG_PATTERN = re.compile(
-        r"<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)"
-        r"""(?>[^>"'=]+|=\s*"[^"]*"|=\s*'[^']*'|[="'])*>""",
-        re.IGNORECASE,
+    BLOCK_TAG_PATTERN = re.compile(
+        RAW_HTML_PATTERN.pattern + r"|<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)"
+        r"""(?>[^>"'=\n]+|=\s*"[^"]*"|=\s*'[^']*'|[="'])*>"""
+        # An unclosed quote must not run into the next one further down
+        r"|<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)[^>\n]*>"
     )
 
-    # HTML whose content is not markup: comments, CDATA sections, processing instructions
-    # and declarations, as CommonMark defines them
-    OPAQUE_HTML_PATTERN = re.compile(
-        r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<![A-Za-z][^>]*>",
-        re.DOTALL,
-    )
+    COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
 
     BLANK_LINE_PATTERN = re.compile(r"\n[ \t]*\n")
 
-    # The title of an inline link or image, or of a reference definition, as in
-    # [a](b "title"); it may sit on the next line, but not after a blank line. The lookahead
-    # lets every "](" and "]:" start a match.
+    # The title of an inline link or image, as in [a](b "title"); it may sit on the next line,
+    # but not after a blank line. The lookahead lets every "](" start a match.
     LINK_TITLE_PATTERN = re.compile(
-        r"\](?=(?:\(|(:))[ \t]*\n?[ \t]*"
+        r"\](?=\([ \t]*\n?[ \t]*"
         r"(?:<(?:[^<>\n\\]|\\.)*>|(?!<)(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))+)"
         r"(?:[ \t]+\n?|\n)[ \t]*"
         r'("(?:[^"\\\n]|\\.|\n(?![ \t]*\n))*"'
         r"|'(?:[^'\\\n]|\\.|\n(?![ \t]*\n))*'"
         r"|\((?:[^()\\\n]|\\.|\n(?![ \t]*\n))*\))"
-        r"[ \t]*(?(1)$|\n?[ \t]*\)))",
-        re.MULTILINE,
+        r"[ \t]*\n?[ \t]*\))"
     )
 
     @staticmethod
@@ -117,24 +114,22 @@ Some text with <span>inline HTML</span> inside.
             first = column if i == 0 else 1
             cols.update(range(first, first + len(text)))
 
-    def _get_opaque_html_positions(self, document: Document) -> dict[int, set[int]]:
-        """Get positions inside HTML comments, CDATA sections, processing instructions and
-        declarations, whose text is not markup even where it reads like a tag.
+    def _get_comment_positions(self, document: Document) -> dict[int, set[int]]:
+        """Get positions inside HTML comments, whose text is not markup.
 
-        Processes the full document content because these may span several lines. One that
-        opens in code is skipped, so that, say, a `<?php` in a code block does not hide the
-        HTML up to the next `?>`. So is one that runs across a blank line outside an HTML
-        block: inline HTML stays within its paragraph, so a stray `<?` or `<!--` in prose
-        does not hide the HTML in later paragraphs.
+        Processes the full document content because comments may span several blocks. One that
+        opens in code is skipped, so that a `<!--` in a code block does not hide the HTML up to
+        the next `-->`. So is one that runs across a blank line outside an HTML block: inline
+        HTML stays within its paragraph, so a stray `<!--` in prose does not hide the HTML in
+        later paragraphs.
 
         Returns:
-            Dict mapping 1-indexed line numbers to sets of 1-indexed
-            positions that are inside such HTML.
+            Dict mapping 1-indexed line numbers to sets of 1-indexed positions.
         """
         positions: dict[int, set[int]] = {}
         content = document.content
         pos = 0
-        while match := self.OPAQUE_HTML_PATTERN.search(content, pos):
+        while match := self.COMMENT_PATTERN.search(content, pos):
             line_num = content.count("\n", 0, match.start()) + 1
             column = match.start() - content.rfind("\n", 0, match.start())
             if (
@@ -161,11 +156,7 @@ Some text with <span>inline HTML</span> inside.
         positions: dict[int, set[int]] = {}
         content = document.content
         for match in self.LINK_TITLE_PATTERN.finditer(content):
-            if match.group(1):
-                line_num = content.count("\n", 0, match.start()) + 1
-                if line_num not in document.reference_definition_lines:
-                    continue
-            self._add_span(positions, content, match.start(2), match.end(2))
+            self._add_span(positions, content, match.start(1), match.end(1))
         return positions
 
     def check(self, document: Document, config: MD033Config) -> list[Violation]:
@@ -180,14 +171,11 @@ Some text with <span>inline HTML</span> inside.
             else allowed
         )
 
-        # Get lines that are inside code blocks (fenced or indented)
-        code_block_lines = document.code_block_lines
-
         # Get inline code span positions per line
         code_span_positions = document.code_span_positions
 
-        # Get positions inside comments, CDATA and the like (handles multi-line ones)
-        opaque_positions = self._get_opaque_html_positions(document)
+        # Get positions inside comments (handles multi-line ones)
+        comment_positions = self._get_comment_positions(document)
 
         # Get positions inside link titles
         link_title_positions = self._get_link_title_positions(document)
@@ -199,29 +187,28 @@ Some text with <span>inline HTML</span> inside.
                 for line_num in range(token.map[0] + 1, token.map[1] + 1):
                     table_lines.add(line_num)
 
-        for line_num, line in enumerate(document.lines, start=1):
-            # Skip lines in code blocks and front matter
-            if line_num in code_block_lines or line_num in document.front_matter_lines:
-                continue
+        # Code blocks, front matter and reference definitions are in neither kind of source
+        for first_line, source in chain(document.inline_sources(), document.html_block_sources()):
+            in_html_block = first_line in document.html_block_lines
+            pattern = self.BLOCK_TAG_PATTERN if in_html_block else RAW_HTML_PATTERN
+            pos = counted = 0
+            line_num = first_line
+            while match := pattern.search(source, pos):
+                start = match.start()
+                line_num += source.count("\n", counted, start)
+                counted = start
+                column = start - source.rfind("\n", 0, start)  # 1-indexed
 
-            # Find all HTML tags on the original line
-            for match in self.HTML_TAG_PATTERN.finditer(line):
-                element_name = match.group(1).lower()
-
-                # Skip if element is in the appropriate allowed list
-                effective_allowed = table_allowed if line_num in table_lines else allowed
-                if element_name in effective_allowed:
-                    continue
-
-                # Calculate column position (1-indexed)
-                column = match.start() + 1
+                # Text that only reads like a tag may run into a real one, so search on from
+                # inside it
+                pos = start + 1
 
                 # Check if this match is inside an inline code span
                 if column in code_span_positions.get(line_num, set()):
                     continue
 
-                # Check if this match is inside an HTML comment, CDATA section or the like
-                if column in opaque_positions.get(line_num, set()):
+                # Check if this match is inside an HTML comment
+                if column in comment_positions.get(line_num, set()):
                     continue
 
                 # A link title is text, not HTML
@@ -234,10 +221,22 @@ Some text with <span>inline HTML</span> inside.
 
                 # An escaped "<" is literal text, except inside an HTML block where
                 # backslash escapes do not apply
-                if line_num not in document.html_block_lines:
-                    backslashes = match.start() - len(line[: match.start()].rstrip("\\"))
+                if not in_html_block:
+                    backslashes = start - len(source[:start].rstrip("\\"))
                     if backslashes % 2:
                         continue
+
+                pos = match.end()
+
+                # Skip closing tags, which have no name group
+                if match.lastindex is None:
+                    continue
+                element_name = match.group(match.lastindex).lower()
+
+                # Skip if element is in the appropriate allowed list
+                effective_allowed = table_allowed if line_num in table_lines else allowed
+                if element_name in effective_allowed:
+                    continue
 
                 violations.append(
                     Violation(
@@ -250,4 +249,4 @@ Some text with <span>inline HTML</span> inside.
                     )
                 )
 
-        return violations
+        return sorted(violations, key=lambda v: v.line)

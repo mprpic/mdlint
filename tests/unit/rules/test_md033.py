@@ -456,3 +456,53 @@ Some text.
             (11, 6, "Element <i> is not allowed"),
             (13, 5, "Element <i> is not allowed"),
         ]
+
+    def test_tag_spanning_lines(self, rule: MD033, config: MD033Config) -> None:
+        """A tag wrapped onto later lines is reported where it starts."""
+        content = load_fixture("md033", "multiline_tag.md")
+        doc = Document(Path("multiline_tag.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "Element <table> is not allowed"),
+            (4, 3, "Element <tr> is not allowed"),
+            (5, 5, "Element <td> is not allowed"),
+            (6, 7, "Element <a> is not allowed"),
+            (13, 8, "Element <img> is not allowed"),
+            (14, 15, "Element <kbd> is not allowed"),
+            (15, 23, "Element <br> is not allowed"),
+            (18, 12, "Element <span> is not allowed"),
+            (21, 3, "Element <div> is not allowed"),
+            (25, 1, "Element <div> is not allowed"),
+            (26, 1, "Element <p> is not allowed"),
+            (29, 19, "Element <i> is not allowed"),
+            (42, 1, "Element <script> is not allowed"),
+        ]
+
+    def test_tag_spanning_lines_allowed_elements(self, rule: MD033) -> None:
+        """Allowed lists apply to tags that span several lines."""
+        content = load_fixture("md033", "multiline_tag.md")
+        doc = Document(Path("multiline_tag.md"), content)
+        config = MD033Config(
+            allowed_elements=["table", "tr", "td", "a", "kbd", "br", "span", "div", "p", "script"]
+        )
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(13, 8), (29, 19)]
+
+    def test_malformed_inline_tag_is_text(self, rule: MD033, config: MD033Config) -> None:
+        """Malformed tags are text in inline content, but a browser reads them in HTML blocks."""
+        content = load_fixture("md033", "malformed_tag.md")
+        doc = Document(Path("malformed_tag.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (5, 30, "Element <b> is not allowed"),
+            (11, 1, "Element <div> is not allowed"),
+            (12, 1, "Element <p> is not allowed"),
+            (15, 1, "Element <div> is not allowed"),
+            (16, 1, "Element <a> is not allowed"),
+        ]
