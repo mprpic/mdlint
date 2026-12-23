@@ -275,6 +275,52 @@ Use `[undefined][ref]` syntax for links.
 
         assert rule.check(doc, config) == []
 
+    def test_reference_forms(self, rule: MD052, config: MD052Config) -> None:
+        """References are found where they start, also when nested, wrapped or in containers."""
+        content = load_fixture("md052", "reference_forms.md")
+        doc = Document(Path("reference_forms.md"), content)
+
+        assert [(v.line, v.column, v.message.split(": ")[1]) for v in rule.check(doc, config)] == [
+            (3, 1, '"around-image"'),
+            (3, 33, '"around-brackets"'),
+            (5, 9, '"outer"'),
+            (5, 10, '"inner"'),
+            (7, 14, '"wrapped-text"'),
+            (8, 38, '"wrapped label"'),
+            (9, 12, '"a collapsed label"'),
+            (12, 32, '"in quote"'),
+            (13, 15, '"in-item"'),
+            (15, 9, '"head"'),
+            (17, 6, '"cell"'),
+            (17, 24, '"cell"'),
+            (19, 24, '"two"'),
+            (21, 18, r'"esc\]aped"'),
+            (23, 15, '"in-alt"'),
+            (25, 49, '"alt"'),
+            (25, 77, '"alt"'),
+            (27, 1, '"around-link"'),
+        ]
+
+    def test_not_references(self, rule: MD052, config: MD052Config) -> None:
+        """Brackets that could not become a link are not references."""
+        content = load_fixture("md052", "not_references.md")
+        doc = Document(Path("not_references.md"), content)
+
+        assert rule.check(doc, config) == []
+
+    def test_shortcut_forms(self, rule: MD052) -> None:
+        """Shortcut checking reports each reference once and skips other uses of brackets."""
+        content = load_fixture("md052", "shortcut_forms.md")
+        doc = Document(Path("shortcut_forms.md"), content)
+        config = MD052Config(shortcut_syntax=True)
+
+        assert [(v.line, v.column, v.message.split(": ")[1]) for v in rule.check(doc, config)] == [
+            (3, 8, '"label"'),
+            (3, 32, '"a shortcut"'),
+            (4, 14, '"image"'),
+            (6, 71, '"be"'),
+        ]
+
     def test_default_config(self) -> None:
         """Test default configuration values."""
         config = MD052Config()

@@ -1,5 +1,6 @@
 import bisect
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -659,6 +660,30 @@ class Document:
             for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):
                 columns = range(offset + span_start + 1, offset + span_end + 1)
                 code_columns.setdefault(line_number, set()).update(columns)
+
+    def inline_sources(self) -> Iterator[tuple[int, str]]:
+        """Yield the 1-indexed first line and the source of each text parsed as inline content.
+
+        A link or code span can wrap onto the next line but not into another block or table
+        cell. Container prefixes and the cells before a cell are replaced by spaces, so a
+        column in the text is the column in the file.
+        """
+        seen_rows: set[int] = set()
+        for index, token in enumerate(self.tokens):
+            if token.type != "inline" or not token.map:
+                continue
+            start, end = token.map
+            prefixes = [len(prefix) for prefix, _ in self._container_prefixes[start:end]]
+            lines = [
+                " " * skip + line[skip:]
+                for skip, line in zip(prefixes, self.lines[start:end], strict=True)
+            ]
+            if self.tokens[index - 1].type not in ("th_open", "td_open"):
+                yield start + 1, "\n".join(lines)
+            elif start not in seen_rows:  # the cells of a row share its map
+                seen_rows.add(start)
+                for cell_start, cell_end in _table_cell_ranges(lines[0]):
+                    yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
 
     # Pattern to match reference definitions: [ref]: destination [optional title]
     # It only approximates the syntax on a single line without container prefixes; use

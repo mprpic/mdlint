@@ -1,9 +1,54 @@
 import re
 from dataclasses import dataclass, field
 
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import normalizeReference
+from markdown_it.rules_inline.state_inline import StateInline
+
 from mdlint.document import Document, normalize_reference_label
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
+
+# A link label: brackets inside it must be escaped
+_LABEL_PATTERN = re.compile(r"\[((?:\\.|[^\\\[\]])*)\]")
+
+
+def _record_reference(state: StateInline, silent: bool) -> bool:
+    """Record the reference syntax at a bracket, leaving the parsing to the next rules.
+
+    The parser drops references it cannot resolve. As one of its rules, this sees only the
+    brackets that could open a link, not those in code, HTML, escapes or link destinations.
+    """
+    env, src, start = state.env, state.src, state.pos
+    is_image = src.startswith("![", start)
+    if silent or not (is_image or src[start] == "["):
+        return False
+    # Image alt text is parsed on its own, so its offsets start at the alt text.
+    base = env["bases"][src]
+    if base + start in env["skip"]:
+        return False
+    opening = start + is_image
+    end = state.md.helpers.parseLinkLabel(state, opening, not is_image) + 1
+    if not end:
+        return False
+    if is_image:
+        env["skip"].add(base + opening)
+        env["bases"][src[opening + 1 : end - 1]] = base + opening + 1
+    label = _LABEL_PATTERN.fullmatch(src, opening, end)
+    following = _LABEL_PATTERN.match(src, end)
+    if following:
+        env["skip"].add(base + end)
+        if following[1]:
+            label = following
+    elif src[end : end + 1] in ("[", "(", ":"):
+        return False
+    if label and label[1].strip():
+        env["found"].append((base + start, " ".join(label[1].split()), following is None))
+    return False
+
+
+_PARSER = MarkdownIt()
+_PARSER.inline.ruler.before("link", "record_reference", _record_reference)
 
 
 @dataclass
@@ -72,99 +117,39 @@ This is a [missing][] collapsed link.
 This is an image: ![alt text][no-image]
 """
 
-    # Pattern for full reference links/images: [text][label] or ![alt][label]
-    FULL_REF_PATTERN = re.compile(r"!?\[[^\]]*\]\[([^\]]+)\]")
-
-    # Pattern for collapsed reference links/images: [label][] or ![label][]
-    COLLAPSED_REF_PATTERN = re.compile(r"!?\[([^\]]+)\]\[\]")
-
-    # Pattern for shortcut reference links/images: [label] or ![label]
-    # Must not be followed by (, [, or : to avoid matching inline links and definitions
-    SHORTCUT_REF_PATTERN = re.compile(r"!?\[([^\]]+)\](?!\[|\(|:)")
-
     def check(self, document: Document, config: MD052Config) -> list[Violation]:
         """Check for undefined reference link/image violations."""
         violations: list[Violation] = []
 
-        # Build set of defined labels (normalized like CommonMark matches them)
-        defined_labels = set(document.reference_definitions.keys())
-
-        # Build set of ignored labels (normalized the same way)
+        # Labels are normalized like CommonMark matches them
         ignored = {normalize_reference_label(label) for label in config.ignored_labels}
+        accepted = ignored | document.reference_definitions.keys()
 
-        # Get lines in code blocks, HTML blocks and the definitions themselves to skip
-        skip_lines = (
-            document.code_block_lines
-            | document.html_block_lines
-            | document.reference_definition_lines
-        )
-
-        # Get inline code span columns per line
-        code_span_positions = document.code_span_positions
-
-        # Patterns to check: (pattern, extra_filter)
-        patterns: list[tuple[re.Pattern, bool]] = [
-            (self.FULL_REF_PATTERN, False),
-            (self.COLLAPSED_REF_PATTERN, False),
-        ]
-        if config.shortcut_syntax:
-            patterns.append((self.SHORTCUT_REF_PATTERN, True))
-
-        # Check each line for undefined references
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in skip_lines:
+        # Defined references, so that the parser resolves them and skips over them
+        references = {
+            normalizeReference(label): {"href": href, "title": ""}
+            for label, href in document.reference_definitions.items()
+        }
+        for first_line, source in document.inline_sources():
+            if "][" not in source and not config.shortcut_syntax:
                 continue
-
-            for pattern, check_collapsed in patterns:
-                for match in pattern.finditer(line):
-                    column = match.start() + 1
-
-                    if column in code_span_positions.get(line_num, set()):
-                        continue
-
-                    # For shortcut refs, skip if already matched as collapsed reference
-                    if check_collapsed and self._is_collapsed_reference(line, match.start()):
-                        continue
-
-                    label = normalize_reference_label(match.group(1))
-                    if label not in defined_labels and label not in ignored:
-                        label_name = match.group(1)
-                        violations.append(
-                            Violation(
-                                line=line_num,
-                                column=column,
-                                rule_id=self.id,
-                                rule_name=self.name,
-                                message=f'Missing link/image reference definition: "{label_name}"',
-                                context=document.get_line(line_num),
-                            )
-                        )
+            env = {"references": references, "bases": {source: 0}, "skip": set(), "found": []}
+            _PARSER.inline.parse(source, _PARSER, env, [])
+            for start, label, is_shortcut in env["found"]:
+                if is_shortcut and not config.shortcut_syntax:
+                    continue
+                if normalize_reference_label(label) in accepted:
+                    continue
+                line_num = first_line + source.count("\n", 0, start)
+                violations.append(
+                    Violation(
+                        line=line_num,
+                        column=start - source.rfind("\n", 0, start),
+                        rule_id=self.id,
+                        rule_name=self.name,
+                        message=f'Missing link/image reference definition: "{label}"',
+                        context=document.get_line(line_num),
+                    )
+                )
 
         return violations
-
-    @staticmethod
-    def _is_collapsed_reference(line: str, position: int) -> bool:
-        """Check if position is part of a collapsed reference (has trailing []).
-
-        Args:
-            line: The line content.
-            position: Position of the opening bracket.
-
-        Returns:
-            True if this is a collapsed reference.
-        """
-        # Find the closing bracket of the first part
-        bracket_count = 0
-        i = position
-        while i < len(line):
-            if line[i] == "[":
-                bracket_count += 1
-            elif line[i] == "]":
-                bracket_count -= 1
-                if bracket_count == 0:
-                    # Check if followed by []
-                    if i + 2 < len(line) and line[i + 1 : i + 3] == "[]":
-                        return True
-                    break
-            i += 1
-        return False
