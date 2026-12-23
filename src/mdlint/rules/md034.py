@@ -10,6 +10,7 @@ from mdlint.document import (
     RAW_HTML_PATTERN,
     Document,
     normalize_reference_label,
+    table_cell_ranges,
 )
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
@@ -129,19 +130,22 @@ Contact us at user@example.com for support.
         definitions are not rendered as Markdown text, so angle brackets added there
         would show up literally or change a value. Each block's lines are joined, without
         their quote and list prefixes, so that link text and HTML tags wrapping across
-        lines are recognized.
+        lines are recognized. An address never runs on into the next table cell.
 
         Yields tuples of (line_num, start, end, bare_text) where start/end are
         0-indexed column positions within the line.
         """
         blocks: dict[tuple[int, int], bool] = {}
-        for token in document.tokens:
+        table_rows: set[int] = set()
+        for token_index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.map or not token.children:
                 continue
             # Table cells of one row share a map, so each row is scanned once.
             key = (token.map[0], token.map[1])
             has_links = any(child.type in ("link_open", "image") for child in token.children)
             blocks[key] = blocks.get(key, False) or has_links
+            if document.tokens[token_index - 1].type in ("th_open", "td_open"):
+                table_rows.add(token.map[0])
 
         for (first, last), has_links in blocks.items():
             skips = [len(document.container_prefix(n)) for n in range(first + 1, last + 1)]
@@ -158,13 +162,20 @@ Contact us at user@example.com for support.
                 for column in document.code_span_positions.get(first + index + 1, ())
                 if column > skips[index]
             }
+            cells = table_cell_ranges(text) if first in table_rows else [(0, len(text))]
             # Autolinks are as opaque as code spans, and may hold several addresses.
-            for match in AUTOLINK_PATTERN.finditer(text):
-                if match.start() not in code and not self._is_escaped(text, match.start()):
-                    code.update(range(match.start(), match.end()))
+            for cell in cells:
+                for match in AUTOLINK_PATTERN.finditer(text, *cell):
+                    if match.start() not in code and not self._is_escaped(text, match.start()):
+                        code.update(range(match.start(), match.end()))
             excluded = self._excluded_ranges(text, code, has_links, document.reference_definitions)
 
-            for start, end in self.find_urls(text):
+            urls = [
+                (cell_start + start, cell_start + end)
+                for cell_start, cell_end in cells
+                for start, end in self.find_urls(text[cell_start:cell_end])
+            ]
+            for start, end in urls:
                 if start > 0 and text[start - 1] in "<[":
                     continue
                 if start in code or self._overlaps_ranges(start, end, excluded):

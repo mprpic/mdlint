@@ -542,6 +542,33 @@ Some text:
             r"> - See \\\https://example.com/d now.",
         ]
 
+    def test_table_cells(self, rule: MD034, config: MD034Config) -> None:
+        """An address or autolink ends with its table cell, but not at an escaped pipe."""
+        content = load_fixture("md034", "table_cells.md")
+        doc = Document(Path("table_cells.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 5, "Bare URL used: https://example.com/h"),
+            (5, 3, "Bare URL used: https://example.com/a"),
+            (6, 3, "Bare URL used: https://example.com/a"),
+            (6, 25, "Bare URL used: https://example.com/b"),
+            (7, 3, r"Bare URL used: https://example.com/a\|b"),
+            (7, 57, "Bare URL used: https://example.com/b"),
+            (8, 25, "Bare URL used: b@example.com"),
+            (13, 16, "Bare URL used: https://example.com/a"),
+            (15, 11, "Bare URL used: https://example.com/a|b"),
+        ]
+
+    def test_fix_table_cells(self, rule: MD034, config: MD034Config) -> None:
+        """Fix keeps the angle brackets inside the cell."""
+        content = load_fixture("md034", "table_cells.md")
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == load_fixture("md034", "table_cells_fixed.md")
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

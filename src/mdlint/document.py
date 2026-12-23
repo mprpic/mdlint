@@ -264,7 +264,7 @@ def _match_code_spans(
     return matched
 
 
-def _table_cell_ranges(row: str) -> list[tuple[int, int]]:
+def table_cell_ranges(row: str) -> list[tuple[int, int]]:
     """Return (start, end) offsets of a table row's cells, split as markdown-it splits them.
 
     Cells end at pipes not preceded by a backslash; the pipes at either end of the row do
@@ -662,7 +662,7 @@ class Document:
         skip = len(self.container_prefix(line_number))
         text = line[skip:]
         # A row can have more cells than the header; the parser drops the extra ones.
-        for (cell_start, cell_end), contents in zip(_table_cell_ranges(text), cells, strict=False):
+        for (cell_start, cell_end), contents in zip(table_cell_ranges(text), cells, strict=False):
             cell = text[cell_start:cell_end]
             offset = skip + cell_start
             for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):
@@ -686,7 +686,7 @@ class Document:
                 yield start + 1, "\n".join(lines)
             elif start not in seen_rows:  # the cells of a row share its map
                 seen_rows.add(start)
-                for cell_start, cell_end in _table_cell_ranges(lines[0]):
+                for cell_start, cell_end in table_cell_ranges(lines[0]):
                     yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
 
     @cached_property
