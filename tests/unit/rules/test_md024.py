@@ -159,3 +159,20 @@ class TestMD024:
 
         assert [v.line for v in violations] == [5]
         assert violations[0].message == 'Duplicate heading "foo bar"'
+
+    @pytest.mark.parametrize("siblings_only", [False, True])
+    def test_multiline_setext_ignores_whitespace_around_line_breaks(
+        self, rule: MD024, siblings_only: bool
+    ) -> None:
+        """Indentation and a trailing space do not hide a duplicate; a hard break does."""
+        content = load_fixture("md024", "multiline_setext_whitespace.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, MD024Config(siblings_only=siblings_only))
+
+        assert [(v.line, v.message) for v in violations] == [
+            (7, 'Duplicate heading "indented line"'),
+            (13, 'Duplicate heading "trailing space"'),
+            (25, 'Duplicate heading "in a quote"'),
+            (31, 'Duplicate heading "in a list"'),
+        ]
