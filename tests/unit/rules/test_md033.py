@@ -381,6 +381,27 @@ Some text.
             (5, 24, "Element <span> is not allowed"),
         ]
 
+    def test_escaped_comment_opener_ignored(self, rule: MD033, config: MD033Config) -> None:
+        """An escaped ``<!--`` opens no comment, except in an HTML block."""
+        content = load_fixture("md033", "escaped_comment.md")
+        doc = Document(Path("escaped_comment.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 7, "Element <b> is not allowed"),
+            (7, 35, "Element <b> is not allowed"),
+            (9, 47, "Element <b> is not allowed"),
+            (9, 74, "Element <u> is not allowed"),
+            (12, 11, "Element <b> is not allowed"),
+            (14, 18, "Element <b> is not allowed"),
+            (18, 9, "Element <b> is not allowed"),
+            (20, 1, "Element <div> is not allowed"),
+            (30, 41, "Element <b> is not allowed"),
+            (30, 57, "Element <i> is not allowed"),
+            (32, 35, "Element <b> is not allowed"),
+        ]
+
     def test_link_title_not_html(self, rule: MD033, config: MD033Config) -> None:
         """A tag inside a link or reference definition title is text, not HTML."""
         content = load_fixture("md033", "link_title.md")

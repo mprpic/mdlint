@@ -88,8 +88,6 @@ Some text with <span>inline HTML</span> inside.
         r"|<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)[^>\n]*>"
     )
 
-    COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
-
     BLANK_LINE_PATTERN = re.compile(r"\n[ \t]*\n")
 
     # The title of an inline link or image, as in [a](b "title"); it may sit on the next line,
@@ -114,14 +112,19 @@ Some text with <span>inline HTML</span> inside.
             first = column if i == 0 else 1
             cols.update(range(first, first + len(text)))
 
+    @staticmethod
+    def _is_escaped(text: str, index: int) -> bool:
+        """Whether an odd number of backslashes precedes the character at `index`."""
+        return (index - len(text[:index].rstrip("\\"))) % 2 == 1
+
     def _get_comment_positions(self, document: Document) -> dict[int, set[int]]:
         """Get positions inside HTML comments, whose text is not markup.
 
         Processes the full document content because comments may span several blocks. One that
         opens in code is skipped, so that a `<!--` in a code block does not hide the HTML up to
-        the next `-->`. So is one that runs across a blank line outside an HTML block: inline
-        HTML stays within its paragraph, so a stray `<!--` in prose does not hide the HTML in
-        later paragraphs.
+        the next `-->`. Outside an HTML block, so is one whose `<` is escaped, and one that runs
+        across a blank line: inline HTML stays within its paragraph, so a stray `<!--` in prose
+        does not hide the HTML in later paragraphs.
 
         Returns:
             Dict mapping 1-indexed line numbers to sets of 1-indexed positions.
@@ -129,22 +132,29 @@ Some text with <span>inline HTML</span> inside.
         positions: dict[int, set[int]] = {}
         content = document.content
         pos = 0
-        while match := self.COMMENT_PATTERN.search(content, pos):
-            line_num = content.count("\n", 0, match.start()) + 1
-            column = match.start() - content.rfind("\n", 0, match.start())
+        while (start := content.find("<!--", pos)) >= 0:
+            # "<!-->" and "<!--->" are whole comments, so the closing may overlap the opener
+            end = content.find("-->", start + 2) + 3
+            if end < 3:
+                break
+            line_num = content.count("\n", 0, start) + 1
+            column = start - content.rfind("\n", 0, start)
             if (
                 line_num in document.code_block_lines
                 or line_num in document.front_matter_lines
                 or column in document.code_span_positions.get(line_num, set())
                 or (
                     line_num not in document.html_block_lines
-                    and self.BLANK_LINE_PATTERN.search(match.group())
+                    and (
+                        self._is_escaped(content, start)
+                        or self.BLANK_LINE_PATTERN.search(content, start, end)
+                    )
                 )
             ):
-                pos = match.start() + 1
+                pos = start + 1
                 continue
-            self._add_span(positions, content, match.start(), match.end())
-            pos = match.end()
+            self._add_span(positions, content, start, end)
+            pos = end
         return positions
 
     def _get_link_title_positions(self, document: Document) -> dict[int, set[int]]:
@@ -221,10 +231,8 @@ Some text with <span>inline HTML</span> inside.
 
                 # An escaped "<" is literal text, except inside an HTML block where
                 # backslash escapes do not apply
-                if not in_html_block:
-                    backslashes = start - len(source[:start].rstrip("\\"))
-                    if backslashes % 2:
-                        continue
+                if not in_html_block and self._is_escaped(source, start):
+                    continue
 
                 pos = match.end()
 
