@@ -27,6 +27,8 @@ _LINE_ENDING = re.compile(r"\r\n?|\n")
 # A line up to and including "\n", or the unterminated last line. Like `patch`, this keeps
 # "\r" as part of the line, so CRLF lines keep their ending and a lone CR is not a break.
 _LINE = re.compile(r"[^\n]*\n|[^\n]+")
+_PRE = re.compile(r"(<pre(?=[\s>]).*?</pre>)", re.DOTALL | re.IGNORECASE)
+_PRE_TRAILING_SPACE = re.compile(r"[ \t]+(?=\n|(?:</code>)?</pre>)", re.IGNORECASE)
 
 # How Linter._process_files() handles each file
 Mode = Literal["lint", "fix", "diff"]
@@ -63,15 +65,26 @@ def _unified_diff(path: Path, before: str, after: str) -> str:
     )
 
 
-def _rendering(content: str) -> str:
+def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     """The HTML a document renders to, ignoring whitespace a browser would collapse.
 
     Formatting fixes may change whitespace (tabs to spaces, blank lines, indentation) but
     must keep every element, so runs of whitespace and whitespace around tags are dropped
-    before comparing.
+    before comparing. A browser shows the whitespace in a <pre> as written, so it is kept,
+    except at the end of a line, unless `keep_code_whitespace` is off.
     """
-    html = re.sub(r"\s+", " ", Document.render_html(content))
-    return re.sub(r" ?(<[^>]+>) ?", r"\1", html)
+    # The newline ending a code block shows as nothing. MD047 adds it to a fence left open
+    # at the end of the file.
+    html = Document.render_html(content).replace("\n</code></pre>", "</code></pre>")
+    # The capturing group makes every second part a <pre> element
+    parts = _PRE.split(html) if keep_code_whitespace else [html]
+    for i, part in enumerate(parts):
+        if i % 2:
+            parts[i] = _PRE_TRAILING_SPACE.sub("", part)
+        else:
+            text = re.sub(r"\s+", " ", part)
+            parts[i] = re.sub(r" ?(<[^>]+>) ?", r"\1", text).strip(" ")
+    return "".join(parts)
 
 
 @dataclass
@@ -480,7 +493,7 @@ class Linter:
             fixed = rule.fix(document, config)
             if fixed is None or fixed == document.content:
                 continue
-            if Linter._changes_rendering(rule, document, fixed):
+            if Linter._changes_rendering(rule, config, document, fixed):
                 continue
             document = Document(document.path, fixed)
             cached_violations.clear()
@@ -488,9 +501,15 @@ class Linter:
         return document
 
     @staticmethod
-    def _changes_rendering(rule: Rule, document: Document, fixed: str) -> bool:
+    def _changes_rendering(rule: Rule, config: RuleConfig, document: Document, fixed: str) -> bool:
         """Whether a formatting rule's fix would change what the document shows, not its style."""
-        return rule.preserves_rendering and _rendering(fixed) != _rendering(document.content)
+        if not rule.preserves_rendering:
+            return False
+        # MD009 and MD010 change whitespace in code on purpose when `code_blocks` is enabled
+        keep = not getattr(config, "code_blocks", False)
+        return _rendering(fixed, keep_code_whitespace=keep) != _rendering(
+            document.content, keep_code_whitespace=keep
+        )
 
     @staticmethod
     def _refused_fixes(
@@ -512,7 +531,7 @@ class Linter:
             if (
                 fixed is not None
                 and fixed != document.content
-                and Linter._changes_rendering(rule, document, fixed)
+                and Linter._changes_rendering(rule, config, document, fixed)
             ):
                 refused.append(rule.id)
         return refused
