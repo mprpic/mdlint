@@ -157,7 +157,9 @@ class MDL002(Rule[MDL002Config]):
         "next to it. Fragments on such links, and on links to directories, are not checked.\n\n"
         "A destination that starts with `/` and has no file extension, or `.html`, is often an "
         "address on a published site, such as `/docs/setup/`. It is checked only if the `root` "
-        "option is set, or if a file with the same name in a different case exists.\n\n"
+        "option is set, or if a file with the same name in a different case exists. The same goes "
+        "for any destination that starts with `/` and a directory that does not exist, such as "
+        "`/images/logo.png` on a site that keeps its images in `static/images`.\n\n"
         "URLs with a scheme or a host and destinations that hold template tags (`{{ ... }}` or "
         "`{% ... %}`) are skipped, and so are fragments that match no anchor in a file with such "
         "tags in its headings. Nothing is ever fetched from the "
@@ -259,6 +261,11 @@ See also the [setup notes][setup].
         if target is None or (path.endswith("/") and not target.is_dir()):
             if self._is_built_page(base, relative):
                 return None
+            if path.startswith("/") and not config.root:
+                top, nested, _ = relative.partition("/")
+                if nested and _find(base, top) == (None, ""):
+                    # An address on the published site, or a file it serves from elsewhere
+                    return None
             if path.endswith("/") or posixpath.splitext(path)[1] in ("", ".html"):
                 # This can be the address of a page on the published site
                 if path.startswith("/"):

@@ -320,3 +320,19 @@ class TestRoot:
         assert check_file(project / "a.md", "[a](/Docs/)\n") == [
             "Linked file not found: /Docs/ (did you mean docs?)"
         ]
+
+    @pytest.mark.parametrize("link", ["/en-US/Symbol.iterator", "/images/logo.png", "/en/a.json"])
+    def test_first_directory_missing(self, project: Path, link: str) -> None:
+        """Such a path is an address on a site, or a file served from another directory."""
+        (project / ".git").mkdir()
+        content = f"[a]({link})\n"
+
+        assert check_file(project / "a.md", content) == []
+        config = MDL002Config(root=str(project))
+        assert check_file(project / "a.md", content, config) == [f"Linked file not found: {link}"]
+
+    @pytest.mark.parametrize("link", ["/docs/missing.md", "/Docs/missing.md", "/missing.md"])
+    def test_first_directory_exists(self, project: Path, link: str) -> None:
+        (project / ".git").mkdir()
+
+        assert check_file(project / "a.md", f"[a]({link})\n") == [f"Linked file not found: {link}"]
