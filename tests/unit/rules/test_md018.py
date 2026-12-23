@@ -217,3 +217,37 @@ class TestMD018:
         doc = Document(Path("test.md"), "#\tTitle\n")
 
         assert rule.check(doc, config) == []
+
+    @pytest.mark.parametrize(
+        ("fixture", "reported"),
+        [
+            pytest.param("front_matter.md", 8, id="yaml"),
+            pytest.param("front_matter_toml.md", 6, id="toml"),
+        ],
+    )
+    def test_front_matter_ignored(
+        self, rule: MD018, config: MD018Config, fixture: str, reported: int
+    ) -> None:
+        """Comments in front matter are not headings, so only the body is reported and fixed."""
+        content = load_fixture("md018", fixture)
+        doc = Document(Path(fixture), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [reported]
+        assert rule.fix(doc, config) == content.replace("#Missing space", "# Missing space")
+
+    def test_fix_consecutive_lines(self, rule: MD018, config: MD018Config) -> None:
+        """One fix also covers the lines that turning the line above into a heading exposes."""
+        doc = Document(Path("test.md"), load_fixture("md018", "consecutive_lines.md"))
+
+        result = rule.fix(doc, config)
+
+        assert result == load_fixture("md018", "consecutive_lines_fixed.md")
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_consecutive_lines_without_final_newline(
+        self, rule: MD018, config: MD018Config
+    ) -> None:
+        """The last line may be one that the fix exposes."""
+        doc = Document(Path("test.md"), "#First\n#Second\n#Third")
+
+        assert rule.fix(doc, config) == "# First\n# Second\n# Third"

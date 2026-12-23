@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 from mdlint.document import Document
@@ -9,6 +10,11 @@ _SPACES = (
     " \t\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u202f\u205f\u3000"
 )
+
+# Code that starts and ends with a space or line break, one of which the parser strips from
+# each side. All spaces after the first line break count as its padding: without them, the text
+# behind them could start a heading or list. The possessive "*+" avoids slow backtracking.
+_PADDED_CODE = re.compile(rf"( |\n[{_SPACES}]*+)(.*?)( |\n[ \t]*)", re.DOTALL)
 
 
 @dataclass
@@ -65,11 +71,8 @@ This has `  spaces on both sides  ` in code.
     def check(self, document: Document, config: MD038Config) -> list[Violation]:
         """Check for spaces inside code span elements."""
         violations: list[Violation] = []
-        # Table cells of one row are separate inline tokens that share the row's map, so
-        # each cell's search continues where the previous cell's ended.
-        resume_at: dict[tuple[int, int], int] = {}
 
-        for token in document.tokens:
+        for index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.children or not token.map:
                 continue
 
@@ -79,8 +82,7 @@ This has `  spaces on both sides  ` in code.
             prefixes, source_lines = _strip_container_prefixes(document, raw_lines, start_line_1)
             source = "\n".join(source_lines)
 
-            row = (token.map[0], token.map[1])
-            search_pos = resume_at.get(row, 0)
+            search_pos, search_end = document.table_cell_offsets.get(index, (0, len(source)))
             for child in token.children:
                 if child.type != "code_inline":
                     continue
@@ -88,12 +90,12 @@ This has `  spaces on both sides  ` in code.
                 markup = child.markup
                 mlen = len(markup)
 
-                open_idx = _find_backtick_string(source, markup, search_pos)
+                open_idx = _find_backtick_string(source, markup, search_pos, search_end)
                 if open_idx is None:
                     continue
 
                 content_start = open_idx + mlen
-                close_idx = _find_backtick_string(source, markup, content_start)
+                close_idx = _find_backtick_string(source, markup, content_start, search_end)
                 if close_idx is None:
                     continue
 
@@ -104,17 +106,9 @@ This has `  spaces on both sides  ` in code.
                 if not raw_content.strip():
                     continue
 
-                # Per CommonMark spec §6.1: if content both begins AND ends with
-                # a space character, one space is stripped from each side by the
-                # parser. Emulate this to check the effective rendered content.
-                if raw_content.startswith(" ") and raw_content.endswith(" "):
-                    effective = raw_content[1:-1]
-                    padding_offset = 1
-                else:
-                    effective = raw_content
-                    padding_offset = 0
-
-                has_leading, has_trailing = _extra_spaces(effective, bool(padding_offset))
+                padding, effective, _ = _split_padding(raw_content)
+                padding_offset = len(padding)
+                has_leading, has_trailing = _extra_spaces(effective, bool(padding))
 
                 if has_leading:
                     char_offset = content_start + padding_offset
@@ -147,18 +141,16 @@ This has `  spaces on both sides  ` in code.
                         )
                     )
 
-            resume_at[row] = search_pos
-
         return violations
 
     def fix(self, document: Document, config: MD038Config) -> str | None:
         """Fix spaces inside code span elements by stripping unnecessary whitespace."""
         lines = document.content.split("\n")
         changed = False
-        # As in check(), table cells of one row continue the previous cell's search.
-        resume_at: dict[tuple[int, int], int] = {}
+        # Fixing a table cell moves the cells after it in the same row.
+        row_shifts: dict[int, int] = {}
 
-        for token in document.tokens:
+        for index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.children or not token.map:
                 continue
 
@@ -172,8 +164,10 @@ This has `  spaces on both sides  ` in code.
             new_source = source
             offset_adj = 0
 
-            row = (token.map[0], token.map[1])
-            search_pos = resume_at.get(row, 0)
+            row_shift = row_shifts.get(start_line_0, 0)
+            search_pos, search_end = document.table_cell_offsets.get(index, (0, len(source)))
+            search_pos += row_shift
+            search_end += row_shift
             for child in token.children:
                 if child.type != "code_inline":
                     continue
@@ -181,12 +175,12 @@ This has `  spaces on both sides  ` in code.
                 markup = child.markup
                 mlen = len(markup)
 
-                open_idx = _find_backtick_string(source, markup, search_pos)
+                open_idx = _find_backtick_string(source, markup, search_pos, search_end)
                 if open_idx is None:
                     continue
 
                 content_start = open_idx + mlen
-                close_idx = _find_backtick_string(source, markup, content_start)
+                close_idx = _find_backtick_string(source, markup, content_start, search_end)
                 if close_idx is None:
                     continue
 
@@ -196,13 +190,8 @@ This has `  spaces on both sides  ` in code.
                 if not raw_content.strip():
                     continue
 
-                if raw_content.startswith(" ") and raw_content.endswith(" "):
-                    effective = raw_content[1:-1]
-                    had_padding = True
-                else:
-                    effective = raw_content
-                    had_padding = False
-
+                lead, effective, trail = _split_padding(raw_content)
+                had_padding = bool(lead)
                 has_leading, has_trailing = _extra_spaces(effective, had_padding)
 
                 if not has_leading and not has_trailing:
@@ -210,13 +199,11 @@ This has `  spaces on both sides  ` in code.
 
                 # Line endings stay so that each line keeps its container prefix.
                 stripped = effective.strip(_SPACES)
-                if had_padding:
-                    new_span = f"{markup} {stripped} {markup}"
-                else:
+                if not had_padding:
                     # A backtick touching the delimiter would become part of it.
                     lead = " " if stripped.startswith("`") else ""
                     trail = " " if stripped.endswith("`") else ""
-                    new_span = f"{markup}{lead}{stripped}{trail}{markup}"
+                new_span = f"{markup}{lead}{stripped}{trail}{markup}"
 
                 if mlen >= 3 and stripped.endswith("\n"):
                     continue  # at the start of a line, the delimiter would open a code block
@@ -228,8 +215,7 @@ This has `  spaces on both sides  ` in code.
                 offset_adj += len(new_span) - old_span_len
                 changed = True
 
-            # The next cell reads the rewritten row, so resume in its coordinates.
-            resume_at[row] = search_pos + offset_adj
+            row_shifts[start_line_0] = row_shift + offset_adj
 
             if new_source != source:
                 new_lines = [
@@ -241,6 +227,17 @@ This has `  spaces on both sides  ` in code.
         if not changed:
             return None
         return "\n".join(lines)
+
+
+def _split_padding(content: str) -> tuple[str, str, str]:
+    """Split a code span's source into its leading padding, its code and its trailing padding.
+
+    Per CommonMark spec §6.1, line breaks count as spaces, and one space is stripped from each
+    side if the content both begins and ends with one. Otherwise there is no padding.
+    """
+    if match := _PADDED_CODE.fullmatch(content):
+        return match[1], match[2], match[3]
+    return "", content, ""
 
 
 def _extra_spaces(content: str, padded: bool) -> tuple[bool, bool]:
@@ -271,16 +268,16 @@ def _strip_container_prefixes(
     return prefixes, contents
 
 
-def _find_backtick_string(source: str, markup: str, start: int) -> int | None:
-    """Find the next occurrence of a backtick string that is not part of a longer run.
+def _find_backtick_string(source: str, markup: str, start: int, end: int) -> int | None:
+    """Find the next backtick string in source[start:end] that is not part of a longer run.
 
     Per CommonMark spec, a backtick string is a string of one or more backtick
     characters that is neither preceded nor followed by a backtick character.
     """
     mlen = len(markup)
     pos = start
-    while pos <= len(source) - mlen:
-        idx = source.find(markup, pos)
+    while pos <= end - mlen:
+        idx = source.find(markup, pos, end)
         if idx < 0:
             return None
         # Must not be preceded by a backtick
@@ -288,8 +285,8 @@ def _find_backtick_string(source: str, markup: str, start: int) -> int | None:
             pos = idx + 1
             continue
         # Must not be followed by a backtick
-        end = idx + mlen
-        if end < len(source) and source[end] == "`":
+        after = idx + mlen
+        if after < len(source) and source[after] == "`":
             pos = idx + 1
             continue
         return idx

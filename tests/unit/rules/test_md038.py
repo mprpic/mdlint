@@ -356,6 +356,98 @@ class TestMD038:
         assert result.splitlines()[4:6] == ["| `x`  | `y`   |", "| `ok`  | `z`   |"]
         assert rule.fix(Document(Path("test.md"), result), config) is None
 
+    def test_table_cell_limits(self, rule: MD038, config: MD038Config) -> None:
+        """A stray backtick in one cell does not pair with a code span in the next."""
+        content = load_fixture("md038", "table_cell_limits.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (6, 19, "Code span has leading space(s)"),
+            (6, 35, "Code span has trailing space(s)"),
+            (7, 4, "Code span has leading space(s)"),
+            (7, 34, "Code span has leading space(s)"),
+            (8, 4, "Code span has leading space(s)"),
+            (8, 22, "Code span has trailing space(s)"),
+            (8, 34, "Code span has leading space(s)"),
+            (9, 4, "Code span has leading space(s)"),
+            (10, 4, "Code span has leading space(s)"),
+            (12, 3, "Code span has leading space(s)"),
+            (12, 8, "Code span has leading space(s)"),
+            (12, 13, "Code span has leading space(s)"),
+            (16, 15, "Code span has leading space(s)"),
+        ]
+
+    def test_fix_table_cell_limits(self, rule: MD038, config: MD038Config) -> None:
+        """Fix edits several cells of a row without touching the text between code spans."""
+        content = load_fixture("md038", "table_cell_limits.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        assert result is not None
+        lines = result.splitlines()
+        assert lines[4:12] == [
+            "| `a``         | `x`          | text   |",
+            "| `a``         | `x`         | `y`   |",
+            "| `a` b`      | `` `b ` ``   | `c`   |",
+            "| `a\\|b` \\| ` | `c\\|`       | `d`   |",
+            "| `short`     |",
+            "| `a`|\\``x`| `y` |",
+            "| \\``x`\\``y` | \\` z\\` | text |",
+            "|`a`|`b`|`c`|",
+        ]
+        assert lines[15] == "> | `a``   | `x`   |"
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_line_break_padding(self, rule: MD038, config: MD038Config) -> None:
+        """A line break pads a code span like a space, so only spaces beyond it are extra."""
+        content = load_fixture("md038", "line_break_padding.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (19, 23, "Code span has leading space(s)"),
+            (22, 25, "Code span has trailing space(s)"),
+            (26, 8, "Code span has trailing space(s)"),
+            (28, 21, "Code span has leading space(s)"),
+            (32, 19, "Code span has leading space(s)"),
+            (35, 22, "Code span has leading space(s)"),
+        ]
+
+    def test_fix_line_break_padding(self, rule: MD038, config: MD038Config) -> None:
+        """Fix keeps the padding on both sides, and the indentation next to a line break.
+
+        Without its indentation, a line of the code span could start a heading or code block.
+        """
+        content = load_fixture("md038", "line_break_padding.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        assert result is not None
+        lines = content.splitlines()
+        lines[18] = "Extra leading space ` x"
+        lines[21] = "Extra trailing space ` x"
+        lines[25] = "    # x ` here."
+        lines[27] = "Three backticks ``` x"
+        lines[31] = "> ` padding and ` x"
+        lines[34] = "One line break only `x"
+        assert result.splitlines() == lines
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    @pytest.mark.parametrize("indent", ["\t", "\u00a0", " \u3000"])
+    def test_space_after_line_break_kept(
+        self, rule: MD038, config: MD038Config, indent: str
+    ) -> None:
+        """Without the space in front of it, the hash would start a heading."""
+        doc = Document(Path("test.md"), f"a `\n{indent}# x  ` b\n")
+
+        assert [v.message for v in rule.check(doc, config)] == ["Code span has trailing space(s)"]
+        assert rule.fix(doc, config) == f"a `\n{indent}# x ` b\n"
+
     def test_backtick_edges(self, rule: MD038, config: MD038Config) -> None:
         """A single space between a backtick in the code and the delimiter is needed."""
         content = load_fixture("md038", "backtick_edges.md")

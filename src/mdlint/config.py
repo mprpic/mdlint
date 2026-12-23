@@ -299,7 +299,7 @@ def find_config_file(start_dir: Path | None = None) -> Path | None:
                     data = tomllib.load(f)
                 if "tool" in data and "mdlint" in data["tool"]:
                     return pyproject
-            except (tomllib.TOMLDecodeError, OSError):
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
                 pass
 
         current = current.parent
@@ -329,29 +329,31 @@ def parse_toml_file(path: Path) -> dict:
 def parse_inline_config(config_str: str) -> dict:
     """Parse inline TOML configuration string.
 
+    Rule options may leave out the `rules` table, to keep them short on the command line.
+
     Args:
         config_str: Inline TOML string (e.g., "MD003.style='atx'").
 
     Returns:
-        Configuration dictionary.
+        Configuration dictionary, in the shape of a .mdlint.toml file.
+
+    Raises:
+        ConfigError: If a rule is configured both inside and outside the `rules` table.
     """
-    # Handle simple key=value format
-    if "=" in config_str and not config_str.strip().startswith("["):
-        # Convert MD003.style='atx' to [rules.MD003]\nstyle = 'atx'
-        key_path, value = config_str.split("=", 1)
-        key_path = key_path.strip()
-        value = value.strip()
-
-        if key_path in _TOP_LEVEL_KEYS:
-            # Keep as top-level config
-            config_str = f"{key_path} = {value}"
-        elif "." in key_path:
-            rule_id, param = key_path.rsplit(".", 1)
-            config_str = f"[rules.{rule_id}]\n{param} = {value}"
-        else:
-            config_str = f"[rules]\n{key_path} = {value}"
-
-    return tomllib.loads(config_str)
+    config_data = tomllib.loads(config_str.strip())
+    # Other unknown keys stay where they are, so that they are reported as top-level options
+    sections = {
+        key: config_data.pop(key)
+        for key, value in list(config_data.items())
+        if key not in _TOP_LEVEL_KEYS and (isinstance(value, dict) or resolve_rule_id(key))
+    }
+    rules = config_data.setdefault("rules", {})
+    if isinstance(rules, dict):
+        for key, options in sections.items():
+            if key in rules:
+                raise ConfigError(f"rules.{key}: Duplicates {key}")
+            rules[key] = options
+    return config_data
 
 
 def _build_rule_sections(config_data: dict) -> dict[str, tuple[RuleConfig, list[str]]]:
@@ -504,7 +506,8 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
     source: str | None = None
 
     for value in config_values:
-        if Path(value).is_file():
+        # Before Python 3.14, Path.is_file() raises an error if the value is too long for a path
+        if os.path.isfile(Path(value)):
             source = str(Path(value))
             if len(config_values) > 1:
                 raise ConfigError(
@@ -529,7 +532,7 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
             config_data = parse_toml_file(Path(source))
 
         return build_configuration(config_data, source)
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ConfigError(f"{source}: Invalid TOML: {e}") from None
     except ConfigError as e:
         raise ConfigError(f"{source}: {e}") from None

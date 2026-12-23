@@ -5,7 +5,13 @@ from dataclasses import dataclass
 
 from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 
-from mdlint.document import RAW_HTML_PATTERN, Document, normalize_reference_label
+from mdlint.document import (
+    AUTOLINK_PATTERN,
+    RAW_HTML_PATTERN,
+    Document,
+    normalize_reference_label,
+    table_cell_ranges,
+)
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -124,19 +130,22 @@ Contact us at user@example.com for support.
         definitions are not rendered as Markdown text, so angle brackets added there
         would show up literally or change a value. Each block's lines are joined, without
         their quote and list prefixes, so that link text and HTML tags wrapping across
-        lines are recognized.
+        lines are recognized. An address never runs on into the next table cell.
 
         Yields tuples of (line_num, start, end, bare_text) where start/end are
         0-indexed column positions within the line.
         """
         blocks: dict[tuple[int, int], bool] = {}
-        for token in document.tokens:
+        table_rows: set[int] = set()
+        for token_index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.map or not token.children:
                 continue
             # Table cells of one row share a map, so each row is scanned once.
             key = (token.map[0], token.map[1])
             has_links = any(child.type in ("link_open", "image") for child in token.children)
             blocks[key] = blocks.get(key, False) or has_links
+            if document.tokens[token_index - 1].type in ("th_open", "td_open"):
+                table_rows.add(token.map[0])
 
         for (first, last), has_links in blocks.items():
             skips = [len(document.container_prefix(n)) for n in range(first + 1, last + 1)]
@@ -153,9 +162,20 @@ Contact us at user@example.com for support.
                 for column in document.code_span_positions.get(first + index + 1, ())
                 if column > skips[index]
             }
+            cells = table_cell_ranges(text) if first in table_rows else [(0, len(text))]
+            # Autolinks are as opaque as code spans, and may hold several addresses.
+            for cell in cells:
+                for match in AUTOLINK_PATTERN.finditer(text, *cell):
+                    if match.start() not in code and not self._is_escaped(text, match.start()):
+                        code.update(range(match.start(), match.end()))
             excluded = self._excluded_ranges(text, code, has_links, document.reference_definitions)
 
-            for start, end in self.find_urls(text):
+            urls = [
+                (cell_start + start, cell_start + end)
+                for cell_start, cell_end in cells
+                for start, end in self.find_urls(text[cell_start:cell_end])
+            ]
+            for start, end in urls:
                 if start > 0 and text[start - 1] in "<[":
                     continue
                 if start in code or self._overlaps_ranges(start, end, excluded):
@@ -163,6 +183,14 @@ Contact us at user@example.com for support.
                 index = bisect.bisect_right(line_starts, start) - 1
                 column = start - line_starts[index] + skips[index]
                 yield first + index + 1, column, column + end - start, text[start:end]
+
+    @staticmethod
+    def _is_escaped(text: str, index: int) -> bool:
+        """Return whether an odd number of backslashes precedes the character at index."""
+        start = index
+        while start > 0 and text[start - 1] == "\\":
+            start -= 1
+        return (index - start) % 2 == 1
 
     def _excluded_ranges(
         self, text: str, code: set[int], has_links: bool, labels: Collection[str]
@@ -258,10 +286,13 @@ Contact us at user@example.com for support.
         """Fix bare URLs and emails by wrapping them in angle brackets.
 
         GFM links some addresses that are not valid in angle brackets, such as foo@a-.com.
-        Those are left alone, because the brackets would show up as text.
+        Those are left alone, because the brackets would show up as text. So are addresses
+        after a backslash, which would escape the opening bracket.
         """
         matches_by_line: dict[int, list[tuple[int, int, str]]] = {}
         for line_num, start, end, bare_text in self._find_bare_urls(document):
+            if self._is_escaped(document.lines[line_num - 1], start):
+                continue
             if AUTOLINK_RE.match(bare_text) or EMAIL_RE.match(bare_text):
                 matches_by_line.setdefault(line_num, []).append((start, end, bare_text))
 

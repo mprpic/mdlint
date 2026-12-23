@@ -65,32 +65,35 @@ class MD018(Rule[MD018Config]):
                     continuation.add(line_num)
         return continuation
 
-    def _find_missing_space_lines(self, document: Document) -> list[tuple[int, re.Match[str]]]:
-        """Return list of (line_num, match) for lines missing space after hash."""
+    def _match_missing_space(self, line: str) -> re.Match[str] | None:
+        """Match a line missing space after hash, unless MD020 reports it as a closed heading."""
+        match = self.ATX_MISSING_SPACE_PATTERN.match(line)
+        # Use MD020's own pattern so that each line it does not recognize (e.g. one ending in an
+        # escaped hash) is still reported here.
+        if match and not MD020.CLOSED_ATX_PATTERN.match(line):
+            return match
+        return None
+
+    def _find_missing_space_lines(self, document: Document) -> list[int]:
+        """Return 1-indexed line numbers of lines missing space after hash."""
         ignored_lines = (
             document.code_block_lines
             | document.html_block_lines
+            | document.front_matter_lines
             | self._continuation_lines(document)
         )
 
-        results: list[tuple[int, re.Match[str]]] = []
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in ignored_lines:
-                continue
-
-            match = self.ATX_MISSING_SPACE_PATTERN.match(line)
-            # MD020 reports closed headings; use its pattern so that each line it does not
-            # recognize (e.g. one ending in an escaped hash) is still reported here.
-            if match and not MD020.CLOSED_ATX_PATTERN.match(line):
-                results.append((line_num, match))
-
-        return results
+        return [
+            line_num
+            for line_num, line in enumerate(document.lines, start=1)
+            if line_num not in ignored_lines and self._match_missing_space(line)
+        ]
 
     def check(self, document: Document, config: MD018Config) -> list[Violation]:
         """Check for missing space after hash in atx headings."""
         violations: list[Violation] = []
 
-        for line_num, _ in self._find_missing_space_lines(document):
+        for line_num in self._find_missing_space_lines(document):
             violations.append(
                 Violation(
                     line=line_num,
@@ -111,9 +114,16 @@ class MD018(Rule[MD018Config]):
             return None
 
         lines = document.content.split("\n")
-        for line_num, match in matching_lines:
-            hashes = match.group(1)
-            rest = lines[line_num - 1][match.end(1) :]
-            lines[line_num - 1] = hashes + " " + rest
+        for line_num in matching_lines:
+            index = line_num - 1
+            # The lines right below a reported line are part of its paragraph and not reported.
+            # Once it is a heading, the next one starts a paragraph and needs the same fix.
+            while match := self._match_missing_space(lines[index]):
+                hashes = match.group(1)
+                lines[index] = hashes + " " + lines[index][match.end(1) :]
+                index += 1
+                # More than six hashes never make a heading, so the paragraph goes on.
+                if len(hashes) > 6 or index == len(lines):
+                    break
 
         return "\n".join(lines)

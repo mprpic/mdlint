@@ -27,6 +27,7 @@ from mdlint.rules.md007 import MD007Config
 from mdlint.rules.md013 import MD013Config
 from mdlint.rules.md033 import MD033Config
 from mdlint.rules.md041 import MD041Config
+from mdlint.rules.md044 import MD044Config
 from mdlint.rules.mdl002 import MDL002Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
 from tests.conftest import fixture_path
@@ -100,6 +101,16 @@ class TestFindConfigFile:
 
             assert result is None
 
+    def test_skips_pyproject_that_is_not_utf8(self, tmp_path: Path) -> None:
+        """Another tool's broken pyproject.toml must not hide a config file above it."""
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text("select = ['MD001']\n")
+        subdir = tmp_path / "project"
+        subdir.mkdir()
+        (subdir / "pyproject.toml").write_bytes(b"[tool.other]\nkey = 'caf\xe9'\n")
+
+        assert find_config_file(subdir) == config_file.resolve()
+
     def test_prefers_mdlint_toml_over_pyproject(self) -> None:
         """Prefer .mdlint.toml over pyproject.toml in same directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -156,6 +167,25 @@ class TestParseInlineConfig:
         result = parse_inline_config("[rules.MD003]\nstyle = 'atx'")
 
         assert result["rules"]["MD003"]["style"] == "atx"
+
+    def test_parse_several_dotted_keys(self) -> None:
+        result = parse_inline_config(
+            "MD051.ignore_case=true\nignore=['MD001']\nMD051.ignored_pattern='^zzz'\n"
+            "MD003.style='atx'\n[rules.MD013]\nline_length=100"
+        )
+
+        assert result == {
+            "ignore": ["MD001"],
+            "rules": {
+                "MD051": {"ignore_case": True, "ignored_pattern": "^zzz"},
+                "MD003": {"style": "atx"},
+                "MD013": {"line_length": 100},
+            },
+        }
+
+    def test_surrounding_whitespace_is_ignored(self) -> None:
+        """A shell keeps the carriage return at the end of "$(cat file)"."""
+        assert parse_inline_config("MD003.style='atx'\r") == {"rules": {"MD003": {"style": "atx"}}}
 
     def test_invalid_toml_raises_error(self) -> None:
         """Invalid TOML raises TOMLDecodeError."""
@@ -402,6 +432,15 @@ class TestLoadConfigErrors:
         with pytest.raises(ConfigError, match=f"^{re.escape(str(config_file))}: Invalid TOML: "):
             load_config(config_path=str(config_file))
 
+    def test_config_file_that_is_not_utf8(self, tmp_path: Path) -> None:
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_bytes(b"ignore = []  # caf\xe9\n")
+
+        with pytest.raises(
+            ConfigError, match=f"^{re.escape(str(config_file))}: Invalid TOML: 'utf-8' codec"
+        ):
+            load_config(config_path=str(config_file))
+
     def test_invalid_toml_discovered_file(self, tmp_path: Path, monkeypatch) -> None:
         (tmp_path / ".mdlint.toml").write_text("[rules.MD013\n")
         monkeypatch.chdir(tmp_path)
@@ -475,6 +514,25 @@ class TestLoadConfigErrors:
     def test_unknown_key_in_inline_config(self) -> None:
         with pytest.raises(ConfigError, match=r"^<inline>: selct: Unknown option"):
             load_config(config_path="select = ['MD001']\nselct = ['MD002']")
+
+    @pytest.mark.parametrize(
+        ("config", "message"),
+        [
+            ("MD999.style='atx'", "rules.MD999: Unknown rule"),
+            ("MD013=100", "rules.MD013: Expected a table of options, got 100"),
+            ("select.MD013=true", 'select: Expected a list of strings, got {"MD013": true}'),
+            ("MD013.strict=true\nrules=1", "rules: Expected a table, got 1"),
+            (
+                "MD013.strict=true\n[rules.MD013]\nline_length=100",
+                "rules.MD013: Duplicates MD013",
+            ),
+        ],
+    )
+    def test_misplaced_key_in_inline_config(self, config: str, message: str) -> None:
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(config_path=config)
+
+        assert str(exc_info.value) == f"<inline>: {message}"
 
     @pytest.mark.parametrize("key", ["select", "ignore"])
     def test_unknown_rule_in_rule_list(self, tmp_path: Path, key: str) -> None:
@@ -561,6 +619,13 @@ class TestLoadConfig:
         config = result.rules["MD013"]
         assert isinstance(config, MD013Config)
         assert config.line_length == 100
+
+    def test_inline_config_longer_than_a_file_name(self) -> None:
+        names = [f"Name{i:06}" for i in range(1000)]
+
+        result = load_config(config_path=f"MD044.names={names}")
+
+        assert result.rules["MD044"] == MD044Config(names=names)
 
     def test_inline_configs_merge(self) -> None:
         """Repeated values add up, later ones win per option, and rule names match IDs."""

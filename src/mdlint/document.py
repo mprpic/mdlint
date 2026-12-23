@@ -193,7 +193,7 @@ _ANGLE_DESTINATION_PATTERN = re.compile(
 )
 
 # URL and email autolinks
-_AUTOLINK_PATTERN = re.compile(
+AUTOLINK_PATTERN = re.compile(
     r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>"
     r"|<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
     r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
@@ -214,7 +214,7 @@ def _find_code_spans(text: str) -> list[tuple[int, int]]:
             i += 2
             continue
         if char == "<" and (
-            match := RAW_HTML_PATTERN.match(text, i) or _AUTOLINK_PATTERN.match(text, i)
+            match := RAW_HTML_PATTERN.match(text, i) or AUTOLINK_PATTERN.match(text, i)
         ):
             i = match.end()
             continue
@@ -264,7 +264,7 @@ def _match_code_spans(
     return matched
 
 
-def _table_cell_ranges(row: str) -> list[tuple[int, int]]:
+def table_cell_ranges(row: str) -> list[tuple[int, int]]:
     """Return (start, end) offsets of a table row's cells, split as markdown-it splits them.
 
     Cells end at pipes not preceded by a backslash; the pipes at either end of the row do
@@ -662,12 +662,32 @@ class Document:
         skip = len(self.container_prefix(line_number))
         text = line[skip:]
         # A row can have more cells than the header; the parser drops the extra ones.
-        for (cell_start, cell_end), contents in zip(_table_cell_ranges(text), cells, strict=False):
+        for (cell_start, cell_end), contents in zip(table_cell_ranges(text), cells, strict=False):
             cell = text[cell_start:cell_end]
             offset = skip + cell_start
             for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):
                 columns = range(offset + span_start + 1, offset + span_end + 1)
                 code_columns.setdefault(line_number, set()).update(columns)
+
+    @cached_property
+    def table_cell_offsets(self) -> dict[int, tuple[int, int]]:
+        """Map the token index of each table cell's text to the cell's offsets in its row.
+
+        The cells of a row share the row's line, so a search without these limits can pair a
+        stray backtick in one cell with a code span in the next. Offsets exclude the row's
+        container prefix.
+        """
+        offsets: dict[int, tuple[int, int]] = {}
+        ranges: Iterator[tuple[int, int]] = iter(())
+        for index, token in enumerate(self.tokens):
+            if token.type == "tr_open" and token.map:
+                row = token.map[0]
+                skip = len(self.container_prefix(row + 1))
+                ranges = iter(table_cell_ranges(self.lines[row][skip:]))
+            elif token.type in ("th_open", "td_open"):
+                # The parser adds empty cells to a row that has fewer than the header.
+                offsets[index + 1] = next(ranges, (0, 0))
+        return offsets
 
     def inline_sources(self) -> Iterator[tuple[int, str]]:
         """Yield the 1-indexed first line and the source of each text parsed as inline content.
@@ -686,7 +706,7 @@ class Document:
                 yield start + 1, "\n".join(lines)
             elif start not in seen_rows:  # the cells of a row share its map
                 seen_rows.add(start)
-                for cell_start, cell_end in _table_cell_ranges(lines[0]):
+                for cell_start, cell_end in table_cell_ranges(lines[0]):
                     yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
 
     @cached_property

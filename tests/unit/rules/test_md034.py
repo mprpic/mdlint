@@ -512,6 +512,63 @@ Some text:
             "https://example.com/bare.", "<https://example.com/bare>."
         ).replace("https://example.com/not-a-tag", "<https://example.com/not-a-tag>")
 
+    def test_addresses_in_autolinks(self, rule: MD034, config: MD034Config) -> None:
+        """Addresses anywhere in an autolink are linked; text that only looks like one is not."""
+        content = load_fixture("md034", "autolinks.md")
+        doc = Document(Path("autolinks.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (12, 35, "Bare URL used: d@example.com"),
+            (14, 32, "Bare URL used: f@example.com"),
+            (16, 13, "Bare URL used: https://example.com/bare"),
+        ]
+
+    def test_fix_after_backslash(self, rule: MD034, config: MD034Config) -> None:
+        """An address is not wrapped after a backslash that would escape the bracket."""
+        content = load_fixture("md034", "backslashes.md")
+        doc = Document(Path("backslashes.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3, 3, 5, 7, 9]
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result is not None
+        assert result.splitlines()[2::2] == [
+            r"See \https://example.com/a and <https://example.com/b> now.",
+            r"See \\<https://example.com/c> now.",
+            r"Write to first\_last@example.com now.",
+            r"> - See \\\https://example.com/d now.",
+        ]
+
+    def test_table_cells(self, rule: MD034, config: MD034Config) -> None:
+        """An address or autolink ends with its table cell, but not at an escaped pipe."""
+        content = load_fixture("md034", "table_cells.md")
+        doc = Document(Path("table_cells.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 5, "Bare URL used: https://example.com/h"),
+            (5, 3, "Bare URL used: https://example.com/a"),
+            (6, 3, "Bare URL used: https://example.com/a"),
+            (6, 25, "Bare URL used: https://example.com/b"),
+            (7, 3, r"Bare URL used: https://example.com/a\|b"),
+            (7, 57, "Bare URL used: https://example.com/b"),
+            (8, 25, "Bare URL used: b@example.com"),
+            (13, 16, "Bare URL used: https://example.com/a"),
+            (15, 11, "Bare URL used: https://example.com/a|b"),
+        ]
+
+    def test_fix_table_cells(self, rule: MD034, config: MD034Config) -> None:
+        """Fix keeps the angle brackets inside the cell."""
+        content = load_fixture("md034", "table_cells.md")
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == load_fixture("md034", "table_cells_fixed.md")
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""
