@@ -423,6 +423,25 @@ Some text:
         ]
         assert result.splitlines()[11:] == content.splitlines()[11:]
 
+    def test_fix_leaves_invalid_autolinks(self, rule: MD034, config: MD034Config) -> None:
+        """An address that is no link in angle brackets is reported but not wrapped."""
+        content = load_fixture("md034", "invalid_autolinks.md")
+        doc = Document(Path("invalid_autolinks.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3, 5, 5, 7, 9, 11, 13]
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result is not None
+        assert result.splitlines()[2::2] == [
+            "Write to foo@a-.com for help.",
+            "Write to foo@b.a-.com or <bar@example.com> for help.",
+            f"Write to foo@{'a' * 64}.com for help.",
+            f"Write to <foo@{'a' * 63}.com> for help.",
+            "Write to <mailto:foo@a-.com> for help.",
+            "Write to <-_%+.foo@example.com> for help.",
+        ]
+
     def test_url_in_parentheses(self, rule: MD034, config: MD034Config) -> None:
         """A URL or email in parentheses in plain text is bare; one in a link destination is not."""
         content = load_fixture("md034", "parentheses.md")
