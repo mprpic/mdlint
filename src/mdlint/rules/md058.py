@@ -22,9 +22,9 @@ class MD058(Rule[MD058Config]):
     description = (
         "This rule enforces blank lines around tables. It triggers when "
         "tables are not preceded or followed by a blank line. The first "
-        "table in a document does not require a blank line above, and the "
-        "last table at the end of a document does not require a blank line "
-        "below.\n\n"
+        "table in a document does not require a blank line above, even "
+        "directly below front matter, and the last table at the end of a "
+        "document does not require a blank line below.\n\n"
         "Lines holding only blockquote markers (`>`) or HTML comments count as "
         "blank, as does every line of a comment that spans several lines, so "
         "tables inside blockquotes and tables directly below a directive "
@@ -81,6 +81,7 @@ Some text here.
                     line_above is not None
                     and not is_blank_line(line_above)
                     and table_start_line - 1 not in document.comment_block_lines
+                    and table_start_line - 1 not in document.front_matter_lines
                 ):
                     violations.append(
                         Violation(
@@ -144,6 +145,7 @@ Some text here.
                 if (
                     not is_blank_line(lines[table_start - 1])
                     and table_start not in document.comment_block_lines
+                    and table_start not in document.front_matter_lines
                 ):
                     blank = document.blank_line_between(table_start, table_start + 1)
                     lines.insert(table_start, blank)
