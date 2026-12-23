@@ -187,14 +187,17 @@ class TestMD051:
 
         assert len(violations) == 0
 
-    def test_heading_with_nbsp(self, rule: MD051, config: MD051Config) -> None:
-        """Non-breaking space in heading is treated as a regular space."""
-        content = "# Data\u00a0wrangling\n\n[Link](#data-wrangling)\n"
+    @pytest.mark.parametrize("space", ["\u00a0", "&nbsp;", "\u2003", "\u3000"])
+    def test_heading_with_non_ascii_space(
+        self, rule: MD051, config: MD051Config, space: str
+    ) -> None:
+        """GitHub removes spaces other than U+0020 from the slug, without a dash."""
+        content = f"# Data{space}wrangling x\n\n[a](#datawrangling-x)\n[b](#data-wrangling-x)\n"
         doc = Document(Path("test.md"), content)
 
         violations = rule.check(doc, config)
 
-        assert len(violations) == 0
+        assert [violation.line for violation in violations] == [4]
 
     def test_external_link_ignored(self, rule: MD051, config: MD051Config) -> None:
         """External links (not starting with #) are ignored."""

@@ -347,7 +347,7 @@ Another [bad link](#missing-section) here.
         The algorithm:
         1. Convert to lowercase
         2. Remove punctuation (keep letters, marks, numbers, connector punctuation)
-        3. Convert spaces to dashes
+        3. Convert spaces to dashes (only ASCII ones: others, such as U+00A0, are removed)
         4. URL-encode the result
 
         The text is not trimmed: GitHub keeps the space left next to inline HTML or an
@@ -369,10 +369,8 @@ Another [bad link](#missing-section) here.
             category = unicodedata.category(char)
             if category.startswith(("L", "M", "N")) or category == "Pc":
                 result.append(char)
-            elif char == "-":
+            elif char in "- ":
                 result.append(char)
-            elif char == " " or category == "Zs":
-                result.append(" ")
             # Other characters are removed
 
         text = "".join(result)
