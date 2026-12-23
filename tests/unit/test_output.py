@@ -96,6 +96,25 @@ class TestTerminalRefusedFix:
 class TestTerminalViolations:
     """Tests for the violation lines in terminal output."""
 
+    @pytest.mark.parametrize(
+        "path", ["[slug]/a.md", "b[red].md", "[/x]/a.md", r"docs\[slug]\a.md", ":x:.md"]
+    )
+    def test_paths_are_not_markup(self, path: str) -> None:
+        """Paths and read errors appear as they are, whatever Rich would make of them."""
+        violation = Violation(line=1, column=1, rule_id="MD001", rule_name="test", message="Bad")
+        name = str(Path(path))  # with backslashes on Windows
+        result = LintResult(
+            files=[
+                FileResult(path=Path(path), violations=[violation]),
+                FileResult(path=Path(path), error=f"No such file: '{path}'"),
+            ]
+        )
+
+        lines = _capture_terminal_output(result).splitlines()
+
+        assert f"{name} (1)" in lines
+        assert f"{name}: Error: No such file: '{path}'" in lines
+
     def test_messages_aligned_across_rule_id_lengths(self) -> None:
         """MDLxxx IDs are longer than MDxxx IDs; messages still start in one column."""
         violations = [
