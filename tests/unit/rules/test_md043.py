@@ -181,6 +181,46 @@ class TestMD043:
 
         assert len(violations) == 0
 
+    def test_multiline_setext_headings(self, rule: MD043) -> None:
+        """A setext heading over several lines matches the same text on one line."""
+        config = MD043Config(
+            headings=[
+                "# Doc title",
+                "## indented line",
+                "## trailing space",
+                "## in a quote",
+                "## in a list",
+            ]
+        )
+        content = load_fixture("md043", "multiline_setext.md")
+        doc = Document(Path("multiline_setext.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 0
+
+    def test_multiline_setext_mismatch(self, rule: MD043) -> None:
+        """The message shows a heading over several lines on one line."""
+        config = MD043Config(headings=["# Doc"])
+        content = load_fixture("md043", "multiline_setext.md")
+        doc = Document(Path("multiline_setext.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (1, "Expected: # Doc, Actual: # Doc title")
+        ]
+
+    @pytest.mark.parametrize("fixture", ["hard_break_spaces.md", "hard_break_backslash.md"])
+    def test_multiline_setext_hard_break(self, rule: MD043, fixture: str) -> None:
+        """A hard break shows as two lines, so it does not match the text on one line."""
+        config = MD043Config(headings=["## hard break"])
+        doc = Document(Path(fixture), load_fixture("md043", fixture))
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1]
+
     def test_atx_closed_headings(self, rule: MD043) -> None:
         """ATX-closed headings (with trailing #) are matched correctly."""
         config = MD043Config(headings=["# Document Title", "## Description", "## Examples"])
