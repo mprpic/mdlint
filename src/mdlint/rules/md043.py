@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
+from mdlint.rules.md024 import MD024
 from mdlint.violation import Violation
 
 
@@ -186,11 +187,7 @@ Some examples here.
             if token.type == "heading_open":
                 level = int(token.tag[1])
                 line = token.map[0] + 1 if token.map else 1
-
-                # Get heading text from the inline token that follows heading_open
-                if i + 1 < len(tokens) and tokens[i + 1].type == "inline":
-                    text = tokens[i + 1].content
-                    formatted = f"{'#' * level} {text}"
-                    headings.append((formatted, line))
+                text = MD024.get_heading_text(tokens, i)
+                headings.append((f"{'#' * level} {text}", line))
 
         return headings

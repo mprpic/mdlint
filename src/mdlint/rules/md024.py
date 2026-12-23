@@ -61,7 +61,7 @@ All headings have unique content.
 """
 
     @staticmethod
-    def _get_heading_text(tokens: list, index: int) -> str:
+    def get_heading_text(tokens: list, index: int) -> str:
         """Extract heading text from the inline token following a heading_open.
 
         A setext heading's text can span several lines. Joining them with spaces, without
@@ -86,7 +86,7 @@ All headings have unique content.
         for i, token in enumerate(document.tokens):
             if token.type == "heading_open":
                 line = token.map[0] + 1 if token.map else 1
-                heading_text = self._get_heading_text(document.tokens, i)
+                heading_text = self.get_heading_text(document.tokens, i)
 
                 if heading_text in seen_headings:
                     context = document.get_line(line)
@@ -118,7 +118,7 @@ All headings have unique content.
             if token.type == "heading_open":
                 level = int(token.tag[1])
                 line = token.map[0] + 1 if token.map else 1
-                heading_text = self._get_heading_text(document.tokens, i)
+                heading_text = self.get_heading_text(document.tokens, i)
 
                 # When moving to a shallower level, clear only deeper levels.
                 # The target level retains its tracked headings since those are
