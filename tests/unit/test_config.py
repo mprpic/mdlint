@@ -23,6 +23,7 @@ from mdlint.rules.md007 import MD007Config
 from mdlint.rules.md013 import MD013Config
 from mdlint.rules.md033 import MD033Config
 from mdlint.rules.md041 import MD041Config
+from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
 from tests.conftest import fixture_path
 
 
@@ -306,6 +307,51 @@ class TestRegexOptions:
         config = configs["MD041"]
         assert isinstance(config, MD041Config)
         assert config.front_matter_title == "^name:"
+
+
+class TestTableListOptions:
+    """Options that hold a list of tables are validated like the rule's own options."""
+
+    def test_tables_become_dataclasses(self) -> None:
+        options = {"patterns": [{"pattern": "a"}, {"pattern": "b", "ignore_case": True}]}
+
+        config = build_rule_configs({"rules": {"MDL003": options}})["MDL003"]
+
+        assert isinstance(config, MDL003Config)
+        assert config.patterns == [
+            ForbiddenPattern("a"),
+            ForbiddenPattern("b", ignore_case=True),
+        ]
+
+    @pytest.mark.parametrize(
+        ("patterns", "message"),
+        [
+            ("TODO", ': Expected a list of tables, got "TODO"'),
+            (["TODO"], '[0]: Expected a table of options, got "TODO"'),
+            ([{"pattern": "a"}, {"message": "b"}], "[1]: Missing option pattern"),
+            ([{"pattern": 1}], "[0].pattern: Expected a string, got 1"),
+            (
+                [{"pattern": "a", "ignore-case": True}],
+                "[0].ignore-case: Unknown option (did you mean ignore_case?)",
+            ),
+            (
+                [{"pattern": "("}],
+                "[0].pattern: Invalid regular expression: "
+                "missing ), unterminated subpattern at position 0",
+            ),
+        ],
+    )
+    def test_invalid_tables(self, patterns: object, message: str) -> None:
+        with pytest.raises(ConfigError) as exc_info:
+            build_rule_configs({"rules": {"forbidden-text": {"patterns": patterns}}})
+
+        assert str(exc_info.value) == f"rules.forbidden-text.patterns{message}"
+
+    def test_inline_config(self) -> None:
+        config = load_config("forbidden-text.patterns=[{pattern='a=b'}]").rules["MDL003"]
+
+        assert isinstance(config, MDL003Config)
+        assert config.patterns == [ForbiddenPattern("a=b")]
 
 
 class TestResolveRuleNames:

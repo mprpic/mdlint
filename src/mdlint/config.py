@@ -30,6 +30,13 @@ def _toml_value(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+def _table_class(hint: Any) -> type | None:
+    """The dataclass that describes each table of a list-of-tables option, or None."""
+    if get_origin(hint) is list and dataclasses.is_dataclass(item := get_args(hint)[0]):
+        return item
+    return None
+
+
 def _describe(hint: Any) -> str:
     """Describe a type hint in the words used for config error messages."""
     origin = get_origin(hint)
@@ -38,6 +45,8 @@ def _describe(hint: Any) -> str:
         return "one of " + ", ".join(_toml_value(arg) for arg in args)
     if origin in (Union, types.UnionType):
         return " or ".join(_describe(arg) for arg in args if arg is not type(None))
+    if _table_class(hint):
+        return "a list of tables"
     if origin is list:
         return f"a list of {_TYPE_NAMES.get(args[0], args[0].__name__)}s"
     name = _TYPE_NAMES.get(hint, getattr(hint, "__name__", str(hint)))
@@ -70,27 +79,36 @@ def _type_error(key: str, value: Any, hint: Any) -> ConfigError:
     the list it was probably meant to be.
     """
     message = f"{key}: Expected {_describe(hint)}, got {_toml_value(value)}"
-    accepts_list = any(get_origin(arg) is list for arg in (hint, *get_args(hint)))
+    accepts_list = any(
+        get_origin(arg) is list and not _table_class(arg) for arg in (hint, *get_args(hint))
+    )
     if accepts_list and isinstance(value, str):
         items = [item.strip() for item in value.split(",") if item.strip()]
         message += f"; write it as {key.rsplit('.', 1)[-1]} = {_toml_value(items)}"
     return ConfigError(message)
 
 
-def _build_rule_config(rule_id: str, key: str, options: Any) -> RuleConfig:
-    """Validate one `[rules.<key>]` table against the rule's config dataclass."""
+def _build_table(config_class: type[Any], key: str, options: Any) -> Any:
+    """Validate a table of options, such as `[rules.<key>]`, against its dataclass."""
     if not isinstance(options, dict):
         raise ConfigError(f"{key}: Expected a table of options, got {_toml_value(options)}")
-    config_class = RULE_REGISTRY[rule_id].config_class
     hints = get_type_hints(config_class)
     fields = {f.name: f for f in dataclasses.fields(config_class)}
     field_names = fields.keys()
+    values: dict[str, Any] = {}
     for name, value in options.items():
         if name not in field_names:
             message = f"{key}.{name}: Unknown option"
             if name.replace("-", "_") in field_names:
                 message += f" (did you mean {name.replace('-', '_')}?)"
             raise ConfigError(message)
+        table_class = _table_class(hints[name])
+        if table_class and isinstance(value, list):
+            values[name] = [
+                _build_table(table_class, f"{key}.{name}[{i}]", item)
+                for i, item in enumerate(value)
+            ]
+            continue
         if not _matches(value, hints[name]):
             raise _type_error(f"{key}.{name}", value, hints[name])
         if fields[name].metadata.get("regex"):
@@ -98,7 +116,12 @@ def _build_rule_config(rule_id: str, key: str, options: Any) -> RuleConfig:
                 re.compile(value)
             except re.error as e:
                 raise ConfigError(f"{key}.{name}: Invalid regular expression: {e}") from None
-    return config_class(**options)
+        values[name] = value
+    for name, f in fields.items():
+        required = f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+        if required and name not in values:
+            raise ConfigError(f"{key}: Missing option {name}")
+    return config_class(**values)
 
 
 def resolve_rule_names(names: Iterable[str]) -> list[str]:
@@ -249,8 +272,8 @@ def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
         Mapping of rule ID to RuleConfig.
 
     Raises:
-        ConfigError: If a rule section names no rule, configures a rule twice, or holds an
-            unknown option or a value of the wrong type.
+        ConfigError: If a rule section names no rule, configures a rule twice, holds an
+            unknown option or an invalid value, or lacks a required option.
     """
     rules_data = config_data.get("rules", {})
     if not isinstance(rules_data, dict):
@@ -268,7 +291,8 @@ def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
         if rule_id in configured_keys:
             raise ConfigError(f"rules.{key}: Duplicates rules.{configured_keys[rule_id]}")
         configured_keys[rule_id] = key
-        rule_configs[rule_id] = _build_rule_config(rule_id, f"rules.{key}", options)
+        config_class = RULE_REGISTRY[rule_id].config_class
+        rule_configs[rule_id] = _build_table(config_class, f"rules.{key}", options)
     return rule_configs
 
 
