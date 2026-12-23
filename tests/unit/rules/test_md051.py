@@ -248,6 +248,23 @@ class TestMD051:
             (14, "Link fragment #the-on²-case not found in document"),
         ]
 
+    def test_repeated_empty_slugs(self, rule: MD051, config: MD051Config) -> None:
+        """Headings of only symbols, spaces or images are numbered on GitHub, empty ones are not."""
+        content = load_fixture("md051", "empty_slugs.md")
+        doc = Document(Path("empty_slugs.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (17, "Link fragment #-3 not found in document"),
+        ]
+
+    def test_number_of_repeated_heading_in_use(self, rule: MD051, config: MD051Config) -> None:
+        """Numbering a repeat as "a-1" does not restart the count of a heading named "a 1"."""
+        doc = Document(Path("test.md"), "# a 1\n\n# a\n\n# a\n\n# a 1\n\n[x](#a-1-1)\n")
+
+        assert rule.check(doc, config) == []
+
     def test_external_link_ignored(self, rule: MD051, config: MD051Config) -> None:
         """External links (not starting with #) are ignored."""
         content = """\
