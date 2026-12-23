@@ -522,6 +522,33 @@ Bad link: [test](#missing)
             (25, "Link fragment #in-code not found in document"),
         ]
 
+    def test_html_anchor_case(self, rule: MD051, config: MD051Config) -> None:
+        """Lowercase links to HTML anchors work on GitHub unless the anchor is in a heading."""
+        content = load_fixture("md051", "html_anchor_case.md")
+        doc = Document(Path("html_anchor_case.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (16, "Expected: #In-Heading; Actual: #in-heading"),
+            (17, "Expected: #Name-Attr; Actual: #NAME-ATTR"),
+            (21, "Expected: #In-Html; Actual: #in-html"),
+            (29, "Expected: #Twice; Actual: #TWICE"),
+        ]
+        assert rule.check(doc, MD051Config(ignore_case=True)) == []
+
+        fixed = rule.fix(doc, config)
+
+        assert fixed is not None
+        assert fixed.split("\n")[11:17] == [
+            "[Name](#name-attr), [as written](#Name-Attr)",
+            "[Id](#id-attr), [as written](#Id-Attr)",
+            "[Block](#block-id), [as written](#Block-Id)",
+            "[Heading](#In-Heading)",
+            "[Heading in lowercase](#In-Heading)",
+            "[Other case](#Name-Attr)",
+        ]
+
 
 class TestMD051Fix:
     @pytest.fixture
