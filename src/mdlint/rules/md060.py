@@ -185,9 +185,9 @@ class MD060(Rule[MD060Config]):
                     errors_compact.extend(delim_errs)
                     errors_tight.extend(delim_errs)
 
-                for line_num, line in rows:
+                for index, (line_num, line) in enumerate(rows):
                     compact_errs, tight_errs = self._check_compact_tight_style(
-                        document, line_num, line
+                        document, line_num, line, is_delim=index == 1
                     )
                     errors_compact.extend(compact_errs)
                     errors_tight.extend(tight_errs)
@@ -257,7 +257,7 @@ class MD060(Rule[MD060Config]):
         return violations
 
     def _check_compact_tight_style(
-        self, document: Document, line_num: int, line: str
+        self, document: Document, line_num: int, line: str, is_delim: bool
     ) -> tuple[list[Violation], list[Violation]]:
         """Check line for compact and tight style violations.
 
@@ -265,6 +265,7 @@ class MD060(Rule[MD060Config]):
             document: The document being checked.
             line_num: Line number.
             line: Line content after its container prefix.
+            is_delim: Whether the line is the table's delimiter row.
 
         Returns:
             Tuple of (compact_violations, tight_violations).
@@ -272,6 +273,8 @@ class MD060(Rule[MD060Config]):
         compact_violations: list[Violation] = []
         tight_violations: list[Violation] = []
         offset = len(document.container_prefix(line_num))
+        # The compact style also accepts a delimiter row without padding ("|---|:-:|").
+        unpadded_chars = ("|", "-", ":") if is_delim else ("|",)
 
         # Find pipe positions (skip escaped pipes)
         i = 0
@@ -311,7 +314,7 @@ class MD060(Rule[MD060Config]):
                                 context=document.get_line(line_num),
                             )
                         )
-                    elif left_char not in ("|", "-", ":"):
+                    elif left_char not in unpadded_chars:
                         # Missing space for compact
                         compact_violations.append(
                             Violation(
@@ -362,8 +365,8 @@ class MD060(Rule[MD060Config]):
                                         context=document.get_line(line_num),
                                     )
                                 )
-                        elif right_char not in ("|", "-", ":"):
-                            # Missing space for compact (unless it's a delimiter char)
+                        elif right_char not in unpadded_chars:
+                            # Missing space for compact
                             compact_violations.append(
                                 Violation(
                                     line=line_num,
@@ -481,8 +484,10 @@ class MD060(Rule[MD060Config]):
             errors_compact += delim_errs
             errors_tight += delim_errs
 
-        for line_num, line in rows:
-            compact_errs, tight_errs = self._check_compact_tight_style(document, line_num, line)
+        for index, (line_num, line) in enumerate(rows):
+            compact_errs, tight_errs = self._check_compact_tight_style(
+                document, line_num, line, is_delim=index == 1
+            )
             errors_compact += len(compact_errs)
             errors_tight += len(tight_errs)
 
