@@ -5,7 +5,12 @@ from dataclasses import dataclass
 
 from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 
-from mdlint.document import RAW_HTML_PATTERN, Document, normalize_reference_label
+from mdlint.document import (
+    AUTOLINK_PATTERN,
+    RAW_HTML_PATTERN,
+    Document,
+    normalize_reference_label,
+)
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -153,6 +158,10 @@ Contact us at user@example.com for support.
                 for column in document.code_span_positions.get(first + index + 1, ())
                 if column > skips[index]
             }
+            # Autolinks are as opaque as code spans, and may hold several addresses.
+            for match in AUTOLINK_PATTERN.finditer(text):
+                if match.start() not in code and not self._is_escaped(text, match.start()):
+                    code.update(range(match.start(), match.end()))
             excluded = self._excluded_ranges(text, code, has_links, document.reference_definitions)
 
             for start, end in self.find_urls(text):
@@ -163,6 +172,14 @@ Contact us at user@example.com for support.
                 index = bisect.bisect_right(line_starts, start) - 1
                 column = start - line_starts[index] + skips[index]
                 yield first + index + 1, column, column + end - start, text[start:end]
+
+    @staticmethod
+    def _is_escaped(text: str, index: int) -> bool:
+        """Return whether an odd number of backslashes precedes the character at index."""
+        start = index
+        while start > 0 and text[start - 1] == "\\":
+            start -= 1
+        return (index - start) % 2 == 1
 
     def _excluded_ranges(
         self, text: str, code: set[int], has_links: bool, labels: Collection[str]

@@ -512,6 +512,19 @@ Some text:
             "https://example.com/bare.", "<https://example.com/bare>."
         ).replace("https://example.com/not-a-tag", "<https://example.com/not-a-tag>")
 
+    def test_addresses_in_autolinks(self, rule: MD034, config: MD034Config) -> None:
+        """Addresses anywhere in an autolink are linked; text that only looks like one is not."""
+        content = load_fixture("md034", "autolinks.md")
+        doc = Document(Path("autolinks.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (12, 35, "Bare URL used: d@example.com"),
+            (14, 32, "Bare URL used: f@example.com"),
+            (16, 13, "Bare URL used: https://example.com/bare"),
+        ]
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

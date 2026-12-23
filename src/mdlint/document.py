@@ -193,7 +193,7 @@ _ANGLE_DESTINATION_PATTERN = re.compile(
 )
 
 # URL and email autolinks
-_AUTOLINK_PATTERN = re.compile(
+AUTOLINK_PATTERN = re.compile(
     r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>"
     r"|<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
     r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
@@ -214,7 +214,7 @@ def _find_code_spans(text: str) -> list[tuple[int, int]]:
             i += 2
             continue
         if char == "<" and (
-            match := RAW_HTML_PATTERN.match(text, i) or _AUTOLINK_PATTERN.match(text, i)
+            match := RAW_HTML_PATTERN.match(text, i) or AUTOLINK_PATTERN.match(text, i)
         ):
             i = match.end()
             continue
