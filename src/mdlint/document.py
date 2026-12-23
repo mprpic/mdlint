@@ -61,6 +61,14 @@ def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent
     return True
 
 
+class Link(NamedTuple):
+    """An inline or reference link, located by the brackets around its text."""
+
+    text: str  # as written, without container prefixes
+    opening: tuple[int, int]  # 1-indexed line and 0-indexed column of the "["
+    closing: tuple[int, int]  # the same for the "]"
+
+
 @dataclass
 class _Container:
     """A blockquote or list item, as needed to peel its prefix off each line it spans."""
@@ -680,6 +688,42 @@ class Document:
                 seen_rows.add(start)
                 for cell_start, cell_end in _table_cell_ranges(lines[0]):
                     yield start + 1, " " * cell_start + lines[0][cell_start:cell_end]
+
+    @cached_property
+    def links(self) -> list[Link]:
+        """The inline and reference links, in document order, without autolinks and HTML links."""
+        links: list[Link] = []
+        search_from: dict[int, int] = {}  # the cells of a table row share a line
+        for index, token in enumerate(self.tokens):
+            if token.type != "inline" or not token.children or not token.map:
+                continue
+
+            # The parser drops the backslash of an escaped pipe in a table cell.
+            in_cell = self.tokens[index - 1].type in ("th_open", "td_open")
+            pipe = "\\|" if in_cell else "|"
+            starts: list[int] = []  # of each line in the content
+            columns: list[int] = []  # of each line's first character in the file
+            offset = 0
+            for line_num, part in enumerate(token.content.split("\n"), start=token.map[0] + 1):
+                source = part.strip().replace("|", pipe)
+                # The parser replaces NUL characters.
+                line = (self.get_line(line_num) or "").replace("\0", "\ufffd")
+                columns.append(line.find(source, search_from.get(line_num, 0)))
+                search_from[line_num] = columns[-1] + len(source)
+                starts.append(offset)
+                offset += len(part) + 1
+
+            for child in token.children:
+                if "text_brackets" not in child.meta:
+                    continue
+                positions: list[tuple[int, int]] = []
+                for bracket in child.meta["text_brackets"]:
+                    row = bisect.bisect_right(starts, bracket) - 1
+                    before = token.content[starts[row] : bracket].lstrip().replace("|", pipe)
+                    positions.append((token.map[0] + 1 + row, columns[row] + len(before)))
+                start, end = child.meta["text_brackets"]
+                links.append(Link(token.content[start + 1 : end], *positions))
+        return links
 
     def html_block_sources(self) -> Iterator[tuple[int, str]]:
         """Yield the 1-indexed first line and the source of each HTML block.

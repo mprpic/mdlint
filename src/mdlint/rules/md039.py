@@ -72,38 +72,11 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
 
     def _find_spaced_links(self, document: Document) -> Iterator[_SpacedLink]:
         """Find links with leading/trailing spaces in link text."""
-        search_from: dict[int, int] = {}  # the cells of a table row share a line
-        for index, token in enumerate(document.tokens):
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            # The parser drops the backslash of an escaped pipe in a table cell.
-            in_cell = document.tokens[index - 1].type in ("th_open", "td_open")
-            pipe = "\\|" if in_cell else "|"
-            columns: list[int] = []
-            for line_num, part in enumerate(token.content.split("\n"), start=token.map[0] + 1):
-                source = part.strip().replace("|", pipe)
-                # The parser replaces NUL characters.
-                line = (document.get_line(line_num) or "").replace("\0", "\ufffd")
-                columns.append(line.find(source, search_from.get(line_num, 0)))
-                search_from[line_num] = columns[-1] + len(source)
-
-            for child in token.children:
-                if "text_brackets" not in child.meta:
-                    continue
-                start, end = child.meta["text_brackets"]
-                text = token.content[start + 1 : end]
-                leading = len(text) - len(text.lstrip(" \t"))
-                trailing = self.TRAILING_PATTERN.search(text)
-                if not leading and not trailing:
-                    continue
-
-                positions: list[tuple[int, int]] = []
-                for offset in (start, end):
-                    *above, before = token.content[:offset].split("\n")
-                    column = columns[len(above)] + len(before.lstrip().replace("|", pipe))
-                    positions.append((token.map[0] + 1 + len(above), column))
-                yield _SpacedLink(text, *positions, leading, len(trailing[0]) if trailing else 0)
+        for link in document.links:
+            leading = len(link.text) - len(link.text.lstrip(" \t"))
+            trailing = self.TRAILING_PATTERN.search(link.text)
+            if leading or trailing:
+                yield _SpacedLink(*link, leading, len(trailing[0]) if trailing else 0)
 
     def check(self, document: Document, config: MD039Config) -> list[Violation]:
         """Check for spaces inside link text."""
