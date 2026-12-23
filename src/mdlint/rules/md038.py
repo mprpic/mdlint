@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 from mdlint.document import Document
@@ -9,6 +10,11 @@ _SPACES = (
     " \t\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u202f\u205f\u3000"
 )
+
+# Code that starts and ends with a space or line break, one of which the parser strips from
+# each side. All spaces after the first line break count as its padding: without them, the text
+# behind them could start a heading or list. The possessive "*+" avoids slow backtracking.
+_PADDED_CODE = re.compile(rf"( |\n[{_SPACES}]*+)(.*?)( |\n[ \t]*)", re.DOTALL)
 
 
 @dataclass
@@ -100,17 +106,9 @@ This has `  spaces on both sides  ` in code.
                 if not raw_content.strip():
                     continue
 
-                # Per CommonMark spec §6.1: if content both begins AND ends with
-                # a space character, one space is stripped from each side by the
-                # parser. Emulate this to check the effective rendered content.
-                if raw_content.startswith(" ") and raw_content.endswith(" "):
-                    effective = raw_content[1:-1]
-                    padding_offset = 1
-                else:
-                    effective = raw_content
-                    padding_offset = 0
-
-                has_leading, has_trailing = _extra_spaces(effective, bool(padding_offset))
+                padding, effective, _ = _split_padding(raw_content)
+                padding_offset = len(padding)
+                has_leading, has_trailing = _extra_spaces(effective, bool(padding))
 
                 if has_leading:
                     char_offset = content_start + padding_offset
@@ -192,13 +190,8 @@ This has `  spaces on both sides  ` in code.
                 if not raw_content.strip():
                     continue
 
-                if raw_content.startswith(" ") and raw_content.endswith(" "):
-                    effective = raw_content[1:-1]
-                    had_padding = True
-                else:
-                    effective = raw_content
-                    had_padding = False
-
+                lead, effective, trail = _split_padding(raw_content)
+                had_padding = bool(lead)
                 has_leading, has_trailing = _extra_spaces(effective, had_padding)
 
                 if not has_leading and not has_trailing:
@@ -206,13 +199,11 @@ This has `  spaces on both sides  ` in code.
 
                 # Line endings stay so that each line keeps its container prefix.
                 stripped = effective.strip(_SPACES)
-                if had_padding:
-                    new_span = f"{markup} {stripped} {markup}"
-                else:
+                if not had_padding:
                     # A backtick touching the delimiter would become part of it.
                     lead = " " if stripped.startswith("`") else ""
                     trail = " " if stripped.endswith("`") else ""
-                    new_span = f"{markup}{lead}{stripped}{trail}{markup}"
+                new_span = f"{markup}{lead}{stripped}{trail}{markup}"
 
                 if mlen >= 3 and stripped.endswith("\n"):
                     continue  # at the start of a line, the delimiter would open a code block
@@ -236,6 +227,17 @@ This has `  spaces on both sides  ` in code.
         if not changed:
             return None
         return "\n".join(lines)
+
+
+def _split_padding(content: str) -> tuple[str, str, str]:
+    """Split a code span's source into its leading padding, its code and its trailing padding.
+
+    Per CommonMark spec §6.1, line breaks count as spaces, and one space is stripped from each
+    side if the content both begins and ends with one. Otherwise there is no padding.
+    """
+    if match := _PADDED_CODE.fullmatch(content):
+        return match[1], match[2], match[3]
+    return "", content, ""
 
 
 def _extra_spaces(content: str, padded: bool) -> tuple[bool, bool]:
