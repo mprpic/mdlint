@@ -53,7 +53,8 @@ class MD051(Rule[MD051Config]):
         "This rule checks that link fragments (internal links starting with `#`) "
         "reference valid anchors in the document. Valid anchors include headings "
         "(converted to fragments using when Markdown is displayed on GitHub), HTML elements with "
-        "`id` attributes, and `<a>` elements with `name` attributes. A heading with a "
+        "`id` attributes, and `<a>` elements with `name` attributes. Outside headings, the "
+        "lowercase form is valid too, because GitHub lowercases such anchors. A heading with a "
         "`{#anchor}` suffix can be linked as `#anchor`, by its slug without the suffix, "
         "or by the slug GitHub generates when it shows the suffix as text."
     )
@@ -104,6 +105,8 @@ Another [bad link](#missing-section) here.
     HTML_TAG_PATTERN = re.compile(
         r"""<\s*([a-zA-Z][a-zA-Z0-9]*)\s*((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
     )
+
+    HEADING_TAG_PATTERN = re.compile(r"h[1-6]")
 
     # Pattern to match custom anchor syntax {#anchor-name} in headings
     CUSTOM_ANCHOR_PATTERN = re.compile(r"\{(#[a-z\d]+(?:[-_]+[a-z\d]+)*)\}")
@@ -324,29 +327,45 @@ Another [bad link](#missing-section) here.
                                 fragments[anchor] = 1
 
         # Collect fragments from HTML anchors. Tags in code spans and escaped ones are text.
-        html = [token.content for token in tokens if token.type == "html_block"]
-        html.extend(
-            element.token.content
-            for text in document.inline_texts
-            for element in text.elements
-            if element.token.type == "html_inline"
-        )
-        for content in html:
+        heading_lines = {
+            line_num
+            for token in tokens
+            if token.type == "heading_open" and token.map
+            for line_num in range(token.map[0] + 1, token.map[1] + 1)
+        }
+        html = [(token.content, False) for token in tokens if token.type == "html_block"]
+        for text in document.inline_texts:
+            tags = [e.token.content for e in text.elements if e.token.type == "html_inline"]
+            html.append(("".join(tags), text.position(0)[0] in heading_lines))
+        anchors: list[str] = []
+        lowercase: list[str] = []
+        for content, in_heading in html:
+            heading_end = len(content) if in_heading else 0
             for tag_match in self.HTML_TAG_PATTERN.finditer(content):
                 tag_name = tag_match.group(1).lower()
                 attrs = tag_match.group(2)
+                found = []
 
                 # Check for id attribute on any tag
                 id_match = self.HTML_ID_PATTERN.search(attrs)
                 if id_match:
-                    fragments[f"#{id_match.group(id_match.lastindex or 0)}"] = 0
+                    found.append(f"#{id_match.group(id_match.lastindex or 0)}")
 
                 # Check for name attribute on <a> tags
                 if tag_name == "a":
                     name_match = self.HTML_NAME_PATTERN.search(attrs)
                     if name_match:
-                        fragments[f"#{name_match.group(name_match.lastindex or 0)}"] = 0
+                        found.append(f"#{name_match.group(name_match.lastindex or 0)}")
 
+                # GitHub lowercases anchors, except those inside a heading
+                anchors.extend(found)
+                if tag_match.start() >= heading_end:
+                    lowercase.extend(anchor.lower() for anchor in found)
+                if self.HEADING_TAG_PATTERN.fullmatch(tag_name):
+                    heading_end = content.lower().find(f"</{tag_name}", tag_match.end())
+
+        # The form as written comes last, because a link in another case gets the last one
+        fragments.update(dict.fromkeys(lowercase + anchors, 0))
         return fragments
 
     @staticmethod
