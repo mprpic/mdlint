@@ -189,3 +189,14 @@ class TestMD023:
         assert result == "Setext Heading\n================\n"
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    @pytest.mark.parametrize("text", ["\u00a0Heading", "\u3000Heading", "\u00a0"])
+    def test_fix_keeps_unicode_space(self, rule: MD023, config: MD023Config, text: str) -> None:
+        """A Unicode space after the indentation is heading text, even when it is the only text."""
+        doc = Document(Path("test.md"), f"   {text}\n===\n")
+        assert [v.line for v in rule.check(doc, config)] == [1]
+        result = rule.fix(doc, config)
+        assert result == f"{text}\n===\n"
+        fixed_doc = Document(Path("test.md"), result)
+        assert rule.check(fixed_doc, config) == []
+        assert rule.fix(fixed_doc, config) is None
