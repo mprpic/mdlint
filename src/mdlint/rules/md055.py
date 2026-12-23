@@ -153,7 +153,6 @@ Another table with the same style:
             return None
 
         lines = document.content.split("\n")
-        changed = False
         # markdown-it tries a table before a list item, so the first row of a table that opens
         # a list item would, without its leading pipe, turn the list marker into a cell of a
         # table outside the list.
@@ -163,35 +162,48 @@ Another table with the same style:
             if item.type == "list_item_open" and table.type == "table_open" and table.map
         }
 
+        # Line number -> container prefix, row before and row after the fix
+        rows: dict[int, tuple[str, str, str]] = {}
         for line_num in table_rows:
             line = lines[line_num - 1]
             has_leading, has_trailing = self._check_pipe_style(document, line_num)
-
-            if has_leading == expected_leading and has_trailing == expected_trailing:
-                continue
-
-            prefix = document.container_prefix(line_num)
-            content = line[len(prefix) :]
+            # Indentation can place the row in a list item, so it stays in the prefix.
+            content = line[len(document.container_prefix(line_num)) :].lstrip()
+            prefix = line[: len(line) - len(content)]
+            original = content
 
             if not has_leading and expected_leading:
-                content = "| " + content.lstrip()
+                content = "| " + content
             elif has_leading and not expected_leading and line_num not in list_item_starts:
-                content = content.lstrip()
-                if content.startswith("|"):
-                    content = content[1:].lstrip() if len(content) > 1 else ""
+                # The pipe before an empty cell stays: the next pipe would take its place and
+                # the row would lose the cell. The same goes for the pipe after one below. An
+                # escaped pipe there is text.
+                stripped = content[1:].lstrip()
+                if not stripped.startswith("|"):
+                    content = stripped
 
             if not has_trailing and expected_trailing:
                 content = content.rstrip() + " |"
             elif has_trailing and not expected_trailing:
-                content = content.rstrip()
-                if content.endswith("|"):
-                    content = content[:-1].rstrip()
+                stripped = content.rstrip()[:-1].rstrip()
+                if not (stripped.endswith("|") or content.rstrip().endswith("\\|")):
+                    content = stripped
 
-            if prefix + content != line:
-                lines[line_num - 1] = prefix + content
-                changed = True
+            rows[line_num] = (prefix, original, content)
 
-        return "\n".join(lines) if changed else None
+        # Without its outer pipes a row can turn into another block ("- | -" is a list item) and
+        # a one-column table into a paragraph. Leaving such a table alone keeps the fix engine
+        # from discarding the fixes in the rest of the file.
+        for token in document.tokens:
+            if token.type != "table_open" or not token.map:
+                continue
+            start, end = token.map
+            prefixes, before, after = zip(*(rows[n + 1] for n in range(start, end)), strict=True)
+            if Document.render_html("\n".join(before)) == Document.render_html("\n".join(after)):
+                lines[start:end] = map(str.__add__, prefixes, after)
+
+        fixed = "\n".join(lines)
+        return fixed if fixed != document.content else None
 
     def _resolve_expected_style(
         self,

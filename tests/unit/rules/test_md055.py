@@ -1,3 +1,4 @@
+import itertools
 from pathlib import Path
 
 import pytest
@@ -311,6 +312,54 @@ Cell 3    | Cell 4
         assert [(v.line, v.message) for v in violations] == [
             (line, "Unexpected leading pipe") for line in remaining
         ]
+
+    @pytest.mark.parametrize(
+        ("style", "remaining"),
+        [
+            (
+                "no_leading_or_trailing",
+                [
+                    *itertools.product((5, 6, 7, 11, 12, 13), ("leading", "trailing")),
+                    (21, "leading"),
+                    (22, "trailing"),
+                ],
+            ),
+            ("leading_only", [(22, "trailing")]),
+            ("trailing_only", [(5, "leading"), (6, "leading"), (7, "leading"), (21, "leading")]),
+        ],
+    )
+    def test_fix_strip_breaks_table(
+        self, rule: MD055, style: MD055Config.PipeStyle, remaining: list[tuple[int, str]]
+    ) -> None:
+        """Pipes a table needs stay and are reported, and other tables are still fixed."""
+        config = MD055Config(style=style)
+        content = load_fixture("md055", "strip_breaks_table.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result is not None
+        assert Document.render_html(result) == Document.render_html(content)
+        fixed_doc = Document(Path("test.md"), result)
+        assert [(v.line, v.message) for v in rule.check(fixed_doc, config)] == [
+            (line, f"Unexpected {end} pipe") for line, end in remaining
+        ]
+        # A second pass must not strip what the first one kept
+        assert rule.fix(fixed_doc, config) is None
+
+    @pytest.mark.parametrize("style", ["leading_and_trailing", "no_leading_or_trailing"])
+    def test_fix_indented_rows(self, rule: MD055, style: MD055Config.PipeStyle) -> None:
+        """The indentation that puts a table in a list item is kept."""
+        config = MD055Config(style=style)
+        content = load_fixture("md055", "indented_rows.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result is not None
+        assert Document.render_html(result) == Document.render_html(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_keeps_escaped_pipe(self, rule: MD055) -> None:
+        """An escaped pipe at the end of a row is text, not an outer pipe."""
+        config = MD055Config(style="no_leading_or_trailing")
+        doc = Document(Path("test.md"), "| A | B |\n| --- | --- |\n| a | b \\|\n")
+
+        assert rule.fix(doc, config) == "A | B\n--- | ---\na | b \\|\n"
 
     def test_row_without_pipes(self, rule: MD055, config: MD055Config) -> None:
         """Text right after a table is a row and is checked like any other."""
