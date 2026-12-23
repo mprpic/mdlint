@@ -289,7 +289,8 @@ Another [bad link](#missing-section) here.
                 # The inline token immediately follows heading_open
                 if i + 1 < len(tokens) and tokens[i + 1].type == "inline":
                     heading_text = self._extract_heading_text(tokens[i + 1])
-                    if heading_text:
+                    # GitHub numbers repeats of an empty slug too, but not headings without content
+                    if tokens[i + 1].content:
                         slugs = [self._heading_to_fragment(heading_text)]
                         if self.CUSTOM_ANCHOR_PATTERN.search(heading_text):
                             # GitHub renders {#anchor} literally and slugs it with the rest
@@ -297,11 +298,9 @@ Another [bad link](#missing-section) here.
                             stripped = self.CUSTOM_ANCHOR_PATTERN.sub("", heading_text).strip()
                             slugs.append(self._heading_to_fragment(stripped))
                         for fragment in slugs:
-                            if fragment == "#":
-                                continue
                             count = fragments.get(fragment, 0)
                             if count:
-                                fragments[f"{fragment}-{count}"] = 0
+                                fragments.setdefault(f"{fragment}-{count}", 0)
                             fragments[fragment] = count + 1
 
                         # Check for custom anchor syntax
