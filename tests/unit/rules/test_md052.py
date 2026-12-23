@@ -308,6 +308,24 @@ Use `[undefined][ref]` syntax for links.
 
         assert rule.check(doc, config) == []
 
+    def test_inline_link_after_empty_brackets(self, rule: MD052) -> None:
+        """An inline link is no label for the empty brackets before it, but may be one for text."""
+        content = load_fixture("md052", "empty_brackets.md")
+        doc = Document(Path("empty_brackets.md"), content)
+        expected = [
+            (13, 7, '"undefined"'),
+            (13, 24, '"no-image"'),
+            (13, 41, '"spaced"'),
+            (15, 1, '"label"'),
+            (15, 40, '"image"'),
+            (17, 1, '"nested"'),
+        ]
+
+        for shortcut_syntax in (False, True):
+            violations = rule.check(doc, MD052Config(shortcut_syntax=shortcut_syntax))
+
+            assert [(v.line, v.column, v.message.split(": ")[1]) for v in violations] == expected
+
     def test_shortcut_forms(self, rule: MD052) -> None:
         """Shortcut checking reports each reference once and skips other uses of brackets."""
         content = load_fixture("md052", "shortcut_forms.md")
