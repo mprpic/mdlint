@@ -517,6 +517,59 @@ class TestMD029Fix:
         assert result is not None
         assert result.endswith(" 1. Item\n 1. Item\n 1. Item\n 1. Item\n")
 
+    @pytest.mark.parametrize(
+        ("style", "expected"),
+        [
+            ("one", "01. A\n01.  B\n01. C\n\nText\n\n 8. A\n 1.  B\n 1. C\n"),
+            ("ordered", "01. A\n02.  B\n03. C\n\nText\n\n 8. A\n 9.  B\n10. C\n"),
+            ("zero", "01. A\n00.  B\n00. C\n\nText\n\n 8. A\n 0.  B\n 0. C\n"),
+        ],
+    )
+    def test_fix_keeps_padding_when_marker_spacing_varies(
+        self, rule: MD029, style: MD029Config.OlPrefix, expected: str
+    ) -> None:
+        """Numbers that end at the same column are aligned whatever follows the marker."""
+        content = load_fixture("md029", "padded_varied_spacing.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, MD029Config(style=style))
+
+        assert result is not None
+        assert result.endswith(expected)
+
+    def test_fix_wider_number_takes_up_padding(self, rule: MD029) -> None:
+        """A number that gets a digit uses the space before it, except in a nested list."""
+        content = load_fixture("md029", "padded_growth.md")
+        doc = Document(Path("test.md"), content)
+
+        assert rule.fix(doc, MD029Config()) == (
+            content.replace("\n 9. Ten", "\n10. Ten")
+            .replace("\n  99. C", "\n 100. C")
+            .replace("\n   9. Ten", "\n   10. Ten")
+        )
+
+    @pytest.mark.parametrize(
+        ("style", "content", "expected"),
+        [
+            # Aligned on the left: a longer number stays where it starts
+            ("ordered", " 9. A\n 10. B\n 9. C\n", " 9. A\n 10. B\n 11. C\n"),
+            # No space to use up
+            ("ordered", "9. A\n9. B\n", "9. A\n10. B\n"),
+            # Padding "1" to the width of "10001" would make it indented code
+            ("one", "10000. A\n10001.  B\n", "10000. A\n1.  B\n"),
+            # Nested, so the numbers' alignment is not looked at
+            ("one", "- A\n\n  10. B\n  11.  C\n", "- A\n\n  10. B\n  1.  C\n"),
+            # The contents are aligned, but not the numbers
+            ("one", "9.  A\n10. B\n", "9.  A\n 1. B\n"),
+        ],
+    )
+    def test_fix_alignment_limits(
+        self, rule: MD029, style: MD029Config.OlPrefix, content: str, expected: str
+    ) -> None:
+        doc = Document(Path("test.md"), content)
+
+        assert rule.fix(doc, MD029Config(style=style)) == expected
+
     def test_fix_blockquoted_lists(self, rule: MD029) -> None:
         """Fix renumbers items inside blockquotes and keeps the quote markers."""
         config = MD029Config()

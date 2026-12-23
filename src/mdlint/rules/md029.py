@@ -17,6 +17,7 @@ class _ListItem(NamedTuple):
     digits: str
     start: int  # offset of the digits in the line
     content_column: int
+    top_level: bool  # in a nested list, spaces before the digits may be what nests it
 
 
 @dataclass
@@ -178,7 +179,7 @@ class MD029(Rule[MD029Config]):
                 if item is not None and list_stack:
                     list_stack[-1].append(item)
 
-        replacements: list[tuple[_ListItem, str]] = []
+        replacements: list[tuple[int, int, int, str]] = []  # line, start, end, new digits
 
         for items in lists:
             if not items:
@@ -189,19 +190,20 @@ class MD029(Rule[MD029Config]):
             # The first number sets where the rendered list starts, so it is never changed.
             for item, expected in zip(items[1:], expected_numbers[1:], strict=True):
                 if item.number != expected:
-                    replacements.append((item, self._render_digits(item, expected, padding)))
+                    new_digits = self._render_digits(item, expected, padding)
+                    start, end = item.start, item.start + len(item.digits)
+                    if self._numbers_aligned(items):  # a longer number uses up its padding
+                        start = max(0, min(start, end - len(new_digits)))
+                    replacements.append((item.line, start, end, new_digits))
 
         if not replacements:
             return None
 
         lines = document.content.split("\n")
         # Right to left, so a renumbered parent cannot move a child's digits on the same line.
-        for item, new_digits in sorted(
-            replacements, key=lambda r: (r[0].line, r[0].start), reverse=True
-        ):
-            line = lines[item.line - 1]
-            end = item.start + len(item.digits)
-            lines[item.line - 1] = line[: item.start] + new_digits + line[end:]
+        for line_num, start, end, new_digits in sorted(replacements, reverse=True):
+            line = lines[line_num - 1]
+            lines[line_num - 1] = line[:start] + new_digits + line[end:]
 
         return "\n".join(lines)
 
@@ -226,7 +228,19 @@ class MD029(Rule[MD029Config]):
         match = find_list_marker(line_content, token, outer_items)
         if match is None:
             return None
-        return _ListItem(int(token.info), line, token.info, match.start("marker"), match.end() + 1)
+        return _ListItem(
+            number=int(token.info),
+            line=line,
+            digits=token.info,
+            start=match.start("marker"),
+            content_column=match.end() + 1,
+            top_level=token.level == 1,
+        )
+
+    @staticmethod
+    def _numbers_aligned(items: list[_ListItem]) -> bool:
+        """Whether the numbers of a top-level list all end at the same column."""
+        return items[0].top_level and len({item.start + len(item.digits) for item in items}) == 1
 
     @staticmethod
     def _alignment_padding(items: list[_ListItem]) -> str | None:
@@ -235,7 +249,9 @@ class MD029(Rule[MD029Config]):
         A list whose items all start their content at the same column is being
         kept aligned deliberately, either by zero-padding (`08.`) or by
         space-padding (` 8.`). Renumbering such a list has to keep the prefixes
-        the same width, or the alignment is lost.
+        the same width, or the alignment is lost. The same goes for a top-level
+        list whose numbers all end at the same column, unless a padded number
+        could be indented by more than three spaces, which makes it code.
 
         Args:
             items: The items of a single ordered list.
@@ -243,7 +259,10 @@ class MD029(Rule[MD029Config]):
         Returns:
             "0" or " " if the list is aligned, None otherwise.
         """
-        if len({item.content_column for item in items}) != 1:
+        numbers_aligned = (
+            MD029._numbers_aligned(items) and items[0].start + len(items[0].digits) <= 4
+        )
+        if not numbers_aligned and len({item.content_column for item in items}) != 1:
             return None
         return "0" if items[0].digits.startswith("0") else " "
 
