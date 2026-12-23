@@ -5,7 +5,7 @@ from markdown_it.token import Token
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
-from mdlint.rules.md030 import find_list_marker
+from mdlint.rules.md030 import MD030, find_list_marker
 from mdlint.violation import Violation
 
 
@@ -14,6 +14,7 @@ class _ListItem(NamedTuple):
 
     number: int
     line: int
+    end_line: int  # last line of the item
     digits: str
     start: int  # offset of the digits in the line
     content_column: int
@@ -180,6 +181,7 @@ class MD029(Rule[MD029Config]):
                     list_stack[-1].append(item)
 
         replacements: list[tuple[int, int, int, str]] = []  # line, start, end, new digits
+        moves: list[tuple[_ListItem, int]] = []  # item, columns its content moves by
 
         for items in lists:
             if not items:
@@ -195,6 +197,7 @@ class MD029(Rule[MD029Config]):
                     if self._numbers_aligned(items):  # a longer number uses up its padding
                         start = max(0, min(start, end - len(new_digits)))
                     replacements.append((item.line, start, end, new_digits))
+                    moves.append((item, start + len(new_digits) - end))
 
         if not replacements:
             return None
@@ -205,7 +208,29 @@ class MD029(Rule[MD029Config]):
             line = lines[line_num - 1]
             lines[line_num - 1] = line[:start] + new_digits + line[end:]
 
-        return "\n".join(lines)
+        fixed = "\n".join(lines)
+        rendered = Document.render_html(document.content)
+        if Document.render_html(fixed) == rendered:
+            return fixed
+        # A number of another width moves the item's content, so its other lines have to follow.
+        # Lines that a wider number leaves in the item should stay, but indented code may not.
+        needed = []
+        for item, delta in moves:
+            content = item.content_column - 1
+            for line in document.lines[item.line : item.end_line]:
+                lost = line[content : content + delta].strip()
+                if lost and not line[:content].strip(" >"):
+                    needed.append((item, delta))
+                    break
+        for candidates in (needed, moves):
+            moved = lines.copy()
+            for item, delta in candidates:
+                quotes = document.lines[item.line - 1][: item.start].count(">")
+                for index in range(item.line, item.end_line):
+                    moved[index] = MD030.shift_continuation(moved[index], quotes, delta)
+            if Document.render_html("\n".join(moved)) == rendered:
+                return "\n".join(moved)
+        return fixed
 
     @staticmethod
     def _parse_item(
@@ -231,6 +256,7 @@ class MD029(Rule[MD029Config]):
         return _ListItem(
             number=int(token.info),
             line=line,
+            end_line=token.map[1] if token.map else line,
             digits=token.info,
             start=match.start("marker"),
             content_column=match.end() + 1,
