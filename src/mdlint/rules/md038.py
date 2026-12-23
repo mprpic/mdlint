@@ -4,6 +4,12 @@ from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
+# Tab and every Unicode space separator, but no line endings.
+_SPACES = (
+    " \t\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u202f\u205f\u3000"
+)
+
 
 @dataclass
 class MD038Config(RuleConfig):
@@ -24,7 +30,8 @@ class MD038(Rule[MD038Config]):
         "instead of `` `some code` ``. Per the CommonMark specification, symmetric "
         "single-space padding (e.g., `` ` code ` ``) is valid because the parser "
         "strips one space from each side, so it is not flagged by this rule. Neither is "
-        "a single space that separates a backtick in the code from the delimiter."
+        "a single space that separates a backtick in the code from the delimiter. "
+        "Tabs and Unicode spaces such as the non-breaking space count as spaces too."
     )
 
     rationale = (
@@ -202,7 +209,7 @@ This has `  spaces on both sides  ` in code.
                     continue
 
                 # Line endings stay so that each line keeps its container prefix.
-                stripped = effective.strip(" \t")
+                stripped = effective.strip(_SPACES)
                 if had_padding:
                     new_span = f"{markup} {stripped} {markup}"
                 else:
@@ -242,8 +249,8 @@ def _extra_spaces(content: str, padded: bool) -> tuple[bool, bool]:
     Without padding on both sides, a single space next to a backtick is what separates it
     from the delimiter, so that space is necessary.
     """
-    leading = content.startswith((" ", "\t")) and (padded or not content.startswith(" `"))
-    trailing = content.endswith((" ", "\t")) and (padded or not content.endswith("` "))
+    leading = content[0] in _SPACES and (padded or not content.startswith(" `"))
+    trailing = content[-1] in _SPACES and (padded or not content.endswith("` "))
     return leading, trailing
 
 

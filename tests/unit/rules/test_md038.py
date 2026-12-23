@@ -402,3 +402,25 @@ class TestMD038:
 
         assert len(rule.check(doc, config)) == 1
         assert rule.fix(doc, config) is None
+
+    def test_unicode_spaces(self, rule: MD038, config: MD038Config) -> None:
+        """Unicode spaces at the edges of code are reported and removed like ASCII ones."""
+        content = load_fixture("md038", "unicode_spaces.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+        result = rule.fix(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 6, "Code span has leading space(s)"),
+            (3, 20, "Code span has trailing space(s)"),
+            (5, 15, "Code span has leading space(s)"),
+            (7, 11, "Code span has leading space(s)"),
+        ]
+        assert result is not None
+        assert result.splitlines()[2::2] == [
+            "Run `$ ls` or `pwd` now.",
+            "Ideographic: `x`.",
+            "Padded: ` y `.",
+            "Inside or alone: `a\u00a0b` and `\u00a0`.",
+        ]
