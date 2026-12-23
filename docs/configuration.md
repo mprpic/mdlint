@@ -71,6 +71,7 @@ config source, rule and option when it finds:
 - a value of the wrong type, such as a string where a list is expected (`allowed_elements = ["br", "img"]`, not
   `allowed_elements = "br, img"`)
 - a value that is not one of the option's allowed choices (each rule's page lists them)
+- an invalid regular expression in an option that takes one
 
 ## Rule selection
 
