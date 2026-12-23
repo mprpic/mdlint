@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
-from mdit_py_plugins.front_matter import front_matter_plugin
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
 
@@ -16,6 +16,8 @@ _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
 _CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# Opening line of front matter -> lines that close it. YAML also ends a document with "...".
+_FRONT_MATTER_DELIMITERS = {"---": ("---", "..."), "+++": ("+++",)}
 
 
 def is_blank_line(line: str) -> bool:
@@ -27,6 +29,34 @@ def is_blank_line(line: str) -> bool:
     need a blank line, which detaches it from the block it targets.
     """
     return _BLANK_LINE_PATTERN.fullmatch(line) is not None
+
+
+def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """Parse YAML (``---``) or TOML (``+++``) front matter at the start of a file.
+
+    Replaces the mdit-py-plugins rule, which knows no TOML and also opens front matter on lines
+    such as ``----`` or ``---x``, hiding ordinary Markdown from every rule.
+    """
+    if start_line != 0:
+        return False
+
+    # Whole lines, so a marker inside a container (such as "- ---") is not a delimiter.
+    lines = [line.rstrip(" \t") for line in state.src.split("\n")]
+    closing = _FRONT_MATTER_DELIMITERS.get(lines[0])
+    if closing is None:
+        return False
+    end = next((i for i, line in enumerate(lines[1:], start=1) if line in closing), None)
+    if end is None:
+        return False
+
+    token = state.push("front_matter", "", 0)
+    token.hidden = True
+    token.markup = lines[0]
+    token.content = state.src[state.bMarks[1] : state.eMarks[end - 1]]
+    token.block = True
+    token.map = [0, end + 1]
+    state.line = end + 1
+    return True
 
 
 @dataclass
@@ -275,7 +305,8 @@ class Document:
     @classmethod
     def _get_parser(cls) -> MarkdownIt:
         if cls._parser is None:
-            cls._parser = MarkdownIt().enable("table").use(front_matter_plugin)
+            cls._parser = MarkdownIt().enable("table")
+            cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
         return cls._parser
 
     @classmethod

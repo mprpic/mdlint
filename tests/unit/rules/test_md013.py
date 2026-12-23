@@ -326,6 +326,13 @@ class TestMD013:
 
         assert len(violations) == 0
 
+    def test_dashes_with_text_are_not_front_matter(self, rule: MD013) -> None:
+        """`---x` on the first line does not open front matter, so the text below is checked."""
+        content = load_fixture("md013", "dash_text_first_line.md")
+        doc = Document(Path("dash_text_first_line.md"), content)
+
+        assert [v.line for v in rule.check(doc, MD013Config())] == [2]
+
     def test_front_matter_ignored(self, rule: MD013) -> None:
         """Front matter lines are not checked, even in strict mode."""
         content = load_fixture("md013", "front_matter.md")

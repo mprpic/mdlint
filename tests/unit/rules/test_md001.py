@@ -117,6 +117,16 @@ class TestMD001:
         assert violations[0].line == 6
         assert "h1 to h3" in violations[0].message
 
+    def test_toml_front_matter_title(self, rule: MD001, config: MD001Config) -> None:
+        """A TOML front matter title acts as implicit H1."""
+        content = load_fixture("md001", "toml_front_matter_title.md")
+        doc = Document(Path("toml_front_matter_title.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [5]
+        assert "h1 to h3" in violations[0].message
+
     def test_front_matter_no_title(self, rule: MD001, config: MD001Config) -> None:
         """Front matter without title does not affect heading checks."""
         content = load_fixture("md001", "front_matter_no_title.md")

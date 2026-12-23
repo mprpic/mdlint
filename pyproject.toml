@@ -29,7 +29,6 @@ classifiers = [
 keywords = ["markdown", "linter", "style", "lint"]
 dependencies = [
     "markdown-it-py>=3.0.0",
-    "mdit-py-plugins>=0.4.0",
     "rich-click>=1.8.0",
     "rich>=13.0.0",
     "ignore-python>=0.1.0",

@@ -66,6 +66,52 @@ class TestDocument:
         assert doc.get_line(5) == "last"
 
 
+class TestFrontMatterDetection:
+    @pytest.mark.parametrize(
+        ("content", "front_matter"),
+        [
+            ("---\na: 1\n---\n", "a: 1"),
+            ("---  \na: 1\n--- \t\n", "a: 1"),
+            ("---\na: 1\n...\n", "a: 1"),
+            ("---\na: |\n  ---\n----\n---", "a: |\n  ---\n----"),
+            ("---\n---\n", ""),
+            ("+++\na = 1\n+++\n", "a = 1"),
+            ("+++ \na = 1\n+++\t", "a = 1"),
+        ],
+    )
+    def test_front_matter(self, content: str, front_matter: str) -> None:
+        assert Document(Path("test.md"), content).front_matter == front_matter
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "----\na: 1\n----\n",
+            "---x\na: 1\n---\n",
+            " ---\na: 1\n---\n",
+            "\n---\na: 1\n---\n",
+            "---\na: 1\n",
+            "---\na: 1\n----\n",
+            "---\na: 1\n+++\n",
+            "++++\na = 1\n++++\n",
+            "+++\na = 1\n---\n",
+            "+++\na = 1\n...\n",
+            "- ---\n  a: 1\n  ---\n",
+        ],
+    )
+    def test_not_front_matter(self, content: str) -> None:
+        assert Document(Path("test.md"), content).front_matter is None
+
+    def test_toml_front_matter(self) -> None:
+        """TOML front matter ends only at `+++` and is not parsed as Markdown."""
+        content = load_fixture("document", "toml_front_matter.md")
+        doc = Document(Path("toml_front_matter.md"), content)
+
+        assert doc.front_matter is not None
+        assert doc.front_matter.startswith('title = "Test Document"\n')
+        assert doc.front_matter_lines == set(range(1, 9))
+        assert [t.type for t in doc.tokens][:2] == ["front_matter", "heading_open"]
+
+
 class TestFrontMatterLines:
     def test_lines_include_delimiters(self) -> None:
         content = load_fixture("document", "with_front_matter.md")
