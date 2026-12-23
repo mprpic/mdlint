@@ -68,6 +68,7 @@ config source, rule and option when it finds:
 - a `--config` path combined with another `--config` value
 - a top-level key other than `select`, `ignore`, `exclude` and `rules`, such as a misspelled `selct`
 - an unknown rule or option (option names use underscores: `line_length`, not `line-length`)
+- a rule configured twice, such as in both `[rules.MD013]` and `[rules.line-length]`
 - a value of the wrong type, such as a string where a list is expected (`allowed_elements = ["br", "img"]`, not
   `allowed_elements = "br, img"`)
 - a value that is not one of the option's allowed choices (each rule's page lists them)

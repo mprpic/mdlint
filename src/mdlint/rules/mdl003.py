@@ -56,7 +56,7 @@ class MDL003(Rule[MDL003Config]):
         "This rule reports every match of the regular expressions listed in the `patterns` "
         "option. It reports nothing until patterns are configured. For example:\n\n"
         "```toml\n"
-        "[rules.forbidden-text]\n"
+        "[rules.MDL003]\n"
         "patterns = [\n"
         "  { pattern = '\\bTODO\\b', message = \"resolve TODOs before publishing\" },\n"
         "  { pattern = 'https?://wiki\\.internal\\b', message = \"do not link to the internal "
