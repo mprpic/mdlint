@@ -70,6 +70,7 @@ class MD018(Rule[MD018Config]):
         ignored_lines = (
             document.code_block_lines
             | document.html_block_lines
+            | document.front_matter_lines
             | self._continuation_lines(document)
         )
 

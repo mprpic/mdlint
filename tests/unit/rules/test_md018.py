@@ -217,3 +217,20 @@ class TestMD018:
         doc = Document(Path("test.md"), "#\tTitle\n")
 
         assert rule.check(doc, config) == []
+
+    @pytest.mark.parametrize(
+        ("fixture", "reported"),
+        [
+            pytest.param("front_matter.md", 8, id="yaml"),
+            pytest.param("front_matter_toml.md", 6, id="toml"),
+        ],
+    )
+    def test_front_matter_ignored(
+        self, rule: MD018, config: MD018Config, fixture: str, reported: int
+    ) -> None:
+        """Comments in front matter are not headings, so only the body is reported and fixed."""
+        content = load_fixture("md018", fixture)
+        doc = Document(Path(fixture), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [reported]
+        assert rule.fix(doc, config) == content.replace("#Missing space", "# Missing space")
