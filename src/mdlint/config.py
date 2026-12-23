@@ -299,7 +299,7 @@ def find_config_file(start_dir: Path | None = None) -> Path | None:
                     data = tomllib.load(f)
                 if "tool" in data and "mdlint" in data["tool"]:
                     return pyproject
-            except (tomllib.TOMLDecodeError, OSError):
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
                 pass
 
         current = current.parent
@@ -530,7 +530,7 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
             config_data = parse_toml_file(Path(source))
 
         return build_configuration(config_data, source)
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ConfigError(f"{source}: Invalid TOML: {e}") from None
     except ConfigError as e:
         raise ConfigError(f"{source}: {e}") from None

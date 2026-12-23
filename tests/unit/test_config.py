@@ -101,6 +101,16 @@ class TestFindConfigFile:
 
             assert result is None
 
+    def test_skips_pyproject_that_is_not_utf8(self, tmp_path: Path) -> None:
+        """Another tool's broken pyproject.toml must not hide a config file above it."""
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text("select = ['MD001']\n")
+        subdir = tmp_path / "project"
+        subdir.mkdir()
+        (subdir / "pyproject.toml").write_bytes(b"[tool.other]\nkey = 'caf\xe9'\n")
+
+        assert find_config_file(subdir) == config_file.resolve()
+
     def test_prefers_mdlint_toml_over_pyproject(self) -> None:
         """Prefer .mdlint.toml over pyproject.toml in same directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -401,6 +411,15 @@ class TestLoadConfigErrors:
         config_file.write_text("[rules.MD013\n")
 
         with pytest.raises(ConfigError, match=f"^{re.escape(str(config_file))}: Invalid TOML: "):
+            load_config(config_path=str(config_file))
+
+    def test_config_file_that_is_not_utf8(self, tmp_path: Path) -> None:
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_bytes(b"ignore = []  # caf\xe9\n")
+
+        with pytest.raises(
+            ConfigError, match=f"^{re.escape(str(config_file))}: Invalid TOML: 'utf-8' codec"
+        ):
             load_config(config_path=str(config_file))
 
     def test_invalid_toml_discovered_file(self, tmp_path: Path, monkeypatch) -> None:
