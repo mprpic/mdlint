@@ -234,3 +234,20 @@ class TestMD018:
 
         assert [v.line for v in rule.check(doc, config)] == [reported]
         assert rule.fix(doc, config) == content.replace("#Missing space", "# Missing space")
+
+    def test_fix_consecutive_lines(self, rule: MD018, config: MD018Config) -> None:
+        """One fix also covers the lines that turning the line above into a heading exposes."""
+        doc = Document(Path("test.md"), load_fixture("md018", "consecutive_lines.md"))
+
+        result = rule.fix(doc, config)
+
+        assert result == load_fixture("md018", "consecutive_lines_fixed.md")
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_consecutive_lines_without_final_newline(
+        self, rule: MD018, config: MD018Config
+    ) -> None:
+        """The last line may be one that the fix exposes."""
+        doc = Document(Path("test.md"), "#First\n#Second\n#Third")
+
+        assert rule.fix(doc, config) == "# First\n# Second\n# Third"
