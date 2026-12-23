@@ -1,10 +1,18 @@
 import re
 from dataclasses import dataclass
-from typing import ClassVar
+
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import normalizeReference
+from markdown_it.token import Token
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
+from mdlint.rules.md049 import record_delimiter_offsets
 from mdlint.violation import Violation
+
+# Without fragments_join, each marker that is not part of emphasis stays its own text token.
+_PARSER = MarkdownIt().disable("fragments_join")
+_PARSER.inline.ruler.at("emphasis", record_delimiter_offsets)
 
 
 @dataclass
@@ -58,117 +66,97 @@ Here is * italic * with spaces too.
 Underscores also fail: __ bold __ and _ italic _.
 """
 
-    # Emphasis markers, longest first to avoid partial overlaps
-    MARKERS = ("***", "**", "*", "___", "__", "_")
-
-    # Patterns for each marker: match exact marker + content + same marker.
-    # Asterisks use [*\w] boundary to prevent matching inside words or longer runs.
-    # Underscores use \w boundary (which includes _ itself) for the same purpose.
-    _PATTERNS: ClassVar[dict[str, re.Pattern[str]]] = {
-        "***": re.compile(r"(?<![*\w])\*\*\*(?!\*)(.+?)(?<!\*)\*\*\*(?![*\w])"),
-        "**": re.compile(r"(?<![*\w])\*\*(?!\*)(.+?)(?<!\*)\*\*(?![*\w])"),
-        "*": re.compile(r"(?<![*\w])\*(?!\*)(.+?)(?<!\*)\*(?![*\w])"),
-        "___": re.compile(r"(?<!\w)___(?!_)(.+?)(?<!_)___(?!\w)"),
-        "__": re.compile(r"(?<!\w)__(?!_)(.+?)(?<!_)__(?!\w)"),
-        "_": re.compile(r"(?<!\w)_(?!_)(.+?)(?<!_)_(?!\w)"),
-    }
+    # A marker next to a line break has no space on that side.
+    _LEADING_SPACE = re.compile(r"[^\S\n]+\S")
+    _TRAILING_SPACE = re.compile(r"\S[^\S\n]+\Z")
+    # A bullet indented too far to start a list continues the paragraph above it.
+    _BULLET = re.compile(r"(\n[ \t]*)\*(?=[ \t])")
 
     def check(self, document: Document, config: MD037Config) -> list[Violation]:
         """Check for spaces inside emphasis markers."""
         violations: list[Violation] = []
+        references = {
+            normalizeReference(label): {"href": destination, "title": ""}
+            for label, destination in document.reference_definitions.items()
+        }
 
-        for token in document.tokens:
-            if token.type != "inline" or not token.children or not token.map:
+        # Only markers left as text can be spaced ones, so most blocks need no second parse
+        lines_with_markers = {
+            token.map[0] + 1
+            for token in document.tokens
+            if token.map
+            and any(
+                child.type == "text" and ("*" in child.content or "_" in child.content)
+                for child in token.children or []
+            )
+        }
+
+        for first_line, source in document.inline_sources():
+            if first_line not in lines_with_markers:
                 continue
-
-            current_line = token.map[0] + 1  # 1-indexed
-            used_ranges: dict[int, list[tuple[int, int]]] = {}
-
-            for child in token.children:
-                if child.type in ("softbreak", "hardbreak"):
-                    current_line += 1
+            found: list[tuple[int, str]] = []
+            text, groups = self._literal_markers(source, references)
+            openers: dict[tuple[int, str], re.Match[str]] = {}
+            for run in re.finditer(r"\*+|_+", text):
+                marker = run[0]
+                after_word = re.match(r"\w", text[run.start() - 1 : run.start()])
+                before_word = re.match(r"\w", text[run.end() : run.end() + 1])
+                if len(marker) > 3 or (after_word and before_word):
                     continue
-                if child.type != "text":
+                key = (groups[run.start()], marker)
+                opener = openers.pop(key, None)
+                if opener is None:
+                    if not after_word:
+                        openers[key] = run
                     continue
-
-                if "*" not in child.content and "_" not in child.content:
+                if before_word:
                     continue
+                if self._LEADING_SPACE.match(text, opener.end()):
+                    message = f"Spaces after opening emphasis marker: {marker}"
+                    found.append((opener.start(), message))
+                if self._TRAILING_SPACE.search(text, opener.start(), run.start()):
+                    message = f"Spaces before closing emphasis marker: {marker}"
+                    found.append((run.start(), message))
 
-                source_line = document.get_line(current_line)
-                if not source_line:
-                    continue
-
-                for marker in self.MARKERS:
-                    pattern = self._PATTERNS[marker]
-                    for match in pattern.finditer(child.content):
-                        match_text = match.group(0)
-                        content = match.group(1)
-
-                        has_leading_space = content[0].isspace()
-                        has_trailing_space = content[-1].isspace()
-
-                        if not has_leading_space and not has_trailing_space:
-                            continue
-
-                        # Verify match exists in source line (rejects escaped markers)
-                        line_ranges = used_ranges.setdefault(current_line, [])
-                        source_pos = self._find_in_source(match_text, source_line, line_ranges)
-                        if source_pos < 0:
-                            continue
-
-                        line_ranges.append((source_pos, source_pos + len(match_text)))
-                        column = source_pos + 1  # 1-indexed
-
-                        if has_leading_space:
-                            violations.append(
-                                Violation(
-                                    line=current_line,
-                                    column=column,
-                                    rule_id=self.id,
-                                    rule_name=self.name,
-                                    message=f"Spaces after opening emphasis marker: {marker}",
-                                    context=source_line,
-                                )
-                            )
-
-                        if has_trailing_space:
-                            close_column = source_pos + len(match_text) - len(marker) + 1
-                            violations.append(
-                                Violation(
-                                    line=current_line,
-                                    column=close_column,
-                                    rule_id=self.id,
-                                    rule_name=self.name,
-                                    message=f"Spaces before closing emphasis marker: {marker}",
-                                    context=source_line,
-                                )
-                            )
+            for offset, message in found:
+                line_num = first_line + source.count("\n", 0, offset)
+                violations.append(
+                    Violation(
+                        line=line_num,
+                        column=offset - source.rfind("\n", 0, offset),
+                        rule_id=self.id,
+                        rule_name=self.name,
+                        message=message,
+                        context=document.get_line(line_num),
+                    )
+                )
 
         return violations
 
-    @staticmethod
-    def _find_in_source(text: str, source_line: str, used_ranges: list[tuple[int, int]]) -> int:
-        """Find text in source line, skipping already-used ranges and escaped openers.
+    def _literal_markers(
+        self, source: str, references: dict[str, dict[str, str]]
+    ) -> tuple[str, dict[int, int]]:
+        """Blank out the markers that are escaped, in code or URLs, or already emphasis.
 
-        Text tokens have backslash escapes resolved, so ``\\* x *`` reaches the pattern as
-        ``* x *``. A source match whose opening marker follows an odd run of backslashes is
-        that escaped literal, not an emphasis marker.
+        Also map the offset of each marker left to a number for the link text or emphasis
+        it is in: a marker can only pair with another one there.
         """
-        start = 0
-        while True:
-            idx = source_line.find(text, start)
-            if idx < 0:
-                return -1
-            backslashes = idx - len(source_line[:idx].rstrip("\\"))
-            if backslashes % 2:
-                start = idx + 1
-                continue
-            end = idx + len(text)
-            overlaps = False
-            for r_start, r_end in used_ranges:
-                if idx < r_end and end > r_start:
-                    overlaps = True
-                    break
-            if not overlaps:
-                return idx
-            start = idx + 1
+        tokens: list[Token] = []
+        _PARSER.inline.parse(source, _PARSER, {"references": references}, tokens)
+
+        groups: dict[int, int] = {}
+        enclosing = [-1]
+        for index, token in enumerate(tokens):
+            if token.nesting == 1:
+                enclosing.append(index)
+            elif token.nesting == -1:
+                enclosing.pop()
+            elif token.content and "delimiter_offset" in token.meta:
+                groups[token.meta["delimiter_offset"]] = enclosing[-1]
+
+        text = self._BULLET.sub("\\1\0", source)
+        text = "".join(
+            "\0" if char in "*_" and offset not in groups else char
+            for offset, char in enumerate(text)
+        )
+        return text, groups

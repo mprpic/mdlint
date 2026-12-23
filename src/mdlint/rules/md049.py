@@ -13,7 +13,7 @@ from mdlint.violation import Violation
 _EMPHASIS_TYPES = ("em_open", "em_close", "strong_open", "strong_close")
 
 
-def _record_delimiter_offsets(state: StateInline, silent: bool) -> bool:
+def record_delimiter_offsets(state: StateInline, silent: bool) -> bool:
     """Run markdown-it's emphasis tokenizer, tagging each delimiter with its source offset.
 
     Parsed em/strong tokens carry no position, and searching the text for their markup
@@ -58,7 +58,7 @@ def _shift_image_offsets(state: StateInline, silent: bool) -> bool:
 
 
 _OFFSET_PARSER = MarkdownIt()
-_OFFSET_PARSER.inline.ruler.at("emphasis", _record_delimiter_offsets)
+_OFFSET_PARSER.inline.ruler.at("emphasis", record_delimiter_offsets)
 _OFFSET_PARSER.inline.ruler.at("image", _shift_image_offsets)
 
 

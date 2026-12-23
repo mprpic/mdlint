@@ -250,6 +250,38 @@ Regular text here.
 
         assert [v.column for v in violations] == [5, 9]
 
+    def test_other_content_between_markers(self, rule: MD037, config: MD037Config) -> None:
+        """Markers pair across emphasis, links, code and line breaks between them."""
+        content = load_fixture("md037", "inline_content.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            (3, 3),
+            (3, 10),
+            (5, 1),
+            (5, 53),
+            (8, 16),
+            (11, 20),
+            (15, 8),
+            (15, 15),
+            (17, 1),
+            (17, 19),
+            (19, 2),
+            (19, 9),
+        ]
+        assert violations[4].context == "spanning lines ** here"
+
+    def test_unrelated_markers_not_paired(self, rule: MD037, config: MD037Config) -> None:
+        """Markers in different links, next to words or used as bullets do not form a pair."""
+        content = load_fixture("md037", "unpaired_markers.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert violations == []
+
     def test_not_fixable(self, rule: MD037) -> None:
         """Spaced asterisks are often literal (math, footnote markers), so nothing is rewritten."""
         assert rule.fixable is False
