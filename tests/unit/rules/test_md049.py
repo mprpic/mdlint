@@ -409,3 +409,23 @@ class TestMD049Fix:
         assert result == expected
         violations = rule.check(Document(Path("test.md"), result), config)
         assert [(v.line, v.column) for v in violations] == left
+
+    def test_fix_skips_reference_labels(self, rule: MD049, config: MD049Config) -> None:
+        """Fix leaves emphasis text that is also a reference label and converts the rest."""
+        content = load_fixture("md049", "reference_label.md")
+        expected = content
+        for old, new in [
+            ("_plain_", "*plain*"),
+            ("[_text_]", "[*text*]"),
+            ("[_alt_]", "[*alt*]"),
+            ("[_inline_]", "[*inline*]"),
+            ("_see [_label_] here_", "*see [_label_] here*"),
+            ("styles [_both_]", "styles [*both*]"),
+        ]:
+            expected = expected.replace(old, new)
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == expected
+        assert Document.render_html(expected) == Document.render_html(content)
+        assert rule.fix(Document(Path("test.md"), expected), config) in (None, expected)
