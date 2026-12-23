@@ -124,7 +124,8 @@ Headings with leading spaces.
 
         lines = document.content.split("\n")
         for line_num in fix_lines:
-            lines[line_num - 1] = lines[line_num - 1].lstrip()
+            # Other whitespace, such as a non-breaking space, is part of the heading's text.
+            lines[line_num - 1] = lines[line_num - 1].lstrip(" \t")
 
         return "\n".join(lines)
 

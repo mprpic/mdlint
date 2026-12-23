@@ -337,3 +337,42 @@ class TestMD030:
         assert "> -      code in a quoted item" in result
         assert "- bullet item" in result
         assert "1. ordered item" in result
+
+    def test_fix_tab_indented_code(self, rule: MD030) -> None:
+        """Fix keeps the indentation of code whose lines start with tabs."""
+        content = load_fixture("md030", "tab_indented_code.md")
+        doc = Document(Path("test.md"), content)
+        config = MD030Config(ol_multi=2)
+
+        result = rule.fix(doc, config)
+
+        assert result is not None
+        assert "\n    deploy \\\n     --zone=a\n     \t--deep\n" in result
+        assert Document.render_html(result) == Document.render_html(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            # The tab still puts the paragraph inside the item
+            ("1. A\n\n\tB\n", "1.  A\n\n \tB\n"),
+            # The tabs come after a quote marker
+            (
+                "> 1. A\n>\n>    ```\n> \t\tcode\n>    ```\n",
+                "> 1.  A\n>\n>     ```\n>        code\n>     ```\n",
+            ),
+            (
+                ">\t1. A\n>\n>\t   ```\n>\t\tx\n>\t   ```\n",
+                ">\t1.  A\n>\n>       ```\n>        x\n>       ```\n",
+            ),
+            # A lazy line is not indented to match
+            ("> 1. A\nlazy\n>\n>    B\n", "> 1.  A\nlazy\n>\n>     B\n"),
+            # Expanding the tabs would not keep the code either, so they stay
+            ("1. A\n\n\t\tcode\n", "1.  A\n\n \t\tcode\n"),
+        ],
+    )
+    def test_fix_moves_other_lines(self, rule: MD030, content: str, expected: str) -> None:
+        """An item's lines follow its text; tabs are expanded only where that needs it."""
+        config = MD030Config(ul_single=2, ul_multi=2, ol_single=2, ol_multi=2)
+
+        assert rule.fix(Document(Path("test.md"), content), config) == expected

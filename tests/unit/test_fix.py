@@ -270,7 +270,7 @@ class TestFixPreservesRendering:
             ("MD027", {}, "rendering_quote_lazy_line.md"),  # lazy line would become a list
             ("MD046", {"style": "fenced"}, "rendering_code_tab.md"),  # code would leave the list
             ("MD003", {"style": "atx"}, "rendering_setext_hash.md"),  # "#" would close the ATX
-            ("MD029", {"style": "ordered"}, "rendering_wide_numbers.md"),  # "10." needs 4 spaces
+            ("MD029", {"style": "ordered"}, "rendering_wide_numbers.md"),  # code would lose a space
             ("MD030", {"ol_multi": 2}, "rendering_code_indent.md"),  # code would lose a space
             ("MD012", {}, "rendering_html_pre.md"),  # <pre> would lose a blank line
         ],

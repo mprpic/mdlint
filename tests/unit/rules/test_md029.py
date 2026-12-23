@@ -570,6 +570,44 @@ class TestMD029Fix:
 
         assert rule.fix(doc, MD029Config(style=style)) == expected
 
+    def test_fix_indents_below_wider_number(self, rule: MD029) -> None:
+        """Lines that a wider number would push out of their item are indented to match."""
+        content = load_fixture("md029", "wider_numbers.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, MD029Config())
+
+        assert result == load_fixture("md029", "wider_numbers_fixed.md")
+        assert Document.render_html(result) == Document.render_html(content)
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            # A paragraph's later lines stay in the item
+            ("9. A\n9. B\n   more\n", "9. A\n10. B\n   more\n"),
+            # A narrower number leaves the content in the item
+            ("1. A\n10. B\n\n    more\n", "1. A\n2. B\n\n    more\n"),
+            # Indented code has to move with the content, in both directions
+            ("1. A\n10. B\n\n        code\n", "1. A\n2. B\n\n       code\n"),
+            ("9. A\n9. B\n\n       code\n", "9. A\n10. B\n\n        code\n"),
+            ("9. A\n9.\n   text\n", "9. A\n10.\n    text\n"),
+            # The first list's numbers use up their padding, so its content does not move
+            (
+                " 9. A\n 9. B\n\n    b\n\n---\n\n9. A\n9. B\n\n       code\n",
+                " 9. A\n10. B\n\n    b\n\n---\n\n9. A\n10. B\n\n        code\n",
+            ),
+            # The quote opens inside the item, so its marker is not in front of the other lines
+            ("9. A\n9. > q\n\n   p\n", "9. A\n10. > q\n\n    p\n"),
+            # Moving the lines does not help, as the tab takes up the added space
+            ("9. A\n9. B\n\n   ```\n\tx\n   ```\n", "9. A\n10. B\n\n   ```\n\tx\n   ```\n"),
+        ],
+    )
+    def test_fix_moves_lines_only_if_needed(self, rule: MD029, content: str, expected: str) -> None:
+        """Lines below a renumbered item move only if they have to and if that helps."""
+        doc = Document(Path("test.md"), content)
+
+        assert rule.fix(doc, MD029Config(style="ordered")) == expected
+
     def test_fix_blockquoted_lists(self, rule: MD029) -> None:
         """Fix renumbers items inside blockquotes and keeps the quote markers."""
         config = MD029Config()

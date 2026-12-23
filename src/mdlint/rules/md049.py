@@ -101,10 +101,10 @@ def emphasis_marker_positions(
     ]
     if not wanted:
         return {}
+    # The references decide whether brackets hold a label, whose markers are not emphasis.
+    inline = _OFFSET_PARSER.parseInline(token.content, document._parse_env)[0]
     reparsed = [
-        child
-        for child in flatten_inline(_OFFSET_PARSER.parseInline(token.content)[0].children or [])
-        if child.type in _EMPHASIS_TYPES
+        child for child in flatten_inline(inline.children or []) if child.type in _EMPHASIS_TYPES
     ]
     if [(c.type, c.markup) for c in reparsed] != [(c.type, c.markup) for _, c in wanted]:
         return {}
@@ -198,12 +198,14 @@ def convertible_markers(
     Shared by MD049 and MD050: a marker next to the same character merges into a longer
     delimiter run, which can pair up differently (``**_a_**`` is not ``___a___``). If that
     changes what renders, pairs with such a marker are left alone, which keeps the fix engine
-    from discarding the fixes in the rest of the file.
+    from discarding the fixes in the rest of the file. So are pairs in brackets, which may hold
+    the label of a reference (``[__a__]``) that would no longer match its definition.
     """
     if not pairs or not token.map:
         return []
     start, end = token.map
-    content = "\n".join(document.lines[start:end])
+    # Quote markers inside a wrapped label would keep it from matching its definition.
+    content = "\n".join(document._block_source(start, end))
 
     def convert(positions: list[tuple[int, int]]) -> str:
         return replace_markers(content, [(line - start, col) for line, col in positions], marker)
@@ -215,10 +217,16 @@ def convertible_markers(
         after = column - 1 + len(marker)
         return marker[0] in (line[column - 2 : column - 1], line[after : after + 1])
 
+    def in_brackets(line_num: int, column: int) -> bool:
+        before = lines[line_num - start - 1][: column - 1]
+        return before.rfind("[") > before.rfind("]")
+
     separate = [pair for pair in pairs if not any(touches_marker(*pos) for pos in pair)]
+    outside = [pair for pair in pairs if not in_brackets(*pair[0])]
+    both = [pair for pair in separate if not in_brackets(*pair[0])]
     env = document._parse_env
     rendering = _OFFSET_PARSER.renderInline(content, env)
-    for candidates in (pairs, separate):
+    for candidates in filter(None, (pairs, separate, outside, both)):
         positions = [position for pair in candidates for position in pair]
         if _OFFSET_PARSER.renderInline(convert(positions), env) == rendering:
             return positions

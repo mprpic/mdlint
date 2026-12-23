@@ -2,7 +2,5 @@
 
 1. Run this command:
 
-   ```shell
-   deploy \
-	--zone=a
-   ```
+   >     deploy \
+   >		--zone=a

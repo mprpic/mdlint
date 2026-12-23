@@ -315,6 +315,24 @@ class TestMD060:
 
         assert {3, 9, 13} <= {v.line for v in violations}
 
+    @pytest.mark.parametrize("style", ["any", "compact"])
+    def test_dash_and_colon_cells_need_padding(
+        self, rule: MD060, style: MD060Config.TableStyle
+    ) -> None:
+        """Only the delimiter row may omit the space next to a dash or colon in compact style."""
+        content = load_fixture("md060", "dash_colon_cells.md")
+        doc = Document(Path("dash_colon_cells.md"), content)
+
+        violations = rule.check(doc, MD060Config(style=style))
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (12, 20, MD060.MSG_COMPACT_MISSING_LEFT),
+            (14, 10, MD060.MSG_COMPACT_MISSING_RIGHT),
+            (15, 9, MD060.MSG_COMPACT_MISSING_LEFT),
+            (17, 1, MD060.MSG_COMPACT_MISSING_RIGHT),
+            (17, 5, MD060.MSG_COMPACT_MISSING_LEFT),
+        ]
+
 
 class TestMD060Fix:
     @pytest.fixture
@@ -561,3 +579,15 @@ class TestMD060Fix:
         assert _table_cells(result) == _table_cells(content)
         assert _apply_fix(rule, result, config) == result
         assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize("style", ["any", "compact"])
+    def test_fix_dash_and_colon_cells(self, rule: MD060, style: MD060Config.TableStyle) -> None:
+        """Dash and colon cells are padded; a compact table's unpadded delimiter row is kept."""
+        content = load_fixture("md060", "dash_colon_cells.md")
+        expected = (
+            content.replace("Default:|", "Default: |")
+            .replace("|-1 |", "| -1 |")
+            .replace("label:|", "label: |")
+            .replace("|---| --- |", "| --- | --- |")
+        )
+        assert _apply_fix(rule, content, MD060Config(style=style)) == expected

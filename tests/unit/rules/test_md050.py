@@ -407,3 +407,32 @@ class TestMD050Fix:
         assert result == expected
         violations = rule.check(Document(Path("test.md"), result), config)
         assert [(v.line, v.column) for v in violations] == left
+
+    def test_fix_skips_reference_labels(self, rule: MD050, config: MD050Config) -> None:
+        """Fix leaves strong text that is also a reference label and converts the rest."""
+        content = load_fixture("md050", "reference_label.md")
+        expected = content
+        for old, new in [
+            ("__plain__", "**plain**"),
+            ("[__text__]", "[**text**]"),
+            ("[__alt__]", "[**alt**]"),
+            ("[__inline__]", "[**inline**]"),
+            ("__see [__label__] here__", "**see [__label__] here**"),
+            ("styles [__both__]", "styles [**both**]"),
+        ]:
+            expected = expected.replace(old, new)
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == expected
+        assert Document.render_html(expected) == Document.render_html(content)
+        assert rule.fix(Document(Path("test.md"), expected), config) in (None, expected)
+
+    def test_fix_converts_merging_markers_next_to_label(
+        self, rule: MD050, config: MD050Config
+    ) -> None:
+        """Markers that merge with a neighbor are converted if only the label is in the way."""
+        content = "**x** [*__a__*] *__b__*\n\n[*__a__*]: https://example.com/\n"
+        doc = Document(Path("test.md"), content)
+
+        assert rule.fix(doc, config) == content.replace("*__b__*", "***b***")

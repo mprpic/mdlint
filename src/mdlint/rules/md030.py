@@ -222,7 +222,20 @@ class MD030(Rule[MD030Config]):
             return None
 
         lines = document.content.split("\n")
-        for item in items_to_fix:
+        fixed = self._respace(lines, items_to_fix)
+        rendered = Document.render_html(document.content)
+        if Document.render_html(fixed) == rendered:
+            return fixed
+        # A tab in the indentation can keep a line from moving along with its item.
+        for index in {i for item in items_to_fix for i in range(item.line, item.end_line)}:
+            lines[index] = self._expand_indentation(document, index)
+        expanded = self._respace(lines, items_to_fix)
+        return expanded if Document.render_html(expanded) == rendered else fixed
+
+    def _respace(self, source: list[str], items: list[_MarkerSpacing]) -> str:
+        """Correct the spacing of the items and move their other lines along."""
+        lines = source.copy()
+        for item in items:
             line = lines[item.line - 1]
             # Fixing an enclosing item may have shifted this line, so find the marker again.
             match = find_list_marker(line, item.token, item.outer_items)
@@ -236,12 +249,26 @@ class MD030(Rule[MD030Config]):
             # Adjust indentation of continuation lines within this list item
             if delta != 0:
                 for i in range(item.line, item.end_line):
-                    lines[i] = self._shift_continuation(lines[i], item.quotes, delta)
+                    lines[i] = self.shift_continuation(lines[i], item.quotes, delta)
 
         return "\n".join(lines)
 
     @staticmethod
-    def _shift_continuation(line: str, quotes: int, delta: int) -> str:
+    def _expand_indentation(document: Document, index: int) -> str:
+        """Replace the tabs in a 0-indexed line's container prefix by spaces.
+
+        A tab would take up spaces added in front of it, and removing it would move the line by
+        more than one column. Tabs after the prefix belong to the content, such as code.
+        """
+        line = document.lines[index]
+        end = len(document.container_prefix(index + 1))
+        content = document.continuation_prefix(index + 1)
+        if len(line[:end].expandtabs(4)) < len(content):
+            end += 1  # a tab that starts before the content column and ends after it
+        return line[:end].expandtabs(4) + line[end:]
+
+    @staticmethod
+    def shift_continuation(line: str, quotes: int, delta: int) -> str:
         """Move a continuation line's content by delta columns to follow its item's marker.
 
         The shift happens after the enclosing blockquote markers, since moving the ``>``
