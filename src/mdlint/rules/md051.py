@@ -101,6 +101,12 @@ Another [bad link](#missing-section) here.
     # Pattern to match GitHub (#L3-L5) and GitLab (#L3-5) line fragment syntax
     LINE_FRAGMENT_PATTERN = re.compile(r"^#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$")
 
+    # Word characters by Unicode's definition (UTS #18) that their category does not identify:
+    # the zero-width joiners, and letters in circles and squares
+    _WORD_CHAR_PATTERN = re.compile(
+        "[\u200c\u200d\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]"
+    )
+
     # Characters that need URL-encoding in fragments
     _UNSAFE_FRAGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]")
 
@@ -346,7 +352,8 @@ Another [bad link](#missing-section) here.
 
         The algorithm:
         1. Convert to lowercase
-        2. Remove punctuation (keep letters, marks, numbers, connector punctuation)
+        2. Remove all but word characters (letters, marks, digits, connector punctuation),
+           dashes and spaces. Superscripts and fractions are not word characters.
         3. Convert spaces to dashes (only ASCII ones: others, such as U+00A0, are removed)
         4. URL-encode the result
 
@@ -363,13 +370,13 @@ Another [bad link](#missing-section) here.
         text = heading_text.lower()
 
         # Remove characters that are not in allowed Unicode categories
-        # Allowed: Letter, Mark, Number, Connector_Punctuation, dash, space
+        # Allowed: Letter, Mark, Decimal_Number, Letter_Number, Connector_Punctuation, dash, space
         result = []
         for char in text:
             category = unicodedata.category(char)
-            if category.startswith(("L", "M", "N")) or category == "Pc":
+            if category.startswith(("L", "M")) or category in ("Nd", "Nl", "Pc"):
                 result.append(char)
-            elif char in "- ":
+            elif char in "- " or self._WORD_CHAR_PATTERN.match(char):
                 result.append(char)
             # Other characters are removed
 

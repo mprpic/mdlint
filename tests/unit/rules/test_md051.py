@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -198,6 +199,54 @@ class TestMD051:
         violations = rule.check(doc, config)
 
         assert [violation.line for violation in violations] == [4]
+
+    @pytest.mark.parametrize(
+        ("char", "slug_char"),
+        [
+            ("٣", "٣"),  # decimal digit
+            ("Ⅷ", "ⅷ"),  # letter number
+            ("‿", "‿"),  # connector punctuation
+            ("\u200c", "\u200c"),
+            ("\u200d", "\u200d"),
+            ("Ⓐ", "ⓐ"),
+            ("ⓩ", "ⓩ"),
+            ("\U0001f130", "\U0001f130"),  # squared letters
+            ("\U0001f149", "\U0001f149"),
+            ("\U0001f150", "\U0001f150"),  # negative circled letters
+            ("\U0001f169", "\U0001f169"),
+            ("\U0001f170", "\U0001f170"),  # negative squared letters
+            ("\U0001f189", "\U0001f189"),
+            ("²", ""),
+            ("½", ""),
+            ("①", ""),
+            ("\u200b", ""),  # zero-width space
+            ("\U0001f14a", ""),  # squared "HV"
+            ("\U0001f16a", ""),  # raised "MC"
+            ("\U0001f18a", ""),  # crossed squared "P"
+            ("🚀", ""),
+        ],
+    )
+    def test_slug_characters(
+        self, rule: MD051, config: MD051Config, char: str, slug_char: str
+    ) -> None:
+        """Slugs keep what Unicode calls word characters and nothing else, as on GitHub."""
+        doc = Document(Path("test.md"), f"# A{char}B\n")
+
+        assert set(rule.collect_fragments(doc)) == {
+            "#top",
+            "#" + quote(f"a{slug_char}b"),
+        }
+
+    def test_slug_characters_in_links(self, rule: MD051, config: MD051Config) -> None:
+        """Links to headings with emoji and superscripts follow GitHub's anchors."""
+        content = load_fixture("md051", "slug_characters.md")
+        doc = Document(Path("slug_characters.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (14, "Link fragment #the-on²-case not found in document"),
+        ]
 
     def test_external_link_ignored(self, rule: MD051, config: MD051Config) -> None:
         """External links (not starting with #) are ignored."""
