@@ -43,6 +43,57 @@ style = "atx"
 Configuration files are discovered in parent directories if not discovered in the directory that the tool is being
 run from.
 
+## Settings for some files only
+
+Each `[[overrides]]` table changes the settings of the files that match its `files` list:
+
+```toml
+ignore = ["MD034"]
+
+[rules.MD013]
+line_length = 120
+
+[[overrides]]
+files = ["docs/adr"]
+rules.MD043.headings = ["?", "## Context", "## Decision", "## Consequences"]
+rules.MD013 = { line_length = 100, tables = false }
+
+[[overrides]]
+files = ["CHANGELOG.md"]
+ignore = ["MD024"]
+```
+
+In `pyproject.toml`, write `[[tool.mdlint.overrides]]`.
+
+`files` lists paths and glob patterns, relative to the directory of the configuration file (or to the current directory
+for inline configuration):
+
+- The path of an existing directory matches every file below it, and the path of an existing file matches that file.
+- Any other entry is a glob pattern, which has to match the whole path of a file or one part of it: `docs/*-draft.md`,
+  `*.tmp.md` or `generated`. A `*` also matches `/`, so `docs/adr/*.md` includes files in subdirectories of `docs/adr`.
+
+An override can hold these settings:
+
+- `rules.<rule>` sets options of a rule. Options it does not name keep the value they have at the top level. A rule with
+  many options can have its own `[overrides.rules.<rule>]` section below the override instead.
+- `ignore` turns more rules off.
+- `select` turns more rules on, including rules that the top-level `ignore` list turns off. It does not turn other rules
+  off: if there is no top-level `select` list, all of them keep running.
+- `replace_selection = true` makes `select` and `ignore` replace the lists that apply so far instead of adding to them.
+  Without a `select` list, this turns on all rules that `ignore` does not name.
+
+For example, this checks only the links in generated pages:
+
+```toml
+[[overrides]]
+files = ["docs/reference"]
+select = ["MDL002"]
+replace_selection = true
+```
+
+If several overrides match a file, they apply in order, so later ones win. Input from stdin has no path, so only the
+top-level settings apply to it.
+
 ## Precedence
 
 mdlint reads a single configuration file, and settings from different files are never merged:
@@ -52,7 +103,8 @@ mdlint reads a single configuration file, and settings from different files are 
    checked before `pyproject.toml` (which is only used if it has a `[tool.mdlint]` section)
 3. Options not set in that file keep their defaults
 
-The `--select`, `--ignore`, `--exclude` options and their `--extend-*` variants are applied on top of that file.
+The `--select`, `--ignore`, `--exclude` options and their `--extend-*` variants are applied on top of that file,
+including its overrides.
 
 ## Rule names
 
@@ -66,7 +118,8 @@ config source, rule and option when it finds:
 
 - invalid TOML, or a `--config` path that does not exist
 - a `--config` path combined with another `--config` value
-- a top-level key other than `select`, `ignore`, `exclude` and `rules`, such as a misspelled `selct`
+- a top-level key other than `select`, `ignore`, `exclude`, `rules` and `overrides`, such as a misspelled `selct`
+- an override without a `files` list, or with an empty one
 - an unknown rule or option (option names use underscores: `line_length`, not `line-length`)
 - a rule configured twice, such as in both `[rules.MD013]` and `[rules.line-length]`
 - a value of the wrong type, such as a string where a list is expected (`allowed_elements = ["br", "img"]`, not

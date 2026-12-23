@@ -2,7 +2,6 @@
 __lazy_modules__ = ["concurrent.futures", "difflib"]
 
 import difflib
-import fnmatch
 import os
 import re
 from collections.abc import Callable
@@ -12,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from mdlint.config import Configuration, matches_patterns
 from mdlint.document import MARKDOWN_EXTENSIONS, Document
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
@@ -32,6 +32,8 @@ _PRE_TRAILING_SPACE = re.compile(r"[ \t]+(?=\n|(?:</code>)?</pre>)", re.IGNORECA
 
 # How Linter._process_files() handles each file
 Mode = Literal["lint", "fix", "diff"]
+
+RulesById = dict[str, tuple[Rule, RuleConfig]]
 
 
 def _split_encoding(text: str) -> tuple[str, str, str]:
@@ -208,31 +210,7 @@ def discover_files(
             files.append(path)
 
     if exclude_patterns:
-        filtered = []
-        for f in files:
-            excluded = False
-            resolved_f = f.resolve()
-            for pattern in exclude_patterns:
-                p = Path(pattern)
-                if p.is_dir():
-                    if resolved_f.is_relative_to(p.resolve()):
-                        excluded = True
-                        break
-                elif p.is_file():
-                    if resolved_f == p.resolve():
-                        excluded = True
-                        break
-                else:
-                    # Treat as glob pattern
-                    if fnmatch.fnmatch(str(f), pattern):
-                        excluded = True
-                        break
-                    if any(fnmatch.fnmatch(part, pattern) for part in f.parts):
-                        excluded = True
-                        break
-            if not excluded:
-                filtered.append(f)
-        files = filtered
+        files = [f for f in files if not matches_patterns(f, exclude_patterns)]
 
     return sorted(set(files))
 
@@ -241,12 +219,22 @@ def _process_file_worker(
     path: Path,
     rule_configs: dict[str, RuleConfig],
     enabled_rules: set[str],
+    config_for_file: Callable[[Path], Configuration] | None,
     *,
     mode: Mode,
 ) -> FileResult:
     """Worker function for parallel file processing. Must be top-level for pickling."""
-    linter = Linter(rule_configs=rule_configs, enabled_rules=enabled_rules)
+    linter = Linter(rule_configs, enabled_rules, config_for_file)
     return linter._processor(mode)(path)
+
+
+def _enabled(rule_configs: dict[str, RuleConfig], enabled_rules: set[str]) -> RulesById:
+    """Instantiate the enabled rules with their configs, in registry order."""
+    return {
+        rule_id: (rule_class(), rule_configs.get(rule_id, rule_class.config_class()))
+        for rule_id, rule_class in RULE_REGISTRY.items()
+        if rule_id in enabled_rules
+    }
 
 
 class Linter:
@@ -256,27 +244,32 @@ class Linter:
         self,
         rule_configs: dict[str, RuleConfig] | None = None,
         enabled_rules: set[str] | None = None,
+        config_for_file: Callable[[Path], Configuration] | None = None,
     ) -> None:
         """Initialize linter.
 
         Args:
             rule_configs: Optional mapping of rule ID to config.
             enabled_rules: Set of rule IDs to run. If None, runs all rules.
+            config_for_file: Resolves the settings for a path, if they differ between files. Its
+                result replaces the other two arguments, which then only apply to stdin. It is
+                sent to worker processes, so it must support pickling.
         """
         self.rule_configs = rule_configs or {}
-        self._rules: list[tuple[Rule, RuleConfig]] = []
+        self._config_for_file = config_for_file
 
         # Default to all rules if not specified
         if enabled_rules is None:
             enabled_rules = set(RULE_REGISTRY.keys())
 
-        # Instantiate enabled rules with their configs
-        for rule_id, rule_class in RULE_REGISTRY.items():
-            if rule_id in enabled_rules:
-                config = self.rule_configs.get(rule_id, rule_class.config_class())
-                rule = rule_class()
-                self._rules.append((rule, config))
-        self._rules_by_id = {rule.id: (rule, config) for rule, config in self._rules}
+        self._rules = _enabled(self.rule_configs, enabled_rules)
+
+    def _rules_for(self, path: Path) -> RulesById:
+        """The rules to run on a file, by ID."""
+        if self._config_for_file is None or path == Path("<stdin>"):
+            return self._rules
+        config = self._config_for_file(path)
+        return _enabled(config.rules, config.enabled_rules)
 
     def lint_file(
         self, path: Path, content: str | None = None, document: Document | None = None
@@ -301,10 +294,11 @@ class Linter:
 
             violations: list[Violation] = []
 
-            for rule, config in self._rules:
+            rules = self._rules_for(path)
+            for rule, config in rules.values():
                 violations.extend(rule.check(document, config))
 
-            violations = self._suppress(document, violations)
+            violations = self._suppress(document, violations, rules)
 
             # Sort violations by line number
             violations.sort(key=lambda v: (v.line, v.column))
@@ -386,7 +380,8 @@ class Linter:
                 content = path.read_bytes().decode("utf-8")
             bom, newline, original = _split_encoding(content)
 
-            fixable = [(rule, config) for rule, config in self._rules if rule.fixable]
+            rules = self._rules_for(path)
+            fixable = [(rule, config) for rule, config in rules.values() if rule.fixable]
             document = Document(path, original)
 
             # check() results for `document`, reused by the next pass and by the final
@@ -413,13 +408,13 @@ class Linter:
             # Collect final violations from all rules, reusing cached results
             # for fixable rules already checked against the final document.
             violations: list[Violation] = []
-            for rule, config in self._rules:
+            for rule, config in rules.values():
                 if rule.id in cached_violations:
                     violations.extend(cached_violations[rule.id])
                 else:
                     violations.extend(rule.check(document, config))
 
-            violations = self._suppress(document, violations)
+            violations = self._suppress(document, violations, rules)
             violations.sort(key=lambda v: (v.line, v.column))
 
             result = FileResult(path=path, violations=violations, content=fixed_content)
@@ -431,16 +426,19 @@ class Linter:
         except (OSError, UnicodeDecodeError) as e:
             return FileResult(path=path, error=str(e)), "", ""
 
-    def _suppress(self, document: Document, violations: list[Violation]) -> list[Violation]:
+    @staticmethod
+    def _suppress(
+        document: Document, violations: list[Violation], rules: RulesById
+    ) -> list[Violation]:
         """Drop suppressed violations, after adding MDL001's reports of unused directives.
 
         MDL001 needs every rule's violations from before suppression, so it runs here rather
         than in its check(). Its own reports can be suppressed like any other violation.
         """
-        if MDL001.id in self._rules_by_id:
+        if MDL001.id in rules:
             checked = {
                 rule_id: (rule, config)
-                for rule_id, (rule, config) in self._rules_by_id.items()
+                for rule_id, (rule, config) in rules.items()
                 if not (rule.needs_path and document.path == Path("<stdin>"))
             }
             unused = find_unused_directives(document, violations, checked)
@@ -623,11 +621,11 @@ class Linter:
         if workers < 2 or len(files) < self._PARALLEL_THRESHOLD:
             return LintResult(files=[process_fn(f) for f in files])
 
-        enabled_rules = set(rule.id for rule, _ in self._rules)
         worker = partial(
             _process_file_worker,
             rule_configs=self.rule_configs,
-            enabled_rules=enabled_rules,
+            enabled_rules=set(self._rules),
+            config_for_file=self._config_for_file,
             mode=mode,
         )
         with ProcessPoolExecutor(max_workers=workers) as executor:

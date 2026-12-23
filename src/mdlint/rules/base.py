@@ -30,7 +30,8 @@ class Rule(ABC, Generic[ConfigT]):
     # engine discards such a fix if the rendered HTML changes, leaving the violation reported.
     preserves_rendering: bool = False
 
-    # Whether the rule looks at files around the document, so that it reports nothing for stdin.
+    # Whether the rule needs the document's own path, for its name or to find files around it, so
+    # that it reports nothing for stdin.
     # Suppressions of such a rule are then not judged as unused.
     needs_path: bool = False
 

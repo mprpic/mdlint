@@ -1,5 +1,8 @@
+import copy
 import dataclasses
+import fnmatch
 import json
+import os
 import re
 import tomllib
 import types
@@ -14,7 +17,10 @@ from mdlint.rules.base import RuleConfig
 _TYPE_NAMES: dict[Any, str] = {bool: "boolean", int: "integer", str: "string"}
 
 # Every key a config file may hold at its top level (under [tool.mdlint] in pyproject.toml)
-_TOP_LEVEL_KEYS = ("exclude", "ignore", "rules", "select")
+_TOP_LEVEL_KEYS = ("exclude", "ignore", "overrides", "rules", "select")
+
+# Every key a table in the `overrides` list may hold
+_OVERRIDE_KEYS = ("files", "ignore", "replace_selection", "rules", "select")
 
 
 class ConfigError(Exception):
@@ -144,6 +150,52 @@ def resolve_rule_names(names: Iterable[str]) -> list[str]:
     return resolved
 
 
+def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -> bool:
+    """Whether a file matches any pattern of a list such as `exclude` or an override's `files`.
+
+    A pattern that names an existing directory matches every file below it, and one that names an
+    existing file matches that file. Any other pattern is a glob, matched against the path as
+    given and against each of its parts.
+
+    Args:
+        path: File path. If relative, it starts at `base`.
+        patterns: Paths and glob patterns.
+        base: Directory that patterns naming a file or directory are relative to.
+    """
+    resolved = (base / path).resolve()
+    for pattern in patterns:
+        named = base / pattern
+        if named.is_dir():
+            if resolved.is_relative_to(named.resolve()):
+                return True
+        elif named.is_file():
+            if resolved == named.resolve():
+                return True
+        elif any(fnmatch.fnmatch(part, pattern) for part in (str(path), *path.parts)):
+            return True
+    return False
+
+
+@dataclass
+class Override:
+    """Settings for the files that match a list of patterns.
+
+    Attributes:
+        files: Patterns of the files it applies to, relative to the config file's directory.
+        select: Rules to enable, also if they were ignored before this override.
+        ignore: Rules to disable.
+        replace_selection: Whether `select` and `ignore` replace the lists that apply so far
+            instead of adding to them.
+        rules: Rule ID -> the options that are set, by name. Other options keep their value.
+    """
+
+    files: list[str]
+    select: list[str] = field(default_factory=list)
+    ignore: list[str] = field(default_factory=list)
+    replace_selection: bool = False
+    rules: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
 @dataclass
 class Configuration:
     """Represents the merged configuration from all sources.
@@ -152,6 +204,7 @@ class Configuration:
         rules: Rule ID -> config mapping.
         select: Rules to enable (baseline). Empty means all rules.
         ignore: Rules to disable (subtracted from select).
+        overrides: Settings for some files only, which for_file() applies.
         source: Path to config file used, or None for defaults.
     """
 
@@ -159,7 +212,19 @@ class Configuration:
     select: list[str] = field(default_factory=list)
     ignore: list[str] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
+    overrides: list[Override] = field(default_factory=list)
     source: str | None = None
+
+    @property
+    def config_dir(self) -> Path | None:
+        """Directory of the config file in use, or None without one.
+
+        For a symlink, this is where the link is, since a shared config describes the project
+        that links to it.
+        """
+        if self.source and self.source != "<inline>":
+            return Path(self.source).parent.resolve()
+        return None
 
     @property
     def enabled_rules(self) -> set[str]:
@@ -176,6 +241,36 @@ class Configuration:
 
         # Subtract ignored rules
         return baseline - set(self.ignore)
+
+    def for_file(self, path: Path) -> "Configuration":
+        """The configuration for one file, with the overrides that match it applied in order."""
+        base = self.config_dir or Path.cwd().resolve()
+        # Only the parent is resolved, so that globs see a symlink under its own name
+        path = path.parent.resolve() / path.name
+        try:
+            path = Path(os.path.relpath(path, base))
+        except ValueError:
+            pass  # On another Windows drive than the config, so there is no relative path
+        config = self
+        for override in self.overrides:
+            if matches_patterns(path, override.files, base):
+                config = config._with_override(override)
+        return config
+
+    def _with_override(self, override: Override) -> "Configuration":
+        rules = dict(self.rules)
+        for rule_id, options in override.rules.items():
+            # A copy keeps config_dir, which is not a dataclass field
+            rules[rule_id] = copy.copy(rules[rule_id])
+            for name, value in options.items():
+                setattr(rules[rule_id], name, value)
+
+        select, ignore = override.select, override.ignore
+        if not override.replace_selection:
+            # An empty list selects all rules, so there is nothing to add to it
+            select = self.select and self.select + select
+            ignore = [r for r in self.ignore if r not in override.select] + ignore
+        return dataclasses.replace(self, rules=rules, select=select, ignore=ignore)
 
 
 def find_config_file(start_dir: Path | None = None) -> Path | None:
@@ -240,9 +335,6 @@ def parse_inline_config(config_str: str) -> dict:
     Returns:
         Configuration dictionary.
     """
-    # Top-level config keys that should not be wrapped in [rules]
-    top_level_keys = {"select", "ignore", "exclude"}
-
     # Handle simple key=value format
     if "=" in config_str and not config_str.strip().startswith("["):
         # Convert MD003.style='atx' to [rules.MD003]\nstyle = 'atx'
@@ -250,7 +342,7 @@ def parse_inline_config(config_str: str) -> dict:
         key_path = key_path.strip()
         value = value.strip()
 
-        if key_path in top_level_keys:
+        if key_path in _TOP_LEVEL_KEYS:
             # Keep as top-level config
             config_str = f"{key_path} = {value}"
         elif "." in key_path:
@@ -262,14 +354,12 @@ def parse_inline_config(config_str: str) -> dict:
     return tomllib.loads(config_str)
 
 
-def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
-    """Build rule configurations from parsed config data.
-
-    Args:
-        config_data: Parsed configuration dictionary.
+def _build_rule_sections(config_data: dict) -> dict[str, tuple[RuleConfig, list[str]]]:
+    """Validate the `[rules.<rule>]` sections of parsed config data.
 
     Returns:
-        Mapping of rule ID to RuleConfig.
+        Mapping of rule ID, for each rule that has a section, to its config and the names of
+        the options set in the section.
 
     Raises:
         ConfigError: If a rule section names no rule, configures a rule twice, holds an
@@ -279,9 +369,7 @@ def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
     if not isinstance(rules_data, dict):
         raise ConfigError(f"rules: Expected a table, got {_toml_value(rules_data)}")
 
-    rule_configs = {
-        rule_id: rule_class.config_class() for rule_id, rule_class in RULE_REGISTRY.items()
-    }
+    sections: dict[str, tuple[RuleConfig, list[str]]] = {}
     # Sections may use a rule name or any case, so track the key each rule ID came from
     configured_keys: dict[str, str] = {}
     for key, options in rules_data.items():
@@ -292,8 +380,27 @@ def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
             raise ConfigError(f"rules.{key}: Duplicates rules.{configured_keys[rule_id]}")
         configured_keys[rule_id] = key
         config_class = RULE_REGISTRY[rule_id].config_class
-        rule_configs[rule_id] = _build_table(config_class, f"rules.{key}", options)
-    return rule_configs
+        sections[rule_id] = (_build_table(config_class, f"rules.{key}", options), list(options))
+    return sections
+
+
+def build_rule_configs(config_data: dict) -> dict[str, RuleConfig]:
+    """Build rule configurations from parsed config data.
+
+    Args:
+        config_data: Parsed configuration dictionary.
+
+    Returns:
+        Mapping of rule ID to RuleConfig, with the defaults for rules that are not configured.
+
+    Raises:
+        ConfigError: If a rule section is invalid; see _build_rule_sections().
+    """
+    rule_configs = {
+        rule_id: rule_class.config_class() for rule_id, rule_class in RULE_REGISTRY.items()
+    }
+    sections = _build_rule_sections(config_data)
+    return rule_configs | {rule_id: config for rule_id, (config, _) in sections.items()}
 
 
 def _string_list(config_data: dict, key: str) -> list[str]:
@@ -311,6 +418,52 @@ def _rule_list(config_data: dict, key: str) -> list[str]:
         return resolve_rule_names(names)
     except ConfigError as e:
         raise ConfigError(f"{key}: {e}") from None
+
+
+def _check_keys(config_data: dict, valid_keys: Iterable[str]) -> None:
+    for key in config_data:
+        if key not in valid_keys:
+            raise ConfigError(f"{key}: Unknown option (valid options: {', '.join(valid_keys)})")
+
+
+def _build_override(data: dict) -> Override:
+    """Validate one table of the `overrides` list. Errors name keys relative to the table."""
+    _check_keys(data, _OVERRIDE_KEYS)
+    files = _string_list(data, "files")
+    if not files:
+        raise ConfigError("files: Expected at least one path or glob pattern")
+    replace_selection = data.get("replace_selection", False)
+    if not _matches(replace_selection, bool):
+        raise _type_error("replace_selection", replace_selection, bool)
+    return Override(
+        files=files,
+        select=_rule_list(data, "select"),
+        ignore=_rule_list(data, "ignore"),
+        replace_selection=replace_selection,
+        rules={
+            rule_id: {name: getattr(config, name) for name in names}
+            for rule_id, (config, names) in _build_rule_sections(data).items()
+        },
+    )
+
+
+def _build_overrides(config_data: dict) -> list[Override]:
+    """Validate the `overrides` list."""
+    tables = config_data.get("overrides", [])
+    if not isinstance(tables, list):
+        raise ConfigError(
+            f"overrides: Expected a list of tables, each written as [[overrides]], "
+            f"got {_toml_value(tables)}"
+        )
+    overrides = []
+    for i, data in enumerate(tables):
+        if not isinstance(data, dict):
+            raise ConfigError(f"overrides[{i}]: Expected a table, got {_toml_value(data)}")
+        try:
+            overrides.append(_build_override(data))
+        except ConfigError as e:
+            raise ConfigError(f"overrides[{i}].{e}") from None
+    return overrides
 
 
 def _merge_inline_configs(config_strs: Iterable[str]) -> dict:
@@ -395,23 +548,20 @@ def build_configuration(config_data: dict, source: str | None = None) -> Configu
     Raises:
         ConfigError: If a key, rule name or option value is invalid.
     """
-    for key in config_data:
-        if key not in _TOP_LEVEL_KEYS:
-            valid = ", ".join(_TOP_LEVEL_KEYS)
-            raise ConfigError(f"{key}: Unknown option (valid options: {valid})")
+    _check_keys(config_data, _TOP_LEVEL_KEYS)
 
-    rules = build_rule_configs(config_data)
-    if source and source != "<inline>":
-        for rule_config in rules.values():
-            rule_config.config_dir = Path(source).resolve().parent
-
-    return Configuration(
-        rules=rules,
+    config = Configuration(
+        rules=build_rule_configs(config_data),
         select=_rule_list(config_data, "select"),
         ignore=_rule_list(config_data, "ignore"),
         exclude=_string_list(config_data, "exclude"),
+        overrides=_build_overrides(config_data),
         source=source,
     )
+    config_dir = config.config_dir
+    for rule_config in config.rules.values():
+        rule_config.config_dir = config_dir
+    return config
 
 
 def apply_cli_overrides(
@@ -431,18 +581,23 @@ def apply_cli_overrides(
         extend_ignore: Adds to the existing ignore list.
 
     Returns:
-        Modified Configuration.
+        New Configuration.
     """
-    if select:
-        config.select = list(select)
+    return dataclasses.replace(
+        config,
+        select=[*(select or config.select), *(extend_select or ())],
+        ignore=[*(ignore or config.ignore), *(extend_ignore or ())],
+    )
 
-    if ignore:
-        config.ignore = list(ignore)
 
-    if extend_select:
-        config.select.extend(extend_select)
+def resolve_file_config(
+    path: Path, config: Configuration, cli_flags: dict[str, tuple[str, ...]]
+) -> Configuration:
+    """The configuration for one file: overrides that match it, then command-line flags.
 
-    if extend_ignore:
-        config.ignore.extend(extend_ignore)
-
-    return config
+    Args:
+        path: File path.
+        config: Configuration without the flags applied, since they have the last word.
+        cli_flags: Keyword arguments of apply_cli_overrides().
+    """
+    return apply_cli_overrides(config.for_file(path), **cli_flags)
