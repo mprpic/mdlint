@@ -1,4 +1,5 @@
 from rich.console import Console
+from rich.markup import escape
 from rich.text import Text
 
 from mdlint.linter import LintResult
@@ -71,15 +72,18 @@ def print_results(
             max_id_width = max(max_id_width, len(v.rule_id))
 
     for file_result in result.files:
+        # Rich would read brackets in a path as markup and names such as ":x:" as emoji
+        path = escape(str(file_result.path))
+
         if file_result.error:
-            console.print(f"[red]{file_result.path}[/red]: Error: {file_result.error}")
+            console.print(f"[red]{path}[/red]: Error: {escape(file_result.error)}", emoji=False)
             continue
 
         if not file_result.violations:
             continue
 
         # File header
-        console.print(f"[bold]{file_result.path}[/bold] ({len(file_result.violations)})")
+        console.print(f"[bold]{path}[/bold] ({len(file_result.violations)})", emoji=False)
 
         # Violations
         for violation in file_result.violations:
