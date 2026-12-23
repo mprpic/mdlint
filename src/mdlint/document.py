@@ -669,6 +669,26 @@ class Document:
                 columns = range(offset + span_start + 1, offset + span_end + 1)
                 code_columns.setdefault(line_number, set()).update(columns)
 
+    @cached_property
+    def table_cell_offsets(self) -> dict[int, tuple[int, int]]:
+        """Map the token index of each table cell's text to the cell's offsets in its row.
+
+        The cells of a row share the row's line, so a search without these limits can pair a
+        stray backtick in one cell with a code span in the next. Offsets exclude the row's
+        container prefix.
+        """
+        offsets: dict[int, tuple[int, int]] = {}
+        ranges: Iterator[tuple[int, int]] = iter(())
+        for index, token in enumerate(self.tokens):
+            if token.type == "tr_open" and token.map:
+                row = token.map[0]
+                skip = len(self.container_prefix(row + 1))
+                ranges = iter(table_cell_ranges(self.lines[row][skip:]))
+            elif token.type in ("th_open", "td_open"):
+                # The parser adds empty cells to a row that has fewer than the header.
+                offsets[index + 1] = next(ranges, (0, 0))
+        return offsets
+
     def inline_sources(self) -> Iterator[tuple[int, str]]:
         """Yield the 1-indexed first line and the source of each text parsed as inline content.
 

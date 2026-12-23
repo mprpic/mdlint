@@ -65,11 +65,8 @@ This has `  spaces on both sides  ` in code.
     def check(self, document: Document, config: MD038Config) -> list[Violation]:
         """Check for spaces inside code span elements."""
         violations: list[Violation] = []
-        # Table cells of one row are separate inline tokens that share the row's map, so
-        # each cell's search continues where the previous cell's ended.
-        resume_at: dict[tuple[int, int], int] = {}
 
-        for token in document.tokens:
+        for index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.children or not token.map:
                 continue
 
@@ -79,8 +76,7 @@ This has `  spaces on both sides  ` in code.
             prefixes, source_lines = _strip_container_prefixes(document, raw_lines, start_line_1)
             source = "\n".join(source_lines)
 
-            row = (token.map[0], token.map[1])
-            search_pos = resume_at.get(row, 0)
+            search_pos, search_end = document.table_cell_offsets.get(index, (0, len(source)))
             for child in token.children:
                 if child.type != "code_inline":
                     continue
@@ -88,12 +84,12 @@ This has `  spaces on both sides  ` in code.
                 markup = child.markup
                 mlen = len(markup)
 
-                open_idx = _find_backtick_string(source, markup, search_pos)
+                open_idx = _find_backtick_string(source, markup, search_pos, search_end)
                 if open_idx is None:
                     continue
 
                 content_start = open_idx + mlen
-                close_idx = _find_backtick_string(source, markup, content_start)
+                close_idx = _find_backtick_string(source, markup, content_start, search_end)
                 if close_idx is None:
                     continue
 
@@ -147,18 +143,16 @@ This has `  spaces on both sides  ` in code.
                         )
                     )
 
-            resume_at[row] = search_pos
-
         return violations
 
     def fix(self, document: Document, config: MD038Config) -> str | None:
         """Fix spaces inside code span elements by stripping unnecessary whitespace."""
         lines = document.content.split("\n")
         changed = False
-        # As in check(), table cells of one row continue the previous cell's search.
-        resume_at: dict[tuple[int, int], int] = {}
+        # Fixing a table cell moves the cells after it in the same row.
+        row_shifts: dict[int, int] = {}
 
-        for token in document.tokens:
+        for index, token in enumerate(document.tokens):
             if token.type != "inline" or not token.children or not token.map:
                 continue
 
@@ -172,8 +166,10 @@ This has `  spaces on both sides  ` in code.
             new_source = source
             offset_adj = 0
 
-            row = (token.map[0], token.map[1])
-            search_pos = resume_at.get(row, 0)
+            row_shift = row_shifts.get(start_line_0, 0)
+            search_pos, search_end = document.table_cell_offsets.get(index, (0, len(source)))
+            search_pos += row_shift
+            search_end += row_shift
             for child in token.children:
                 if child.type != "code_inline":
                     continue
@@ -181,12 +177,12 @@ This has `  spaces on both sides  ` in code.
                 markup = child.markup
                 mlen = len(markup)
 
-                open_idx = _find_backtick_string(source, markup, search_pos)
+                open_idx = _find_backtick_string(source, markup, search_pos, search_end)
                 if open_idx is None:
                     continue
 
                 content_start = open_idx + mlen
-                close_idx = _find_backtick_string(source, markup, content_start)
+                close_idx = _find_backtick_string(source, markup, content_start, search_end)
                 if close_idx is None:
                     continue
 
@@ -228,8 +224,7 @@ This has `  spaces on both sides  ` in code.
                 offset_adj += len(new_span) - old_span_len
                 changed = True
 
-            # The next cell reads the rewritten row, so resume in its coordinates.
-            resume_at[row] = search_pos + offset_adj
+            row_shifts[start_line_0] = row_shift + offset_adj
 
             if new_source != source:
                 new_lines = [
@@ -271,16 +266,16 @@ def _strip_container_prefixes(
     return prefixes, contents
 
 
-def _find_backtick_string(source: str, markup: str, start: int) -> int | None:
-    """Find the next occurrence of a backtick string that is not part of a longer run.
+def _find_backtick_string(source: str, markup: str, start: int, end: int) -> int | None:
+    """Find the next backtick string in source[start:end] that is not part of a longer run.
 
     Per CommonMark spec, a backtick string is a string of one or more backtick
     characters that is neither preceded nor followed by a backtick character.
     """
     mlen = len(markup)
     pos = start
-    while pos <= len(source) - mlen:
-        idx = source.find(markup, pos)
+    while pos <= end - mlen:
+        idx = source.find(markup, pos, end)
         if idx < 0:
             return None
         # Must not be preceded by a backtick
@@ -288,8 +283,8 @@ def _find_backtick_string(source: str, markup: str, start: int) -> int | None:
             pos = idx + 1
             continue
         # Must not be followed by a backtick
-        end = idx + mlen
-        if end < len(source) and source[end] == "`":
+        after = idx + mlen
+        if after < len(source) and source[after] == "`":
             pos = idx + 1
             continue
         return idx
