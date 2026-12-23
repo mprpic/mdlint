@@ -289,31 +289,57 @@ def _rule_list(config_data: dict, key: str) -> list[str]:
         raise ConfigError(f"{key}: {e}") from None
 
 
-def load_config(config_path: str | None = None) -> Configuration:
+def _merge_inline_configs(config_strs: Iterable[str]) -> dict:
+    """Merge inline TOML values, so that each repeated --config adds to the ones before it.
+
+    A later value replaces an earlier one for the same option. Each value is validated before
+    merging, so an invalid one is reported even if a later value replaces it.
+    """
+    merged: dict = {"rules": {}}
+    for config_str in config_strs:
+        config_data = parse_inline_config(config_str)
+        build_configuration(config_data)
+        for key, options in config_data.pop("rules", {}).items():
+            # The values may refer to the same rule by ID and by name
+            merged["rules"].setdefault(resolve_rule_id(key), {}).update(options)
+        merged.update(config_data)
+    return merged
+
+
+def load_config(config_path: str | tuple[str, ...] | None = None) -> Configuration:
     """Load configuration from file or defaults.
 
     Args:
-        config_path: Explicit config path or inline TOML.
+        config_path: Explicit config path or inline TOML. Several inline TOML values are
+            merged, but a path cannot be combined with other values.
 
     Returns:
         Merged Configuration object.
 
     Raises:
-        ConfigError: If the config file is missing, is not valid TOML, or holds invalid
-            settings. The message names the config source.
+        ConfigError: If the config file is missing, is not valid TOML, holds invalid
+            settings, or is combined with other values. The message names the config source.
     """
+    config_values = (config_path,) if isinstance(config_path, str) else config_path or ()
+    # An empty value, such as an unset shell variable, counts as not given
+    config_values = tuple(value for value in config_values if value)
     config_data: dict = {}
     source: str | None = None
 
-    if config_path:
-        if Path(config_path).is_file():
-            source = str(Path(config_path))
-        elif "=" in config_path:
+    for value in config_values:
+        if Path(value).is_file():
+            source = str(Path(value))
+            if len(config_values) > 1:
+                raise ConfigError(
+                    f"{source}: A config file cannot be combined with other --config values"
+                )
+        elif "=" in value:
             # Treat as inline TOML
             source = "<inline>"
         else:
-            raise ConfigError(f"Config file not found: {config_path}")
-    else:
+            raise ConfigError(f"Config file not found: {value}")
+
+    if not config_values:
         # Search for config file
         found_path = find_config_file()
         if found_path:
@@ -321,7 +347,7 @@ def load_config(config_path: str | None = None) -> Configuration:
 
     try:
         if source == "<inline>":
-            config_data = parse_inline_config(config_path or "")
+            config_data = _merge_inline_configs(config_values)
         elif source:
             config_data = parse_toml_file(Path(source))
 
