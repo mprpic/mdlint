@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from mdlint.document import Document
+from mdlint.linter import Linter
 from mdlint.suppression import Directive, _is_suppressed, _parse_directives, filter_suppressed
 from mdlint.violation import Violation
+from tests.conftest import load_fixture
 
 
 def _make_doc(content: str) -> Document:
@@ -325,3 +327,21 @@ class TestFilterSuppressed:
         result = filter_suppressed(doc, [])
 
         assert result == []
+
+
+class TestContainers:
+    """Directives inside blockquotes and list items, linted as whole documents."""
+
+    def test_all_kinds(self) -> None:
+        result = Linter().lint_stdin(load_fixture("suppression", "containers.md"))
+
+        assert [(v.line, v.rule_id) for v in result.violations] == [
+            (6, "MD033"),
+            (13, "MD033"),
+            (23, "MD033"),
+        ]
+
+    def test_code_blocks_excluded(self) -> None:
+        doc = _make_doc(load_fixture("suppression", "containers_code_block.md"))
+
+        assert _parse_directives(doc) == []

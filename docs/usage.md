@@ -211,6 +211,10 @@ mdlint rule MD003 --show-examples
 You can suppress specific rule violations inline using HTML comment directives (ignored inside code blocks). This is
 useful when a violation is intentional, and you don't want to disable the rule globally.
 
+A directive must be the only content on its line. Inside a blockquote or list item, it follows the `>` or the
+indentation, and it can also share a line with the list marker (`- <!-- mdlint: disable MD013 -->`). It applies to the
+lines after it whether or not they are in the same quote or item.
+
 Suppress one or more rules from a specific point until re-enabled:
 
 ```markdown
