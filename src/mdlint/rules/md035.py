@@ -123,8 +123,8 @@ Final section.
         """Fix horizontal rules to use a consistent style.
 
         A rule is left unchanged when the new style would change what the line means: a
-        dash rule under paragraph text becomes a setext heading underline, one on the first
-        line can open front matter, and one after a bullet of the same character turns the
+        dash rule under paragraph text becomes a setext heading underline, `---` on the first
+        line can open front matter, and a rule after a bullet of the same character turns the
         list item into a single rule.
         """
         violations = self.check(document, config)
@@ -157,7 +157,7 @@ Final section.
 
             if setext_underline and line_num - 1 in paragraph_ends:
                 continue
-            if line_num == 1 and fixed.startswith("---"):
+            if line_num == 1 and fixed.rstrip() == "---":
                 continue
             if style_char and style_char in prefix:
                 continue

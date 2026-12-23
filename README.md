@@ -168,6 +168,9 @@ mdlint check --config path/to/config.toml
 # Inline configuration
 mdlint check --config "MD003.style='atx'"
 
+# Several inline options (merged; a later value wins for the same option)
+mdlint check --config "MD003.style='atx'" --config "MD013.line_length=100"
+
 # Select specific rules (replaces config select list)
 mdlint check --select MD001 --select MD003
 

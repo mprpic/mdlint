@@ -271,6 +271,8 @@ class TestFixPreservesRendering:
             ("MD046", {"style": "fenced"}, "rendering_code_tab.md"),  # code would leave the list
             ("MD003", {"style": "atx"}, "rendering_setext_hash.md"),  # "#" would close the ATX
             ("MD029", {"style": "ordered"}, "rendering_wide_numbers.md"),  # "10." needs 4 spaces
+            ("MD030", {"ol_multi": 2}, "rendering_code_indent.md"),  # code would lose a space
+            ("MD012", {}, "rendering_html_pre.md"),  # <pre> would lose a blank line
         ],
     )
     def test_fix_changing_rendering_is_discarded(
@@ -286,6 +288,44 @@ class TestFixPreservesRendering:
         assert fixed == content
         assert result.violations
         assert result.refused_fixes == [rule_id]
+
+    @pytest.mark.parametrize(
+        ("rule_id", "before", "after"),
+        [("MD009", "one   \n", "one\n"), ("MD010", "two\tthree", "two three")],
+    )
+    def test_code_whitespace_fixed_when_enabled(
+        self, rule_id: str, before: str, after: str
+    ) -> None:
+        """`code_blocks = true` asks for whitespace in code to be changed."""
+        configs = build_rule_configs({"rules": {rule_id: {"code_blocks": True}}})
+        linter = Linter(rule_configs=configs, enabled_rules={rule_id})
+        content = load_fixture("linter", "code_whitespace.md")
+
+        result, fixed = linter.fix_stdin(content)
+
+        assert fixed == content.replace(before, after)
+        assert fixed != content
+        assert result.refused_fixes == []
+
+    @pytest.mark.parametrize(
+        ("rule_id", "fixture"),
+        [
+            ("MD030", "code_trailing_space.md"),  # the blank code line gains a trailing space
+            ("MD010", "pre_like_tag.md"),  # <pre-commit> does not start a <pre>
+        ],
+    )
+    def test_fix_keeping_displayed_code_is_applied(self, rule_id: str, fixture: str) -> None:
+        result, _ = Linter(enabled_rules={rule_id}).fix_stdin(load_fixture("linter", fixture))
+
+        assert result.violations == []
+        assert result.refused_fixes == []
+
+    def test_final_newline_added_to_unclosed_fence(self) -> None:
+        """The newline becomes part of the code, but ends its last line without showing."""
+        result, fixed = Linter(enabled_rules={"MD047"}).fix_stdin("```text\ncode")
+
+        assert fixed == "```text\ncode\n"
+        assert result.refused_fixes == []
 
     def test_rule_meant_to_change_rendering_still_fixes(self) -> None:
         """MD034 turns a bare URL into a link, which is a rendering change it is meant to make."""

@@ -628,6 +628,18 @@ class TestCLIConfigErrors:
         assert result.exit_code == 1
         assert "MD013" in result.output
 
+    def test_repeated_inline_configs_merge(self) -> None:
+        runner = CliRunner()
+        options = ["-c", "MD051.ignore_case=true", "-c", "MD051.ignored_pattern='^zzz'"]
+
+        result = runner.invoke(
+            cli,
+            ["check", "--select", "MD051", *options, "-"],
+            input="# Missing\n\n[a](#MISSING)\n[b](#zzz)\n",
+        )
+
+        assert result.exit_code == 0, result.output
+
 
 class TestCLIRuleNames:
     """Rules can be referred to by ID or name, in any case."""

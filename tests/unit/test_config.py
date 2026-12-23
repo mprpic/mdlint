@@ -370,6 +370,22 @@ class TestLoadConfigErrors:
         ):
             load_config(config_path=str(missing))
 
+    @pytest.mark.parametrize("file_first", [True, False])
+    def test_file_combined_with_other_config(self, tmp_path: Path, file_first: bool) -> None:
+        """Settings are never merged into a config file, so neither value may be dropped."""
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text('ignore = ["MD001"]\n')
+        values = (str(config_file), "MD013.line_length=100")
+
+        with pytest.raises(
+            ConfigError, match=f"^{re.escape(str(config_file))}: A config file cannot be combined"
+        ):
+            load_config(config_path=values if file_first else values[::-1])
+
+    def test_invalid_inline_value_replaced_by_later_one(self) -> None:
+        with pytest.raises(ConfigError, match=r"^<inline>: rules\.MD013\.line_length: Expected"):
+            load_config(config_path=("MD013.line_length='x'", "MD013.line_length=100"))
+
     def test_rule_error_names_source(self, tmp_path: Path) -> None:
         config_file = tmp_path / ".mdlint.toml"
         config_file.write_text("[rules.MD013]\nstern = true\n")
@@ -493,6 +509,23 @@ class TestLoadConfig:
         config = result.rules["MD013"]
         assert isinstance(config, MD013Config)
         assert config.line_length == 100
+
+    def test_inline_configs_merge(self) -> None:
+        """Repeated values add up, later ones win per option, and rule names match IDs."""
+        result = load_config(
+            config_path=(
+                "MD013.line_length=100",
+                "MD013.strict=true",
+                "line-length.line_length=90",
+                "ignore=['MD001']",
+                "MD003.style='atx'",
+                "ignore=['MD041']",
+            )
+        )
+
+        assert result.rules["MD013"] == MD013Config(line_length=90, strict=True)
+        assert result.rules["MD003"] == MD003Config(style="atx")
+        assert result.ignore == ["MD041"]
 
 
 class TestApplyCliOverrides:

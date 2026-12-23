@@ -275,6 +275,22 @@ class TestMD035:
         assert result == "# Document\n\nParagraph text\n- - -\n\n- - -\n"
         assert rule.fix(Document(Path("test.md"), result), config) is None
 
+    def test_four_dashes_are_not_front_matter(self, rule: MD035, config: MD035Config) -> None:
+        """Rules between lines of four dashes are checked, and `----` is safe on line 1."""
+        content = load_fixture("md035", "four_dash_first_line.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) == "----\n\n----\n\n----\n"
+
+    def test_fix_applies_longer_dash_rule_on_first_line(self, rule: MD035) -> None:
+        """Only `---` opens front matter, so a longer dash rule is applied on line 1."""
+        content = load_fixture("md035", "first_line.md")
+        doc = Document(Path("test.md"), content)
+        result = rule.fix(doc, MD035Config(style="----"))
+        assert result is not None
+        assert result.startswith("----\n")
+
     def test_fix_declines_front_matter_opener(self, rule: MD035) -> None:
         """A dash rule on the first line would open front matter."""
         config = MD035Config(style="---")

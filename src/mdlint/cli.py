@@ -81,9 +81,8 @@ def cli() -> None:
     "--config",
     "-c",
     "config_path",
-    type=str,
-    default=None,
-    help="Path to config file or inline TOML (e.g., MD003.style='atx').",
+    multiple=True,
+    help="Path to config file or inline TOML (e.g., MD003.style='atx'). Inline TOML is repeatable.",
 )
 @click.option(
     "--select",
@@ -159,7 +158,7 @@ def cli() -> None:
 def check(
     paths: tuple[str, ...],
     output_format: str,
-    config_path: str | None,
+    config_path: tuple[str, ...],
     select: tuple[str, ...],
     ignore: tuple[str, ...],
     extend_select: tuple[str, ...],

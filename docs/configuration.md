@@ -65,6 +65,7 @@ The configuration is checked before any file is linted. mdlint exits with code 2
 config source, rule and option when it finds:
 
 - invalid TOML, or a `--config` path that does not exist
+- a `--config` path combined with another `--config` value
 - a top-level key other than `select`, `ignore`, `exclude` and `rules`, such as a misspelled `selct`
 - an unknown rule or option (option names use underscores: `line_length`, not `line-length`)
 - a value of the wrong type, such as a string where a list is expected (`allowed_elements = ["br", "img"]`, not
@@ -107,6 +108,9 @@ mdlint check --config path/to/config.toml
 # Inline configuration
 mdlint check --config "MD003.style='atx'"
 
+# Several inline options (merged; a later value wins for the same option)
+mdlint check --config "MD003.style='atx'" --config "MD013.line_length=100"
+
 # Select specific rules (replaces config select list)
 mdlint check --select MD001 --select MD003
 
@@ -118,4 +122,5 @@ mdlint check --extend-select MD004 --extend-ignore MD005
 ```
 
 A `--config` value that is not an existing file is treated as inline TOML when it contains `=`, and is reported as a
-missing file otherwise.
+missing file otherwise. Inline values can be repeated, but a config file cannot be combined with any other `--config`
+value.

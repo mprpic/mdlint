@@ -36,7 +36,7 @@ def _parse_directives(document: Document) -> list[Directive]:
     for line_num, line in enumerate(document.lines, start=1):
         if line_num in code_block_lines:
             continue
-        match = DIRECTIVE_PATTERN.match(line)
+        match = DIRECTIVE_PATTERN.match(line[len(document.container_prefix(line_num)) :])
         if match:
             kind = match.group(1)
             names = (match.group(2) or "").replace(",", " ").split()
@@ -152,7 +152,18 @@ def _needed_on_its_own_line(
     that wants a blank line, such as MD022 above a heading. That rule then reports nothing in
     the directive's reach, yet deleting the directive brings its violation back.
     """
-    lines = document.lines[: directive.line - 1] + document.lines[directive.line :]
+    index = directive.line - 1
+    lines = document.lines[:index] + document.lines[index + 1 :]
+    prefix = document.container_prefix(directive.line)
+    if prefix.strip(" \t>"):
+        # The list marker has to stay: with the item's next line moved up behind it, or alone
+        # if that line does not start with the item's indentation.
+        indent = document.continuation_prefix(directive.line)
+        following = (document.get_line(directive.line + 1) or "").expandtabs(4)
+        if following.startswith(indent):
+            lines[index] = prefix + following[len(indent) :]
+        else:
+            lines.insert(index, prefix.rstrip())
     return len(rule.check(Document(document.path, "\n".join(lines)), config)) > count
 
 
@@ -160,7 +171,7 @@ def _directive_violation(document: Document, directive: Directive, message: str)
     line = document.lines[directive.line - 1]
     return Violation(
         line=directive.line,
-        column=len(line) - len(line.lstrip()) + 1,
+        column=line.index("<!--") + 1,
         rule_id=MDL001.id,
         rule_name=MDL001.name,
         message=message,

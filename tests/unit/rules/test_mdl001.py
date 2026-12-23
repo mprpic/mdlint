@@ -121,6 +121,21 @@ class TestMDL001:
             context="  <!-- mdlint: disable MD31 -->",
         )
 
+    def test_directives_in_containers(self) -> None:
+        """Columns point at the directive, after any blockquote and list markers.
+
+        The last two directives separate a fence from the list item above, so they are needed.
+        """
+        result = Linter().lint_stdin(load_fixture("mdl001", "containers.md"))
+
+        assert [(v.line, v.column, v.message) for v in result.violations] == [
+            (5, 3, "Unused suppression: MD033"),
+            (7, 3, "Unknown rule in suppression directive: MD999"),
+            (11, 4, "Unused suppression: MD029"),
+            (15, 4, "Unused suppression: MD033"),
+            (18, 5, "Unused suppression: MD034"),
+        ]
+
     def test_judged_after_fixing(self) -> None:
         """With --fix, directives are judged against the fixed document."""
         # The MD012 fix removes two blank lines, moving the directive from line 5 to line 3.

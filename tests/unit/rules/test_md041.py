@@ -108,6 +108,20 @@ class TestMD041:
 
         assert len(violations) == 0
 
+    def test_toml_front_matter_with_title(self, rule: MD041, config: MD041Config) -> None:
+        """A title in TOML front matter satisfies the rule."""
+        content = load_fixture("md041", "toml_front_matter_title.md")
+        doc = Document(Path("toml_front_matter_title.md"), content)
+
+        assert rule.check(doc, config) == []
+
+    def test_four_dashes_are_not_front_matter(self, rule: MD041, config: MD041Config) -> None:
+        """A title between lines of four dashes is body text, not front matter."""
+        content = load_fixture("md041", "four_dash_first_line.md")
+        doc = Document(Path("four_dash_first_line.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [1]
+
     def test_front_matter_without_title(self, rule: MD041, config: MD041Config) -> None:
         """Front matter without title key should trigger violation."""
         content = load_fixture("md041", "front_matter_no_title.md")

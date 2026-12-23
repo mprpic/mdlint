@@ -138,6 +138,15 @@ class TestMD025:
         assert len(violations) == 1
         assert violations[0].line == 5
 
+    def test_toml_front_matter_title_counts_as_top_level(self, rule: MD025) -> None:
+        """A TOML front matter title counts like a YAML one."""
+        content = load_fixture("md025", "toml_front_matter_title.md")
+        doc = Document(Path("toml_front_matter_title.md"), content)
+
+        violations = rule.check(doc, MD025Config(front_matter_title=_TITLE))
+
+        assert [v.line for v in violations] == [5]
+
     def test_front_matter_without_title(self, rule: MD025) -> None:
         """Front matter without a title does not count as a heading."""
         content = load_fixture("md025", "front_matter_no_title.md")
