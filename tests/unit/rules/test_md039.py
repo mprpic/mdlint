@@ -417,6 +417,16 @@ class TestMD039:
         assert [v.line for v in rule.check(doc, config)] == [3, 6]
         assert rule.fix(doc, config) is None
 
+    def test_fix_blank_text_after_brackets(self, rule: MD039, config: MD039Config) -> None:
+        """Blank link text stays where emptying it could make a collapsed reference."""
+        content = load_fixture("md039", "blank_text_after_brackets.md")
+        doc = Document(Path("test.md"), content)
+
+        assert sorted({v.line for v in rule.check(doc, config)}) == [3, 5, 8, 10, 12]
+        assert rule.fix(doc, config) == content.replace("[ref] [ ]", "[ref] []").replace(
+            "[ x ]", "[x]"
+        )
+
     @pytest.mark.parametrize(
         ("content", "expected"),
         [

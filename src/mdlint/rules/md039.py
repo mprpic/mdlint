@@ -116,10 +116,14 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
         """Fix spaces inside link text by stripping leading/trailing spaces."""
         edits: set[tuple[int, int, int]] = set()
         for link in self._find_spaced_links(document):
+            line_num, column = link.opening
+            # Empty brackets after a label, as in "[label][](url)", read as a collapsed
+            # reference and the link is lost, so blank text right after brackets stays.
+            if not link.text.strip(" \t") and document.lines[line_num - 1][:column].endswith("]"):
+                continue
             # Two spaces before a line break render as a hard break, and an unescaped
             # backslash would escape the closing bracket, so those spaces stay.
             if link.leading and not re.match(r"[ \t]{2,}\n", link.text):
-                line_num, column = link.opening
                 edits.add((line_num, column + 1, column + 1 + link.leading))
             stripped = link.text.rstrip(" \t")
             backslashes = len(stripped) - len(stripped.rstrip("\\"))
