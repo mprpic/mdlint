@@ -27,6 +27,7 @@ from mdlint.rules.md007 import MD007Config
 from mdlint.rules.md013 import MD013Config
 from mdlint.rules.md033 import MD033Config
 from mdlint.rules.md041 import MD041Config
+from mdlint.rules.md044 import MD044Config
 from mdlint.rules.mdl002 import MDL002Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
 from tests.conftest import fixture_path
@@ -561,6 +562,13 @@ class TestLoadConfig:
         config = result.rules["MD013"]
         assert isinstance(config, MD013Config)
         assert config.line_length == 100
+
+    def test_inline_config_longer_than_a_file_name(self) -> None:
+        names = [f"Name{i:06}" for i in range(1000)]
+
+        result = load_config(config_path=f"MD044.names={names}")
+
+        assert result.rules["MD044"] == MD044Config(names=names)
 
     def test_inline_configs_merge(self) -> None:
         """Repeated values add up, later ones win per option, and rule names match IDs."""

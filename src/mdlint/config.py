@@ -504,7 +504,8 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
     source: str | None = None
 
     for value in config_values:
-        if Path(value).is_file():
+        # Before Python 3.14, Path.is_file() raises an error if the value is too long for a path
+        if os.path.isfile(Path(value)):
             source = str(Path(value))
             if len(config_values) > 1:
                 raise ConfigError(
