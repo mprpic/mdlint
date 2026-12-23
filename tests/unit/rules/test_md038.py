@@ -355,3 +355,50 @@ class TestMD038:
         assert result is not None
         assert result.splitlines()[4:6] == ["| `x`  | `y`   |", "| `ok`  | `z`   |"]
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_backtick_edges(self, rule: MD038, config: MD038Config) -> None:
+        """A single space between a backtick in the code and the delimiter is needed."""
+        content = load_fixture("md038", "backtick_edges.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (5, 12, "Code span has leading space(s)"),
+            (7, 15, "Code span has trailing space(s)"),
+            (9, 10, "Code span has leading space(s)"),
+            (9, 14, "Code span has trailing space(s)"),
+            (11, 21, "Code span has leading space(s)"),
+            (11, 23, "Code span has trailing space(s)"),
+            (13, 16, "Code span has trailing space(s)"),
+            (15, 31, "Code span has trailing space(s)"),
+            (17, 12, "Code span has leading space(s)"),
+        ]
+
+    def test_fix_backtick_edges(self, rule: MD038, config: MD038Config) -> None:
+        """Fix keeps backticks in the code apart from the delimiter."""
+        content = load_fixture("md038", "backtick_edges.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, config)
+
+        assert result is not None
+        lines = result.splitlines()
+        assert lines[2] == content.splitlines()[2]
+        assert lines[4:15:2] == [
+            "Leading: `` `x`` here.",
+            "Trailing: ``x` `` here.",
+            "Both: `` `x` `` here.",
+            "Only a backtick: `` ` `` here.",
+            "One side: `` `x `` here.",
+            "Needed on the left only: `` `x`` here.",
+        ]
+        assert lines[16:] == ["> Quoted `` `x", "> y`` here."]
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_does_not_open_code_block(self, rule: MD038, config: MD038Config) -> None:
+        """Without its indentation, the closing delimiter would start a fenced code block."""
+        doc = Document(Path("test.md"), "a ```x\n    ``` b\n")
+
+        assert len(rule.check(doc, config)) == 1
+        assert rule.fix(doc, config) is None

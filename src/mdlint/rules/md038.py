@@ -23,7 +23,8 @@ class MD038(Rule[MD038Config]):
         "adjacent to the backticks. For example: `` `  some code  ` `` "
         "instead of `` `some code` ``. Per the CommonMark specification, symmetric "
         "single-space padding (e.g., `` ` code ` ``) is valid because the parser "
-        "strips one space from each side, so it is not flagged by this rule."
+        "strips one space from each side, so it is not flagged by this rule. Neither is "
+        "a single space that separates a backtick in the code from the delimiter."
     )
 
     rationale = (
@@ -106,8 +107,7 @@ This has `  spaces on both sides  ` in code.
                     effective = raw_content
                     padding_offset = 0
 
-                has_leading = effective.startswith((" ", "\t"))
-                has_trailing = effective.endswith((" ", "\t"))
+                has_leading, has_trailing = _extra_spaces(effective, bool(padding_offset))
 
                 if has_leading:
                     char_offset = content_start + padding_offset
@@ -196,8 +196,7 @@ This has `  spaces on both sides  ` in code.
                     effective = raw_content
                     had_padding = False
 
-                has_leading = effective.startswith((" ", "\t"))
-                has_trailing = effective.endswith((" ", "\t"))
+                has_leading, has_trailing = _extra_spaces(effective, had_padding)
 
                 if not has_leading and not has_trailing:
                     continue
@@ -207,7 +206,13 @@ This has `  spaces on both sides  ` in code.
                 if had_padding:
                     new_span = f"{markup} {stripped} {markup}"
                 else:
-                    new_span = f"{markup}{stripped}{markup}"
+                    # A backtick touching the delimiter would become part of it.
+                    lead = " " if stripped.startswith("`") else ""
+                    trail = " " if stripped.endswith("`") else ""
+                    new_span = f"{markup}{lead}{stripped}{trail}{markup}"
+
+                if mlen >= 3 and stripped.endswith("\n"):
+                    continue  # at the start of a line, the delimiter would open a code block
 
                 old_span_len = close_idx + mlen - open_idx
                 adj_start = open_idx + offset_adj
@@ -229,6 +234,17 @@ This has `  spaces on both sides  ` in code.
         if not changed:
             return None
         return "\n".join(lines)
+
+
+def _extra_spaces(content: str, padded: bool) -> tuple[bool, bool]:
+    """Return whether content has unnecessary leading and trailing spaces.
+
+    Without padding on both sides, a single space next to a backtick is what separates it
+    from the delimiter, so that space is necessary.
+    """
+    leading = content.startswith((" ", "\t")) and (padded or not content.startswith(" `"))
+    trailing = content.endswith((" ", "\t")) and (padded or not content.endswith("` "))
+    return leading, trailing
 
 
 def _strip_container_prefixes(
