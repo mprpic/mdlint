@@ -177,5 +177,5 @@ mdlint check --extend-select MD004 --extend-ignore MD005
 ```
 
 A `--config` value that is not an existing file is treated as inline TOML when it contains `=`, and is reported as a
-missing file otherwise. Inline values can be repeated, but a config file cannot be combined with any other `--config`
-value.
+missing file otherwise. One inline value can hold several options on separate lines. Inline values can be repeated, but
+a config file cannot be combined with any other `--config` value.

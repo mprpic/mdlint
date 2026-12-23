@@ -329,29 +329,31 @@ def parse_toml_file(path: Path) -> dict:
 def parse_inline_config(config_str: str) -> dict:
     """Parse inline TOML configuration string.
 
+    Rule options may leave out the `rules` table, to keep them short on the command line.
+
     Args:
         config_str: Inline TOML string (e.g., "MD003.style='atx'").
 
     Returns:
-        Configuration dictionary.
+        Configuration dictionary, in the shape of a .mdlint.toml file.
+
+    Raises:
+        ConfigError: If a rule is configured both inside and outside the `rules` table.
     """
-    # Handle simple key=value format
-    if "=" in config_str and not config_str.strip().startswith("["):
-        # Convert MD003.style='atx' to [rules.MD003]\nstyle = 'atx'
-        key_path, value = config_str.split("=", 1)
-        key_path = key_path.strip()
-        value = value.strip()
-
-        if key_path in _TOP_LEVEL_KEYS:
-            # Keep as top-level config
-            config_str = f"{key_path} = {value}"
-        elif "." in key_path:
-            rule_id, param = key_path.rsplit(".", 1)
-            config_str = f"[rules.{rule_id}]\n{param} = {value}"
-        else:
-            config_str = f"[rules]\n{key_path} = {value}"
-
-    return tomllib.loads(config_str)
+    config_data = tomllib.loads(config_str.strip())
+    # Other unknown keys stay where they are, so that they are reported as top-level options
+    sections = {
+        key: config_data.pop(key)
+        for key, value in list(config_data.items())
+        if key not in _TOP_LEVEL_KEYS and (isinstance(value, dict) or resolve_rule_id(key))
+    }
+    rules = config_data.setdefault("rules", {})
+    if isinstance(rules, dict):
+        for key, options in sections.items():
+            if key in rules:
+                raise ConfigError(f"rules.{key}: Duplicates {key}")
+            rules[key] = options
+    return config_data
 
 
 def _build_rule_sections(config_data: dict) -> dict[str, tuple[RuleConfig, list[str]]]:

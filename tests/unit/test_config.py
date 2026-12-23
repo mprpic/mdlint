@@ -168,6 +168,25 @@ class TestParseInlineConfig:
 
         assert result["rules"]["MD003"]["style"] == "atx"
 
+    def test_parse_several_dotted_keys(self) -> None:
+        result = parse_inline_config(
+            "MD051.ignore_case=true\nignore=['MD001']\nMD051.ignored_pattern='^zzz'\n"
+            "MD003.style='atx'\n[rules.MD013]\nline_length=100"
+        )
+
+        assert result == {
+            "ignore": ["MD001"],
+            "rules": {
+                "MD051": {"ignore_case": True, "ignored_pattern": "^zzz"},
+                "MD003": {"style": "atx"},
+                "MD013": {"line_length": 100},
+            },
+        }
+
+    def test_surrounding_whitespace_is_ignored(self) -> None:
+        """A shell keeps the carriage return at the end of "$(cat file)"."""
+        assert parse_inline_config("MD003.style='atx'\r") == {"rules": {"MD003": {"style": "atx"}}}
+
     def test_invalid_toml_raises_error(self) -> None:
         """Invalid TOML raises TOMLDecodeError."""
         with pytest.raises(tomllib.TOMLDecodeError):
@@ -495,6 +514,25 @@ class TestLoadConfigErrors:
     def test_unknown_key_in_inline_config(self) -> None:
         with pytest.raises(ConfigError, match=r"^<inline>: selct: Unknown option"):
             load_config(config_path="select = ['MD001']\nselct = ['MD002']")
+
+    @pytest.mark.parametrize(
+        ("config", "message"),
+        [
+            ("MD999.style='atx'", "rules.MD999: Unknown rule"),
+            ("MD013=100", "rules.MD013: Expected a table of options, got 100"),
+            ("select.MD013=true", 'select: Expected a list of strings, got {"MD013": true}'),
+            ("MD013.strict=true\nrules=1", "rules: Expected a table, got 1"),
+            (
+                "MD013.strict=true\n[rules.MD013]\nline_length=100",
+                "rules.MD013: Duplicates MD013",
+            ),
+        ],
+    )
+    def test_misplaced_key_in_inline_config(self, config: str, message: str) -> None:
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(config_path=config)
+
+        assert str(exc_info.value) == f"<inline>: {message}"
 
     @pytest.mark.parametrize("key", ["select", "ignore"])
     def test_unknown_rule_in_rule_list(self, tmp_path: Path, key: str) -> None:
