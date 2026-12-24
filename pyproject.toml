@@ -32,6 +32,7 @@ dependencies = [
     "rich-click>=1.8.0",
     "rich>=13.0.0",
     "ignore-python>=0.1.0",
+    "pyyaml>=6.0.1",
 ]
 
 [project.scripts]

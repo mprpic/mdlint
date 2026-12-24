@@ -30,6 +30,7 @@ from mdlint.rules.md041 import MD041Config
 from mdlint.rules.md044 import MD044Config
 from mdlint.rules.mdl002 import MDL002Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
+from mdlint.rules.mdl005 import KeySchema, MDL005Config
 from tests.conftest import fixture_path
 
 
@@ -362,6 +363,7 @@ class TestTableListOptions:
         ("patterns", "message"),
         [
             ("TODO", ': Expected a list of tables, got "TODO"'),
+            ({"pattern": "a"}, ': Expected a list of tables, got {"pattern": "a"}'),
             (["TODO"], '[0]: Expected a table of options, got "TODO"'),
             ([{"pattern": "a"}, {"message": "b"}], "[1]: Missing option pattern"),
             ([{"pattern": 1}], "[0].pattern: Expected a string, got 1"),
@@ -387,6 +389,76 @@ class TestTableListOptions:
 
         assert isinstance(config, MDL003Config)
         assert config.patterns == [ForbiddenPattern("a=b")]
+
+
+class TestNamedTableOptions:
+    """Options that hold tables or strings under names the user chooses."""
+
+    def test_named_tables_become_dataclasses(self) -> None:
+        options = {
+            "rejected_keys": {"parent": "use parents"},
+            "keys": {"title": {"non_empty": True}, "date": {"type": "date"}},
+        }
+
+        config = build_rule_configs({"rules": {"MDL005": options}})["MDL005"]
+
+        assert config == MDL005Config(
+            rejected_keys={"parent": "use parents"},
+            keys={"title": KeySchema(non_empty=True), "date": KeySchema(type="date")},
+        )
+
+    @pytest.mark.parametrize(
+        ("options", "message"),
+        [
+            ({"keys": ["title"]}, 'keys: Expected a table of tables, got ["title"]'),
+            ({"keys": {"a": "string"}}, 'keys.a: Expected a table of options, got "string"'),
+            (
+                {"keys": {"a": {"type": "str"}}},
+                'keys.a.type: Expected one of "string", "int", "float", "bool", "date", "list", '
+                '"map", got "str"',
+            ),
+            ({"keys": {"a": {"values": "b"}}}, 'keys.a.values: Expected a list, got "b"'),
+            (
+                {"keys": {"a": {"non-empty": True}}},
+                "keys.a.non-empty: Unknown option (did you mean non_empty?)",
+            ),
+            (
+                {"keys": {"a": {"pattern": "("}}},
+                "keys.a.pattern: Invalid regular expression: "
+                "missing ), unterminated subpattern at position 0",
+            ),
+            (
+                {"rejected_keys": ["parent"]},
+                'rejected_keys: Expected a table of strings, got ["parent"]',
+            ),
+            (
+                {"rejected_keys": {"parent": 1}},
+                'rejected_keys: Expected a table of strings, got {"parent": 1}',
+            ),
+        ],
+    )
+    def test_invalid_options(self, options: dict, message: str) -> None:
+        with pytest.raises(ConfigError) as exc_info:
+            build_rule_configs({"rules": {"front-matter-schema": options}})
+
+        assert str(exc_info.value) == f"rules.front-matter-schema.{message}"
+
+    def test_inline_configs_add_to_the_same_table(self) -> None:
+        config = load_config(
+            (
+                "MDL005.keys.title.type='string'",
+                "front-matter-schema.keys.title.non_empty=true",
+                "MDL005.keys.title.type='list'",
+                "MDL005.keys.date.type='date'",
+                "MDL005.required=['title']",
+                "MDL005.required=['date']",
+            )
+        )
+
+        assert config.rules["MDL005"] == MDL005Config(
+            required=["date"],
+            keys={"title": KeySchema(type="list", non_empty=True), "date": KeySchema(type="date")},
+        )
 
 
 class TestResolveRuleNames:

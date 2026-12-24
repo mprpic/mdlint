@@ -37,8 +37,11 @@ def _toml_value(value: Any) -> str:
 
 
 def _table_class(hint: Any) -> type | None:
-    """The dataclass that describes each table of a list-of-tables option, or None."""
-    if get_origin(hint) is list and dataclasses.is_dataclass(item := get_args(hint)[0]):
+    """The dataclass that describes each table of an option that holds several, or None.
+
+    Such an option is a list of tables, or a table of tables that the user names.
+    """
+    if get_origin(hint) in (list, dict) and dataclasses.is_dataclass(item := get_args(hint)[-1]):
         return item
     return None
 
@@ -51,10 +54,10 @@ def _describe(hint: Any) -> str:
         return "one of " + ", ".join(_toml_value(arg) for arg in args)
     if origin in (Union, types.UnionType):
         return " or ".join(_describe(arg) for arg in args if arg is not type(None))
-    if _table_class(hint):
-        return "a list of tables"
-    if origin is list:
-        return f"a list of {_TYPE_NAMES.get(args[0], args[0].__name__)}s"
+    if origin in (list, dict):
+        container = "list" if origin is list else "table"
+        item = "table" if _table_class(hint) else _TYPE_NAMES.get(args[-1], args[-1].__name__)
+        return f"a {container} of {item}s"
     name = _TYPE_NAMES.get(hint, getattr(hint, "__name__", str(hint)))
     return f"an {name}" if name[0] in "aeiou" else f"a {name}"
 
@@ -69,6 +72,8 @@ def _matches(value: Any, hint: Any) -> bool:
         return any(_matches(value, arg) for arg in args)
     if origin is list:
         return isinstance(value, list) and all(_matches(item, args[0]) for item in value)
+    if origin is dict:
+        return isinstance(value, dict) and all(_matches(item, args[1]) for item in value.values())
     if hint is int:
         # TOML booleans are Python bools, which are also ints
         return isinstance(value, int) and not isinstance(value, bool)
@@ -109,11 +114,18 @@ def _build_table(config_class: type[Any], key: str, options: Any) -> Any:
                 message += f" (did you mean {name.replace('-', '_')}?)"
             raise ConfigError(message)
         table_class = _table_class(hints[name])
-        if table_class and isinstance(value, list):
+        container = get_origin(hints[name])
+        if table_class and container is list and isinstance(value, list):
             values[name] = [
                 _build_table(table_class, f"{key}.{name}[{i}]", item)
                 for i, item in enumerate(value)
             ]
+            continue
+        if table_class and container is dict and isinstance(value, dict):
+            values[name] = {
+                item_name: _build_table(table_class, f"{key}.{name}.{item_name}", item)
+                for item_name, item in value.items()
+            }
             continue
         if not _matches(value, hints[name]):
             raise _type_error(f"{key}.{name}", value, hints[name])
@@ -468,6 +480,15 @@ def _build_overrides(config_data: dict) -> list[Override]:
     return overrides
 
 
+def _merge_tables(table: dict, other: dict) -> None:
+    """Add the keys of another table to a table, and those of the tables that both hold."""
+    for key, value in other.items():
+        if isinstance(value, dict) and isinstance(table.get(key), dict):
+            _merge_tables(table[key], value)
+        else:
+            table[key] = value
+
+
 def _merge_inline_configs(config_strs: Iterable[str]) -> dict:
     """Merge inline TOML values, so that each repeated --config adds to the ones before it.
 
@@ -480,7 +501,7 @@ def _merge_inline_configs(config_strs: Iterable[str]) -> dict:
         build_configuration(config_data)
         for key, options in config_data.pop("rules", {}).items():
             # The values may refer to the same rule by ID and by name
-            merged["rules"].setdefault(resolve_rule_id(key), {}).update(options)
+            _merge_tables(merged["rules"].setdefault(resolve_rule_id(key), {}), options)
         merged.update(config_data)
     return merged
 
