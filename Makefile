@@ -1,7 +1,10 @@
-.PHONY: docs bump-minor bump-major
+.PHONY: docs corpus bump-minor bump-major
 
 docs:
 	uv run --with 'mkdocs-material[imaging]' mkdocs serve --livereload
+
+corpus:
+	uv run --no-project scripts/sync_corpus.py
 
 define commit-tag-push
 	git add . && git commit -s

@@ -1,0 +1,78 @@
+# Repositories to test mdlint on. sync_corpus.py clones each into .work/corpus/<name>, checking out
+# only the files that match `globs` (git sparse-checkout patterns, in .gitignore syntax).
+# mdlint is public, so list public repositories only.
+
+[[source]]
+name = "rust-book"
+url = "https://github.com/rust-lang/book.git"
+globs = ["*.md"]
+
+[[source]]
+name = "kubernetes"
+url = "https://github.com/kubernetes/website.git"
+globs = ["/content/en/**/*.md"]
+
+[[source]]
+name = "github-docs"
+url = "https://github.com/github/docs.git"
+globs = ["/content/**/*.md"]
+
+[[source]]
+name = "mdn"
+url = "https://github.com/mdn/content.git"
+globs = ["/files/en-us/**/*.md"]
+
+[[source]]
+name = "node"
+url = "https://github.com/nodejs/node.git"
+globs = ["/doc/**/*.md"]
+
+[[source]]
+name = "vscode-docs"
+url = "https://github.com/microsoft/vscode-docs.git"
+globs = ["/docs/**/*.md"]
+
+[[source]]
+name = "tldr"
+url = "https://github.com/tldr-pages/tldr.git"
+globs = ["/pages/**/*.md"]
+
+[[source]]
+name = "rust-rfcs"
+url = "https://github.com/rust-lang/rfcs.git"
+globs = ["/text/*.md"]
+
+[[source]]
+name = "mkdocs-material"
+url = "https://github.com/squidfunk/mkdocs-material.git"
+globs = ["/docs/**/*.md"]
+
+[[source]]
+name = "uv"
+url = "https://github.com/astral-sh/uv.git"
+globs = ["/docs/**/*.md"]
+
+[[source]]
+name = "homebrew"
+url = "https://github.com/Homebrew/brew.git"
+globs = ["/docs/**/*.md"]
+
+[[source]]
+name = "podman"
+url = "https://github.com/containers/podman.git"
+globs = ["/docs/**/*.md"]
+
+[[source]]
+name = "ohmyzsh"
+url = "https://github.com/ohmyzsh/ohmyzsh.git"
+globs = ["*.md"]
+
+[[source]]
+name = "free-programming-books"
+url = "https://github.com/EbookFoundation/free-programming-books.git"
+globs = ["*.md"]
+
+[[source]]
+name = "obsidian-help"
+url = "https://github.com/obsidianmd/obsidian-help.git"
+globs = ["/en/**/*.md"]

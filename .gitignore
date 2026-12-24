@@ -203,3 +203,6 @@ __marimo__/
 
 # AI assistants
 .claude/settings.local.json
+
+# Scratch space, such as the test corpus from scripts/sync_corpus.py
+.work/
