@@ -518,3 +518,25 @@ Some text.
             (9, 1, "Element <div> is not allowed"),
             (12, 25, "Element <b> is not allowed"),
         ]
+
+    def test_comment_openers(self, rule: MD033, config: MD033Config) -> None:
+        """Only what the parser or a browser reads as a comment hides the tags in it."""
+        content = load_fixture("md033", "comment_openers.md")
+        doc = Document(Path("comment_openers.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 7, "Element <b> is not allowed"),
+            (7, 35, "Element <b> is not allowed"),
+            (9, 47, "Element <b> is not allowed"),
+            (9, 74, "Element <u> is not allowed"),
+            (12, 11, "Element <b> is not allowed"),
+            (14, 18, "Element <b> is not allowed"),
+            (18, 9, "Element <b> is not allowed"),
+            (20, 1, "Element <div> is not allowed"),
+            (27, 1, "Element <p> is not allowed"),  # starts a block, so no comment is open
+            (30, 41, "Element <b> is not allowed"),
+            (30, 57, "Element <i> is not allowed"),
+            (32, 35, "Element <b> is not allowed"),
+        ]

@@ -36,6 +36,9 @@ def _record_reference(state: StateInline, silent: bool) -> bool:
         env["bases"][src[opening + 1 : end - 1]] = base + opening + 1
     label = _LABEL_PATTERN.fullmatch(src, opening, end)
     following = _LABEL_PATTERN.match(src, end)
+    if following and label and not label[1].strip() and src.startswith("(", following.end()):
+        # Empty brackets have no text to link, so the next pair is read as an inline link.
+        return False
     if following:
         env["skip"].add(base + end)
         if following[1]:

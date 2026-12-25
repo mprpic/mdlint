@@ -539,7 +539,8 @@ class Document:
                     start = self.content.find("<!--", pos)
                 if start >= block_end:
                     break
-                end = self.content.find("-->", start + 4)
+                # "<!-->" and "<!--->" are whole comments, so the closing can overlap the opener
+                end = self.content.find("-->", start + 2)
                 if start < 0 or end < 0:
                     return positions
                 pos = end + 3

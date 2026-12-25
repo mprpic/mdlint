@@ -53,7 +53,8 @@ class MD051(Rule[MD051Config]):
         "This rule checks that link fragments (internal links starting with `#`) "
         "reference valid anchors in the document. Valid anchors include headings "
         "(converted to fragments using when Markdown is displayed on GitHub), HTML elements with "
-        "`id` attributes, and `<a>` elements with `name` attributes. A heading with a "
+        "`id` attributes, and `<a>` elements with `name` attributes. Outside headings, the "
+        "lowercase form is valid too, because GitHub lowercases such anchors. A heading with a "
         "`{#anchor}` suffix can be linked as `#anchor`, by its slug without the suffix, "
         "or by the slug GitHub generates when it shows the suffix as text."
     )
@@ -105,11 +106,19 @@ Another [bad link](#missing-section) here.
         r"""<\s*([a-zA-Z][a-zA-Z0-9]*)\s*((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
     )
 
+    HEADING_TAG_PATTERN = re.compile(r"h[1-6]")
+
     # Pattern to match custom anchor syntax {#anchor-name} in headings
     CUSTOM_ANCHOR_PATTERN = re.compile(r"\{(#[a-z\d]+(?:[-_]+[a-z\d]+)*)\}")
 
     # Pattern to match GitHub (#L3-L5) and GitLab (#L3-5) line fragment syntax
     LINE_FRAGMENT_PATTERN = re.compile(r"^#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$")
+
+    # Word characters by Unicode's definition (UTS #18) that their category does not identify:
+    # the zero-width joiners, and letters in circles and squares
+    _WORD_CHAR_PATTERN = re.compile(
+        "[\u200c\u200d\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]"
+    )
 
     # Characters that need URL-encoding in fragments
     _UNSAFE_FRAGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]")
@@ -296,7 +305,8 @@ Another [bad link](#missing-section) here.
                 # The inline token immediately follows heading_open
                 if i + 1 < len(tokens) and tokens[i + 1].type == "inline":
                     heading_text = self._extract_heading_text(tokens[i + 1])
-                    if heading_text:
+                    # GitHub numbers repeats of an empty slug too, but not headings without content
+                    if tokens[i + 1].content:
                         slugs = [self._heading_to_fragment(heading_text)]
                         if self.CUSTOM_ANCHOR_PATTERN.search(heading_text):
                             # GitHub renders {#anchor} literally and slugs it with the rest
@@ -304,11 +314,9 @@ Another [bad link](#missing-section) here.
                             stripped = self.CUSTOM_ANCHOR_PATTERN.sub("", heading_text).strip()
                             slugs.append(self._heading_to_fragment(stripped))
                         for fragment in slugs:
-                            if fragment == "#":
-                                continue
                             count = fragments.get(fragment, 0)
                             if count:
-                                fragments[f"{fragment}-{count}"] = 0
+                                fragments.setdefault(f"{fragment}-{count}", 0)
                             fragments[fragment] = count + 1
 
                         # Check for custom anchor syntax
@@ -318,29 +326,45 @@ Another [bad link](#missing-section) here.
                                 fragments[anchor] = 1
 
         # Collect fragments from HTML anchors. Tags in code spans and escaped ones are text.
-        html = [token.content for token in tokens if token.type == "html_block"]
-        html.extend(
-            element.token.content
-            for text in document.inline_texts
-            for element in text.elements
-            if element.token.type == "html_inline"
-        )
-        for content in html:
+        heading_lines = {
+            line_num
+            for token in tokens
+            if token.type == "heading_open" and token.map
+            for line_num in range(token.map[0] + 1, token.map[1] + 1)
+        }
+        html = [(token.content, False) for token in tokens if token.type == "html_block"]
+        for text in document.inline_texts:
+            tags = [e.token.content for e in text.elements if e.token.type == "html_inline"]
+            html.append(("".join(tags), text.position(0)[0] in heading_lines))
+        anchors: list[str] = []
+        lowercase: list[str] = []
+        for content, in_heading in html:
+            heading_end = len(content) if in_heading else 0
             for tag_match in self.HTML_TAG_PATTERN.finditer(content):
                 tag_name = tag_match.group(1).lower()
                 attrs = tag_match.group(2)
+                found = []
 
                 # Check for id attribute on any tag
                 id_match = self.HTML_ID_PATTERN.search(attrs)
                 if id_match:
-                    fragments[f"#{id_match.group(id_match.lastindex or 0)}"] = 0
+                    found.append(f"#{id_match.group(id_match.lastindex or 0)}")
 
                 # Check for name attribute on <a> tags
                 if tag_name == "a":
                     name_match = self.HTML_NAME_PATTERN.search(attrs)
                     if name_match:
-                        fragments[f"#{name_match.group(name_match.lastindex or 0)}"] = 0
+                        found.append(f"#{name_match.group(name_match.lastindex or 0)}")
 
+                # GitHub lowercases anchors, except those inside a heading
+                anchors.extend(found)
+                if tag_match.start() >= heading_end:
+                    lowercase.extend(anchor.lower() for anchor in found)
+                if self.HEADING_TAG_PATTERN.fullmatch(tag_name):
+                    heading_end = content.lower().find(f"</{tag_name}", tag_match.end())
+
+        # The form as written comes last, because a link in another case gets the last one
+        fragments.update(dict.fromkeys(lowercase + anchors, 0))
         return fragments
 
     @staticmethod
@@ -366,7 +390,8 @@ Another [bad link](#missing-section) here.
 
         The algorithm:
         1. Convert to lowercase
-        2. Remove punctuation (keep letters, marks, numbers, connector punctuation)
+        2. Remove all but word characters (letters, marks, digits, connector punctuation),
+           dashes and spaces. Superscripts and fractions are not word characters.
         3. Convert spaces to dashes (only ASCII ones: others, such as U+00A0, are removed)
         4. URL-encode the result
 
@@ -383,13 +408,13 @@ Another [bad link](#missing-section) here.
         text = heading_text.lower()
 
         # Remove characters that are not in allowed Unicode categories
-        # Allowed: Letter, Mark, Number, Connector_Punctuation, dash, space
+        # Allowed: Letter, Mark, Decimal_Number, Letter_Number, Connector_Punctuation, dash, space
         result = []
         for char in text:
             category = unicodedata.category(char)
-            if category.startswith(("L", "M", "N")) or category == "Pc":
+            if category.startswith(("L", "M")) or category in ("Nd", "Nl", "Pc"):
                 result.append(char)
-            elif char in "- ":
+            elif char in "- " or self._WORD_CHAR_PATTERN.match(char):
                 result.append(char)
             # Other characters are removed
 
