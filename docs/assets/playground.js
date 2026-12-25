@@ -60,7 +60,7 @@
           "Installing packages...";
         await pyodide.loadPackage("micropip");
         await pyodide.runPythonAsync(
-          "import micropip\nawait micropip.install('markdown-it-py')",
+          "import micropip\nawait micropip.install(['markdown-it-py', 'pyyaml'])",
         );
 
         // Fetch and unpack mdlint source
