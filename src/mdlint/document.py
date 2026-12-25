@@ -62,6 +62,18 @@ def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent
     return True
 
 
+class Parser(MarkdownIt):
+    """The CommonMark parser, accepting links to any address as CommonMark does.
+
+    markdown-it leaves links to `javascript:`, `file:` and most `data:` addresses as text, to
+    make its HTML safe to show. mdlint only compares that HTML, so never show it to a reader.
+    """
+
+    def validateLink(self, url: str) -> bool:  # noqa: N802
+        """Accept every address."""
+        return True
+
+
 class Link(NamedTuple):
     """An inline or reference link, located by the brackets around its text."""
 
@@ -385,9 +397,9 @@ class Document:
             # store_labels: links and images by reference get their label in meta["label"].
             # maxNesting: at the preset's 20 levels, the parser drops the rest of a document that
             # has ten nested lists. 100 is what markdown-it's other preset has.
-            cls._parser = MarkdownIt(
-                options_update={"store_labels": True, "maxNesting": 100}
-            ).enable("table")
+            cls._parser = Parser(options_update={"store_labels": True, "maxNesting": 100}).enable(
+                "table"
+            )
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
             for name, rule in {
                 "autolink": autolink,

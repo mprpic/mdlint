@@ -1,17 +1,16 @@
 import re
 from dataclasses import dataclass
 
-from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
 from markdown_it.token import Token
 
-from mdlint.document import Document
+from mdlint.document import Document, Parser
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.md049 import record_delimiter_offsets
 from mdlint.violation import Violation
 
 # Without fragments_join, each marker that is not part of emphasis stays its own text token.
-_PARSER = MarkdownIt().disable("fragments_join")
+_PARSER = Parser().disable("fragments_join")
 _PARSER.inline.ruler.at("emphasis", record_delimiter_offsets)
 
 

@@ -339,6 +339,13 @@ Use `[undefined][ref]` syntax for links.
             (6, 71, '"be"'),
         ]
 
+    def test_references_to_any_address(self, rule: MD052, config: MD052Config) -> None:
+        """A definition or link to a script or local file is one like any other."""
+        content = load_fixture("md052", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 42)]
+
     def test_default_config(self) -> None:
         """Test default configuration values."""
         config = MD052Config()

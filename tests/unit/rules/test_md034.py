@@ -597,6 +597,16 @@ Some text:
 
         assert _fix_idempotent(rule, config, content) == "\u00a0\nSee <https://a.com> now\n"
 
+    def test_links_to_any_address(self, rule: MD034, config: MD034Config) -> None:
+        """Links and definitions count as such even if a browser would not open the address."""
+        content = load_fixture("md034", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(5, 8)]
+        assert _fix_idempotent(rule, config, content) == content.replace(
+            "bare https://example.com/", "bare <https://example.com/>"
+        )
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

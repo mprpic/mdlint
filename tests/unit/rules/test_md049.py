@@ -429,3 +429,11 @@ class TestMD049Fix:
         assert result == expected
         assert Document.render_html(expected) == Document.render_html(content)
         assert rule.fix(Document(Path("test.md"), expected), config) in (None, expected)
+
+    def test_links_to_any_address(self, rule: MD049, config: MD049Config) -> None:
+        """Markers in an address are not emphasis, and do not keep the rest from being fixed."""
+        content = load_fixture("md049", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 60)]
+        assert rule.fix(doc, config) == content.replace("*another*", "_another_")

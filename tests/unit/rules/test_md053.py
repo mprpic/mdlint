@@ -511,3 +511,13 @@ More text.
         content = f"{nested}\nSee [the docs][ref].\n\n[ref]: https://example.com\n"
 
         assert rule.check(Document(Path("test.md"), content), config) == []
+
+    def test_definitions_of_any_address(self, rule: MD053, config: MD053Config) -> None:
+        """Definitions of scripts, local files and data are checked and removed like others."""
+        content = load_fixture("md053", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [5, 8, 9, 10]
+
+        lines = content.splitlines(keepends=True)
+        assert rule.fix(doc, config) == "".join(lines[:4] + lines[5:7])

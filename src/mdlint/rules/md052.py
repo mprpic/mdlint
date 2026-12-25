@@ -1,11 +1,10 @@
 import re
 from dataclasses import dataclass, field
 
-from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
 from markdown_it.rules_inline.state_inline import StateInline
 
-from mdlint.document import Document, normalize_reference_label
+from mdlint.document import Document, Parser, normalize_reference_label
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -50,7 +49,7 @@ def _record_reference(state: StateInline, silent: bool) -> bool:
     return False
 
 
-_PARSER = MarkdownIt()
+_PARSER = Parser()
 _PARSER.inline.ruler.before("link", "record_reference", _record_reference)
 
 
