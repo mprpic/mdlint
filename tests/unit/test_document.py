@@ -66,6 +66,15 @@ class TestDocument:
         assert doc.get_line(5) == "last"
 
 
+class TestDeepNesting:
+    def test_text_after_nested_lists(self) -> None:
+        """The parser must not stop there, or no rule sees the rest of the document."""
+        nested = "".join("  " * level + "- a\n" for level in range(15))
+        doc = Document(Path("test.md"), f"{nested}\n# After\n")
+
+        assert doc.tokens[-1].type == "heading_close"
+
+
 class TestFrontMatterDetection:
     @pytest.mark.parametrize(
         ("content", "front_matter"),
