@@ -296,3 +296,19 @@ class TestMD054:
         assert len(violations) == 2
         assert violations[0].column == 5
         assert violations[1].column == 30
+
+    def test_link_syntax(self, rule: MD054) -> None:
+        """Links are those the parser finds, with any text, and not text that looks like one."""
+        config = MD054Config(inline=False, shortcut=False, collapsed=False, autolink=False)
+        doc = Document(Path("link_syntax.md"), load_fixture("md054", "link_syntax.md"))
+
+        assert [(v.line, v.column, v.message) for v in rule.check(doc, config)] == [
+            (3, 21, "Inline link style not allowed"),
+            (3, 34, "Inline link style not allowed"),
+            (4, 15, "Inline link style not allowed"),
+            (4, 31, "Inline link style not allowed"),
+            (4, 32, "Inline image style not allowed"),
+            (8, 8, "Shortcut reference link style not allowed"),
+            (8, 14, "Collapsed reference link style not allowed"),
+            (8, 22, "Autolink style not allowed"),
+        ]

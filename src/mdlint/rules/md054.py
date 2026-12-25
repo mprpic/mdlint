@@ -1,7 +1,6 @@
-import re
 from dataclasses import dataclass, field
 
-from mdlint.document import Document, normalize_reference_label
+from mdlint.document import Document, InlineElement, InlineText
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -90,23 +89,6 @@ Reference links [like this][ref] are also used.
 [inline link](https://example.com)
 """
 
-    # Pattern to match autolinks: <url> or <email>
-    AUTOLINK_PATTERN = re.compile(r"<((?:https?|ftp)://[^>\s]+|[^@>\s]+@[^@>\s]+\.[^@>\s]+)>")
-
-    # Pattern to match inline links/images: [text](url) or ![alt](url)
-    # Supports one level of balanced parentheses in URLs (e.g. Wikipedia links).
-    # The possessive [^()]++ keeps an unclosed "[text](" from backtracking exponentially.
-    INLINE_LINK_PATTERN = re.compile(r"(!?)\[([^\]]*)\]\(((?:[^()]++|\([^()]*\))*)\)")
-
-    # Pattern to match full reference links/images: [text][ref]
-    FULL_REFERENCE_PATTERN = re.compile(r"(!?)\[([^\]]+)\]\[([^\]]+)\]")
-
-    # Pattern to match collapsed reference links/images: [ref][]
-    COLLAPSED_REFERENCE_PATTERN = re.compile(r"(!?)\[([^\]]+)\]\[\]")
-
-    # Pattern to match shortcut reference links/images: [ref] (not followed by [ or ()
-    SHORTCUT_REFERENCE_PATTERN = re.compile(r"(!?)\[([^\]]+)\](?!\[|\()")
-
     def check(self, document: Document, config: MD054Config) -> list[Violation]:
         """Check for link and image style violations."""
         violations: list[Violation] = []
@@ -122,137 +104,54 @@ Reference links [like this][ref] are also used.
         ):
             return violations
 
-        # Build set of line numbers inside code blocks
-        code_block_lines = document.code_block_lines
-
-        # Build map of inline code span columns per line
-        code_span_positions = document.code_span_positions
-
-        # Parse reference definitions for resolving shortcuts
-        reference_definitions = document.reference_definitions
-        reference_definition_lines = document.reference_definition_lines
-
-        for line_num, line in enumerate(document.lines, start=1):
-            # Skip lines in code blocks
-            if line_num in code_block_lines:
-                continue
-
-            # Skip reference definition lines
-            if line_num in reference_definition_lines:
-                continue
-
-            # Track processed ranges to avoid duplicate reports
-            processed_ranges: list[tuple[int, int]] = []
-
-            # Check autolinks
-            if not config.autolink:
-                for match in self.AUTOLINK_PATTERN.finditer(line):
-                    column = match.start() + 1
-
-                    # Check if inside inline code
-                    if column in code_span_positions.get(line_num, set()):
-                        continue
-
-                    processed_ranges.append((match.start(), match.end()))
-                    violations.append(
-                        Violation(
-                            line=line_num,
-                            column=column,
-                            rule_id=self.id,
-                            rule_name=self.name,
-                            message="Autolink style not allowed",
-                            context=document.get_line(line_num),
-                        )
-                    )
-
-            # Check inline links and images
-            for match in self.INLINE_LINK_PATTERN.finditer(line):
-                column = match.start() + 1
-
-                # Check if inside inline code
-                if column in code_span_positions.get(line_num, set()):
+        for text in document.inline_texts:
+            for element in text.rendered_elements:
+                message = self._disallowed(text, element, config)
+                if message is None:
                     continue
-
-                # Check if already processed
-                if self._overlaps_ranges(match.start(), match.end(), processed_ranges):
-                    continue
-
-                processed_ranges.append((match.start(), match.end()))
-
-                is_image = match.group(1) == "!"
-                label = match.group(2)
-                destination = match.group(3).strip()
-
-                # Check url_inline: URL as inline link text (only for links, not images).
-                # Only flag when autolinks are allowed, since the suggestion is to
-                # convert to autolink syntax.
-                if not config.url_inline and config.autolink and not is_image:
-                    if label == destination and self._is_autolinkable(destination):
-                        violations.append(
-                            Violation(
-                                line=line_num,
-                                column=column,
-                                rule_id=self.id,
-                                rule_name=self.name,
-                                message="URL inline link can be converted to autolink",
-                                context=document.get_line(line_num),
-                            )
-                        )
-                        continue
-
-                # Check inline style
-                if not config.inline:
-                    link_type = "image" if is_image else "link"
-                    violations.append(
-                        Violation(
-                            line=line_num,
-                            column=column,
-                            rule_id=self.id,
-                            rule_name=self.name,
-                            message=f"Inline {link_type} style not allowed",
-                            context=document.get_line(line_num),
-                        )
+                line_num, column = text.position(element.start)
+                violations.append(
+                    Violation(
+                        line=line_num,
+                        column=column + 1,
+                        rule_id=self.id,
+                        rule_name=self.name,
+                        message=message,
+                        context=document.get_line(line_num),
                     )
-
-            # Check reference-style links/images (full, collapsed, shortcut). Allowed
-            # styles are still matched so their ranges are claimed: otherwise the label
-            # of an allowed full reference ([text][ref]) would match as a shortcut.
-            # Each entry: (allowed, pattern, ref_id_group, style_name)
-            ref_checks: list[tuple[bool, re.Pattern, int, str]] = [
-                (config.full, self.FULL_REFERENCE_PATTERN, 3, "Full reference"),
-                (config.collapsed, self.COLLAPSED_REFERENCE_PATTERN, 2, "Collapsed reference"),
-                (config.shortcut, self.SHORTCUT_REFERENCE_PATTERN, 2, "Shortcut reference"),
-            ]
-            for allowed, pattern, ref_group, style_name in ref_checks:
-                for match in pattern.finditer(line):
-                    column = match.start() + 1
-
-                    if column in code_span_positions.get(line_num, set()):
-                        continue
-
-                    if self._overlaps_ranges(match.start(), match.end(), processed_ranges):
-                        continue
-
-                    processed_ranges.append((match.start(), match.end()))
-
-                    is_image = match.group(1) == "!"
-                    ref_id = normalize_reference_label(match.group(ref_group))
-
-                    # Only report if reference definition exists
-                    if not allowed and ref_id in reference_definitions:
-                        link_type = "image" if is_image else "link"
-                        violations.append(
-                            Violation(
-                                line=line_num,
-                                column=column,
-                                rule_id=self.id,
-                                rule_name=self.name,
-                                message=f"{style_name} {link_type} style not allowed",
-                                context=document.get_line(line_num),
-                            )
-                        )
+                )
 
         return violations
+
+    def _disallowed(
+        self, text: InlineText, element: InlineElement, config: MD054Config
+    ) -> str | None:
+        """Return why an element's style is not allowed, or None if it is or is no link."""
+        token, start, end = element
+        if token.markup == "autolink":
+            return None if config.autolink else "Autolink style not allowed"
+        if element.text_end is None:
+            return None
+
+        target = text.content[element.text_end + 1 : end]
+        if "label" not in token.meta:
+            allowed, style = config.inline, "Inline"
+            # Suggest an autolink only where the configuration allows one
+            if not config.url_inline and config.autolink and token.type == "link_open":
+                destination = target[1:-1].strip()
+                if text.content[start + 1 : element.text_end] == destination and (
+                    self._is_autolinkable(destination)
+                ):
+                    return "URL inline link can be converted to autolink"
+        elif not target:
+            allowed, style = config.shortcut, "Shortcut reference"
+        elif target == "[]":
+            allowed, style = config.collapsed, "Collapsed reference"
+        else:
+            allowed, style = config.full, "Full reference"
+
+        kind = "image" if token.type == "image" else "link"
+        return None if allowed else f"{style} {kind} style not allowed"
 
     @staticmethod
     def _is_autolinkable(url: str) -> bool:
