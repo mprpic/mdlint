@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from markdown_it.token import Token
+
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
@@ -208,40 +210,32 @@ Another paragraph with a line that is also way too long and should be flagged by
     def _get_link_only_lines(document: Document) -> set[int]:
         """Get line numbers where all content is links or images.
 
-        A line is "link-only" if the paragraph content on that line consists
-        entirely of links/images (possibly wrapped in emphasis). These lines
-        cannot be split without breaking the URL.
+        A line is "link-only" if its content in a paragraph or heading, or in all cells of a
+        table row, consists entirely of links/images (possibly wrapped in emphasis). These
+        lines cannot be split without breaking the URL.
         """
-        link_only_lines: set[int] = set()
+        # The cells of a table row share a line, so group by line rather than by block
+        children_by_line: dict[int, list[Token]] = {}
 
-        for i, token in enumerate(document.tokens):
-            if token.type != "paragraph_open" or not token.map:
+        for token in document.tokens:
+            if token.type != "inline" or not token.map:
                 continue
 
-            if i + 1 >= len(document.tokens):
-                continue
-            inline_token = document.tokens[i + 1]
-            if inline_token.type != "inline" or not inline_token.children:
-                continue
-
-            start_line = token.map[0] + 1
-
-            # Split children by line breaks into per-line groups
-            line_groups: list[list] = [[]]
-            for child in inline_token.children:
+            line_num = token.map[0] + 1
+            for child in token.children or []:
                 if child.type in ("softbreak", "hardbreak"):
-                    line_groups.append([])
+                    line_num += 1
                 else:
-                    line_groups[-1].append(child)
+                    children_by_line.setdefault(line_num, []).append(child)
 
-            for offset, group in enumerate(line_groups):
-                if MD013._is_link_only_group(group):
-                    link_only_lines.add(start_line + offset)
-
-        return link_only_lines
+        return {
+            line_num
+            for line_num, children in children_by_line.items()
+            if MD013._is_link_only_group(children)
+        }
 
     @staticmethod
-    def _is_link_only_group(children: list) -> bool:
+    def _is_link_only_group(children: list[Token]) -> bool:
         """Check if a group of inline tokens contains only links/images."""
         has_link = False
         in_link = 0
