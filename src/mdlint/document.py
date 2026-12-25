@@ -209,14 +209,6 @@ RAW_HTML_PATTERN = re.compile(
 )
 
 
-# URL and email autolinks
-AUTOLINK_PATTERN = re.compile(
-    r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>"
-    r"|<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
-    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
-)
-
-
 def table_cell_ranges(row: str) -> list[tuple[int, int]]:
     """Return (start, end) offsets of a table row's cells, split as markdown-it splits them.
 

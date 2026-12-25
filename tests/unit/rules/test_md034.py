@@ -520,6 +520,7 @@ Some text:
         violations = rule.check(doc, config)
 
         assert [(v.line, v.column, v.message) for v in violations] == [
+            (12, 14, "Bare URL used: mailto:c@example.com"),
             (12, 35, "Bare URL used: d@example.com"),
             (14, 32, "Bare URL used: f@example.com"),
             (16, 13, "Bare URL used: https://example.com/bare"),
@@ -568,6 +569,33 @@ Some text:
         result = _fix_idempotent(rule, config, content)
 
         assert result == load_fixture("md034", "table_cells_fixed.md")
+
+    def test_parsed_elements(self, rule: MD034, config: MD034Config) -> None:
+        """Escaped brackets and elements of another table cell do not hide an address."""
+        content = load_fixture("md034", "parsed_elements.md")
+        doc = Document(Path("parsed_elements.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 8), (7, 23)]
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == content.replace(
+            "https://example.com/a", "<https://example.com/a>"
+        ).replace("https://example.com/b", "<https://example.com/b>")
+
+    def test_nested_anchors(self, rule: MD034, config: MD034Config) -> None:
+        """An anchor runs to the first closing tag, even if another one opens in it."""
+        content = "<a href=x>https://a.com <a> https://b.com</a> https://c.com\n"
+
+        violations = rule.check(Document(Path("test.md"), content), config)
+
+        assert [v.column for v in violations] == [47]
+
+    def test_blank_unicode_line(self, rule: MD034, config: MD034Config) -> None:
+        """Some versions of the parser drop such a line from the paragraph it starts."""
+        content = "\u00a0\nSee https://a.com now\n"
+
+        assert _fix_idempotent(rule, config, content) == "\u00a0\nSee <https://a.com> now\n"
 
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
