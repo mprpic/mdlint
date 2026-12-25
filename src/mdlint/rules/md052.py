@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from markdown_it.common.utils import normalizeReference
 from markdown_it.rules_inline.state_inline import StateInline
+from markdown_it.utils import EnvType
 
 from mdlint.document import Document, Parser, normalize_reference_label
 from mdlint.rules.base import Rule, RuleConfig
@@ -10,6 +11,10 @@ from mdlint.violation import Violation
 
 # A link label: brackets inside it must be escaped
 _LABEL_PATTERN = re.compile(r"\[((?:\\.|[^\\\[\]])*)\]")
+
+
+def _is_footnote(label: re.Match[str] | None, env: EnvType) -> bool:
+    return label is not None and normalize_reference_label(label[1]) in env["footnotes"]
 
 
 def _record_reference(state: StateInline, silent: bool) -> bool:
@@ -35,10 +40,14 @@ def _record_reference(state: StateInline, silent: bool) -> bool:
         env["bases"][src[opening + 1 : end - 1]] = base + opening + 1
     label = _LABEL_PATTERN.fullmatch(src, opening, end)
     following = _LABEL_PATTERN.match(src, end)
+    if _is_footnote(label, env):
+        return False
     if following and label and not label[1].strip() and src.startswith("(", following.end()):
         # Empty brackets have no text to link, so the next pair is read as an inline link.
         return False
-    if following:
+    if _is_footnote(following, env):
+        following = None
+    elif following:
         env["skip"].add(base + end)
         if following[1]:
             label = following
@@ -135,7 +144,13 @@ This is an image: ![alt text][no-image]
         for first_line, source in document.inline_sources():
             if "][" not in source and not config.shortcut_syntax:
                 continue
-            env = {"references": references, "bases": {source: 0}, "skip": set(), "found": []}
+            env = {
+                "references": references,
+                "footnotes": document.footnotes,
+                "bases": {source: 0},
+                "skip": set(),
+                "found": [],
+            }
             _PARSER.inline.parse(source, _PARSER, env, [])
             for start, label, is_shortcut in env["found"]:
                 if is_shortcut and not config.shortcut_syntax:

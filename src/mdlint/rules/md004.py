@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
-from mdlint.document import Document
+from mdlint.document import FOOTNOTE_MARKER, Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -211,12 +211,15 @@ class MD004(Rule[MD004Config]):
         for line_0, index, new_marker in fixes:
             line = lines[line_0]
             # Find the index-th list marker (bullet or ordered) preceded only by whitespace,
-            # blockquote chars and other list markers; a marker is followed by a space, a tab,
-            # or the end of the line (empty item)
+            # blockquote chars, footnote markers and other list markers; a list marker is
+            # followed by a space, a tab, or the end of the line (empty item)
             i = 0
             while i < len(line):
                 if line[i] in " \t>":
                     i += 1
+                    continue
+                if footnote := FOOTNOTE_MARKER.match(line, i):
+                    i = footnote.end()
                     continue
                 end = i
                 while end < len(line) and line[end].isdigit():

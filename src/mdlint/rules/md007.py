@@ -52,7 +52,8 @@ class MD007(Rule[MD007Config]):
         "number of spaces (default: 2). This rule only applies to a sublist "
         "whose parent lists are all also unordered. A blockquote starts a new "
         "top level: lists inside it are measured from the `>` marker, and lists "
-        "outside it do not count as parents. The fix moves each item together "
+        "outside it do not count as parents. In a footnote, lists are measured from "
+        "the indentation of its text (4 spaces). The fix moves each item together "
         "with its continuation lines, nested lists, and code blocks."
     )
 
@@ -150,6 +151,6 @@ class MD007(Rule[MD007Config]):
             expected = None
             # Only lists whose parents inside the same blockquote are all unordered
             if "ordered" not in item.kinds:
-                expected = base + (len(item.kinds) - 1) * config.indent
+                expected = item.base + base + (len(item.kinds) - 1) * config.indent
             results.append((item, expected))
         return results

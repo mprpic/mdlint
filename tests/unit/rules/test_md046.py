@@ -343,3 +343,19 @@ class TestMD046Fix:
     def test_fixable_property(self, rule: MD046) -> None:
         """Rule reports as fixable."""
         assert rule.fixable is True
+
+    def test_footnotes(self, rule: MD046, config: MD046Config) -> None:
+        """Only text indented further than a footnote's paragraphs is code."""
+        content = load_fixture("md046", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [12]
+        result = assert_safe_fix(rule, content, config)
+        assert "\n    ```\n    code in a note\n    ```\n" in result
+
+    def test_fix_declines_fences_a_footnote_would_change(self, rule: MD046) -> None:
+        """Indented code after a footnote joins it, and dropping its marker line would lose it."""
+        doc = Document(Path("footnotes.md"), load_fixture("md046", "footnotes.md"))
+
+        assert [v.line for v in rule.check(doc, MD046Config(style="indented"))] == [14, 20]
+        assert rule.fix(doc, MD046Config(style="indented")) is None

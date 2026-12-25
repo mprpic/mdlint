@@ -263,3 +263,24 @@ class TestMD005Fix:
         once = rule.fix(Document(Path("test.md"), content), config)
         assert once is not None
         assert rule.fix(Document(Path("test.md"), once), config) is None
+
+    def test_footnotes(self, rule: MD005, config: MD005Config) -> None:
+        """Items on a footnote's marker line count as aligned with those on its other lines."""
+        content = load_fixture("md005", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [12, 17, 24]
+        fixed = rule.fix(doc, config)
+        assert fixed is not None
+        assert "\n    1. ordered\n    1. misaligned\n" in fixed
+        assert "\n>     - quoted\n>     - misaligned\n" in fixed
+        assert "\n      - in a note\n      - misaligned\n" in fixed
+
+    @pytest.mark.parametrize("marker", ["-", "1."])
+    def test_nested_list_on_footnote_marker_line(
+        self, rule: MD005, config: MD005Config, marker: str
+    ) -> None:
+        """Lists opened on a footnote's marker line are aligned with the lines below it."""
+        content = f"[^1]: {marker} - a\n{' ' * (5 + len(marker))}- b\n"
+
+        assert rule.check(Document(Path("test.md"), content), config) == []

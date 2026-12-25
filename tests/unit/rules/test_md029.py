@@ -649,3 +649,11 @@ class TestMD029Fix:
     def test_fixable_property(self, rule: MD029) -> None:
         """Rule reports as fixable."""
         assert rule.fixable is True
+
+    def test_footnotes(self, rule: MD029) -> None:
+        """The marker of a footnote can come before a list number."""
+        content = load_fixture("md029", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [v.line for v in rule.check(doc, MD029Config())] == [6]
+        assert rule.fix(doc, MD029Config()) == content.replace("3. next", "2. next")

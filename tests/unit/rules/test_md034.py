@@ -607,6 +607,17 @@ Some text:
             "bare https://example.com/", "bare <https://example.com/>"
         )
 
+    def test_footnotes(self, rule: MD034, config: MD034Config) -> None:
+        """A footnote that is only a URL shows it, unlike a link definition."""
+        content = load_fixture("md034", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(5, 7), (8, 9), (10, 9)]
+        fixed = rule.fix(doc, config)
+        assert fixed is not None
+        assert "[^1]: <https://example.com/one>\n" in fixed
+        assert "    See <https://example.com/three>.\n" in fixed
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

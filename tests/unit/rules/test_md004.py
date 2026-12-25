@@ -321,6 +321,14 @@ class TestMD004Fix:
         assert "1. - Nested item with plus in an ordered item" in result
         assert Document.render_html(result) == Document.render_html(content)
 
+    def test_footnotes(self, rule: MD004, config: MD004Config) -> None:
+        """The marker of a footnote can come before a list marker."""
+        content = load_fixture("md004", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [5, 6, 7, 11]
+        assert rule.fix(doc, config) == content.replace("* ", "- ").replace("+ ", "- ")
+
     def test_fixable_property(self, rule: MD004) -> None:
         """Rule should report as fixable."""
         assert rule.fixable is True

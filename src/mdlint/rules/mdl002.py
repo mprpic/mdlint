@@ -331,8 +331,7 @@ See also the [setup notes][setup].
             yield from self._block_links(document, start, end, tokens)
 
         for definition in document.reference_definition_entries:
-            # "[^1]: Word" is a footnote to most renderers, but a definition to the parser
-            if definition.label.startswith("^") or self._is_external(definition.destination):
+            if self._is_external(definition.destination):
                 continue
             line_num = definition.start_line
             prefix = document.container_prefix(line_num)

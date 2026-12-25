@@ -521,3 +521,10 @@ More text.
 
         lines = content.splitlines(keepends=True)
         assert rule.fix(doc, config) == "".join(lines[:4] + lines[5:7])
+
+    def test_used_in_footnote(self, rule: MD053, config: MD053Config) -> None:
+        """A definition that only the second paragraph of a footnote uses is not deleted."""
+        doc = Document(Path("footnote.md"), load_fixture("md053", "footnote.md"))
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None

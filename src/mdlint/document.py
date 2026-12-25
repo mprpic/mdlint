@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import normalizeReference
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline, autolink, backtick, html_inline, image, link
 from markdown_it.token import Token
@@ -16,6 +17,9 @@ MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
 _BLANK_LINE_PATTERN = re.compile(r"(?:\s|>|<!--(?:(?!-->).)*-->)*")
 _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
+_FOOTNOTE_LABEL = re.compile(r"\[(\^[^ \t\n\[\]]+)\]")
+FOOTNOTE_MARKER = re.compile(r"[ \t]*" + _FOOTNOTE_LABEL.pattern + r":[ \t]*")
+FOOTNOTE_INDENT = 4  # columns that the lines after a footnote's marker are indented by
 _CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
@@ -74,6 +78,70 @@ class Parser(MarkdownIt):
         return True
 
 
+def _footnote_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """Parse a GFM footnote, a container like a list item with ``[^label]:`` as its marker.
+
+    Without it, a footnote is a paragraph, a link definition or, from its second paragraph on,
+    indented code. Its tokens render where it is, so fixes notice when they change a footnote.
+    """
+    if state.is_code_block(start_line):
+        return False
+    old = state.bMarks[start_line], state.tShift[start_line], state.sCount[start_line]
+    text_start = old[0] + old[1]
+    match = FOOTNOTE_MARKER.match(state.src, text_start, state.eMarks[start_line])
+    if match is None:
+        return False
+    if silent:
+        return True
+
+    label = normalizeReference(match[1])
+    state.env.setdefault("footnotes", set()).add(label)
+    token = state.push("footnote_open", "div", 1)
+    token.attrs = {"id": label}
+    token.map = [start_line, 0]
+
+    old_tabs, old_indent, old_list_indent = (
+        state.bsCount[start_line],
+        state.blkIndent,
+        state.listIndent,
+    )
+    column = old_tabs + old[2]
+    for char in match.group():
+        column = _next_column(column, char)
+    state.blkIndent += FOOTNOTE_INDENT
+    state.listIndent = -1
+    # Whatever follows the marker is text at the footnote's own indentation, never indented code
+    state.bMarks[start_line] = match.end()
+    state.tShift[start_line] = 0
+    state.sCount[start_line] = state.blkIndent
+    state.bsCount[start_line] = column - state.blkIndent
+    state.md.block.tokenize(state, start_line, end_line)
+    state.bMarks[start_line], state.tShift[start_line], state.sCount[start_line] = old
+    state.bsCount[start_line] = old_tabs
+    state.blkIndent, state.listIndent = old_indent, old_list_indent
+
+    token.map[1] = state.line
+    state.push("footnote_close", "div", -1)
+    return True
+
+
+def _footnote_reference_rule(state: StateInline, silent: bool) -> bool:
+    """Parse ``[^label]``, which is text unless the document has that footnote.
+
+    It comes after the link rule because GitHub reads ``[^label](url)`` as a link. When silent,
+    it leaves the brackets to the caller: they are balanced, and a link's text may hold them.
+    """
+    match = _FOOTNOTE_LABEL.match(state.src, state.pos, state.posMax)
+    if silent or not match:
+        return False
+    label = normalizeReference(match[1])
+    if label not in state.env.get("footnotes", ()):
+        return False
+    state.push("footnote_reference", "sup", 0).attrs = {"id": label}
+    state.pos = match.end()
+    return True
+
+
 class Link(NamedTuple):
     """An inline or reference link, located by the brackets around its text."""
 
@@ -84,11 +152,11 @@ class Link(NamedTuple):
 
 @dataclass
 class _Container:
-    """A blockquote or list item, as needed to peel its prefix off each line it spans."""
+    """A blockquote, list item or footnote, as needed to peel its prefix off each line it spans."""
 
-    kind: str  # "blockquote" or "list_item"
+    kind: str  # "blockquote", "list_item" or "footnote"
     start: int  # 0-indexed line of the opening marker
-    width: int = 0  # list items: columns from the item's start to its content column
+    width: int = 0  # columns from the start of a list item or footnote to its content column
 
 
 # Inline tokens that carry their place in the source, see _located()
@@ -179,7 +247,15 @@ def _peel_containers(line: str, index: int, chain: list[_Container]) -> tuple[st
             pos = match.end()
             continue
 
-        if not lazy and index == container.start:
+        if not lazy and index == container.start and container.kind == "footnote":
+            match = FOOTNOTE_MARKER.match(line, pos)
+            if match is None:
+                lazy = True
+            else:
+                pos = match.end()
+                for char in match.group():
+                    column = _next_column(column, char)
+        elif not lazy and index == container.start:
             start = _list_item_start(line, pos, column)
             if start is None:
                 lazy = True
@@ -401,6 +477,13 @@ class Document:
                 "table"
             )
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
+            cls._parser.block.ruler.before(
+                "table",
+                "footnote",
+                _footnote_rule,
+                {"alt": ["paragraph", "reference", "blockquote"]},
+            )
+            cls._parser.inline.ruler.after("link", "footnote_reference", _footnote_reference_rule)
             for name, rule in {
                 "autolink": autolink,
                 "backticks": backtick,
@@ -582,10 +665,12 @@ class Document:
         """Per 0-indexed line: (prefix present on the line, prefix for an inserted line)."""
         chains: list[list[_Container]] = [[] for _ in self.lines]
         for token in self.tokens:
-            if token.type not in ("blockquote_open", "list_item_open") or not token.map:
+            kind = token.type.removesuffix("_open")
+            if kind not in ("blockquote", "list_item", "footnote") or not token.map:
                 continue
-            kind = "blockquote" if token.type == "blockquote_open" else "list_item"
             container = _Container(kind=kind, start=token.map[0])
+            if kind == "footnote":
+                container.width = FOOTNOTE_INDENT
             for index in range(token.map[0], min(token.map[1], len(self.lines))):
                 chains[index].append(container)
         return [
@@ -787,6 +872,11 @@ class Document:
         r"([^\s\"'(]+|<[^>]*>)"  # destination (bare or angle-bracketed)
         r"(?:\s+[\"'(].*)?\s*$"  # optional title
     )
+
+    @cached_property
+    def footnotes(self) -> frozenset[str]:
+        """Labels of the footnotes, normalized with normalize_reference_label(), as in "^1"."""
+        return frozenset(map(normalize_reference_label, self._parse_env.get("footnotes", ())))
 
     @cached_property
     def reference_definition_entries(self) -> list[ReferenceDefinition]:
