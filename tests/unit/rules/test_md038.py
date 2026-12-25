@@ -516,3 +516,26 @@ class TestMD038:
             "Padded: ` y `.",
             "Inside or alone: `a\u00a0b` and `\u00a0`.",
         ]
+
+    def test_literal_backticks(self, rule: MD038, config: MD038Config) -> None:
+        """Backticks that are escaped or in a tag do not open a code span."""
+        content = load_fixture("md038", "literal_backticks.md")
+        doc = Document(Path("literal_backticks.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [
+            (5, 18),
+            (7, 22),
+            (7, 32),
+            (11, 4),
+            (11, 18),
+        ]
+
+        fixed = rule.fix(doc, config)
+
+        assert fixed == (
+            content.replace("` x`", "`x`")
+            .replace("`x `", "`x`")
+            .replace("` y`", "`y`")
+            .replace(r"` a\|b`", r"`a\|b`")
+            .replace("`c  `", "`c`")
+        )
