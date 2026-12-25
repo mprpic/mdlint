@@ -382,9 +382,12 @@ class Document:
     @classmethod
     def _get_parser(cls) -> MarkdownIt:
         if cls._parser is None:
+            # store_labels: links and images by reference get their label in meta["label"].
             # maxNesting: at the preset's 20 levels, the parser drops the rest of a document that
             # has ten nested lists. 100 is what markdown-it's other preset has.
-            cls._parser = MarkdownIt(options_update={"maxNesting": 100}).enable("table")
+            cls._parser = MarkdownIt(
+                options_update={"store_labels": True, "maxNesting": 100}
+            ).enable("table")
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
             for name, rule in {
                 "autolink": autolink,

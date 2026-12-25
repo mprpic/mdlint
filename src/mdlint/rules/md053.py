@@ -1,4 +1,3 @@
-import re
 from dataclasses import dataclass, field
 
 from mdlint.document import (
@@ -78,86 +77,23 @@ Here is a [used link][example].
 [example]: https://duplicate.example.com
 """
 
-    # Patterns that extract reference labels from different link/image syntaxes.
-    # Each pattern's group(1) captures the label that references a definition.
-    REFERENCE_USE_PATTERNS = (
-        re.compile(r"\[[^\]]*\]\[([^\]]+)\]"),  # Full: [text][ref]
-        re.compile(r"\[([^\]]+)\]\[\]"),  # Collapsed: [text][]
-        re.compile(r"(?<!!)\[([^\]]+)\](?!\[|\()"),  # Shortcut: [text]
-        re.compile(r"!\[[^\]]*\]\[([^\]]+)\]"),  # Image full: ![alt][ref]
-        re.compile(r"!\[([^\]]+)\]\[\]"),  # Image collapsed: ![alt][]
-        re.compile(r"!\[([^\]]+)\](?!\[|\()"),  # Image shortcut: ![alt]
-    )
-
-    def _parse_definitions_and_references(
+    def _unused_labels(
         self, document: Document, config: MD053Config
     ) -> tuple[dict[str, list[ReferenceDefinition]], set[str]]:
-        """Parse reference definitions and collect referenced labels.
-
-        Returns (definitions, references) where definitions maps normalized labels
-        to their definitions in source order, and references is a set of normalized
-        labels used.
-        """
-        excluded_lines = (
-            document.code_block_lines
-            | document.html_block_lines
-            | document.reference_definition_lines
-        )
-        code_span_positions = document.code_span_positions
+        """Return the definitions by label, in source order, and the labels nothing uses."""
         ignored = {normalize_reference_label(label) for label in config.ignored_definitions}
-
         definitions: dict[str, list[ReferenceDefinition]] = {}
         for definition in document.reference_definition_entries:
             if definition.label not in ignored:
                 definitions.setdefault(definition.label, []).append(definition)
 
-        references: set[str] = set()
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in excluded_lines:
-                continue
-
-            if "[" not in line:
-                continue
-
-            line_code_cols = code_span_positions.get(line_num, set())
-            for pattern in self.REFERENCE_USE_PATTERNS:
-                for ref_match in pattern.finditer(line):
-                    if ref_match.start() + 1 not in line_code_cols:
-                        references.add(normalize_reference_label(ref_match.group(1)))
-
-        return definitions, references
-
-    def _unused_labels(
-        self, document: Document, config: MD053Config
-    ) -> tuple[dict[str, list[ReferenceDefinition]], set[str]]:
-        """Return the definitions by label and the labels no link or image uses.
-
-        The line-by-line search finds most uses cheaply, but not references that wrap lines,
-        hold brackets or escapes, or come from a malformed inline link that falls back to a
-        reference. So each label it finds no use for is confirmed with the parser: the
-        definition's label is renamed in a copy, and if the rendered page changes, something
-        used it.
-        """
-        definitions, references = self._parse_definitions_and_references(document, config)
-        rendered = Document.render_html(document.content)
-        unused = {
-            label
-            for label, label_definitions in definitions.items()
-            if label not in references
-            and Document.render_html(self._rename_label(document, label_definitions[0])) == rendered
+        used = {
+            normalize_reference_label(element.token.meta["label"])
+            for text in document.inline_texts
+            for element in text.elements
+            if "label" in element.token.meta
         }
-        return definitions, unused
-
-    @staticmethod
-    def _rename_label(document: Document, definition: ReferenceDefinition) -> str:
-        """Content with the definition's label changed, so no reference can resolve to it."""
-        lines = document.content.split("\n")
-        line = lines[definition.start_line - 1]
-        bracket = line.index("[", len(document.container_prefix(definition.start_line)))
-        lines[definition.start_line - 1] = (
-            line[: bracket + 1] + "mdlint unused probe " + line[bracket + 1 :]
-        )
-        return "\n".join(lines)
+        return definitions, definitions.keys() - used
 
     def check(self, document: Document, config: MD053Config) -> list[Violation]:
         """Check for unused or duplicate link/image reference definitions."""

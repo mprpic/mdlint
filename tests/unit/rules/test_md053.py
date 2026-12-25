@@ -497,3 +497,17 @@ More text.
 
         assert [v.line for v in rule.check(doc, config)] == [5]
         assert rule.fix(doc, config) is None
+
+    def test_shown_in_code(self, rule: MD053, config: MD053Config) -> None:
+        """Only references the parser resolves count as a use."""
+        content = load_fixture("md053", "shown_in_code.md")
+        doc = Document(Path("shown_in_code.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [8, 9]
+
+    def test_use_after_deep_nesting(self, rule: MD053, config: MD053Config) -> None:
+        """A use below deeply nested lists counts, or the fix would delete the definition."""
+        nested = "".join("  " * level + "- a\n" for level in range(15))
+        content = f"{nested}\nSee [the docs][ref].\n\n[ref]: https://example.com\n"
+
+        assert rule.check(Document(Path("test.md"), content), config) == []
