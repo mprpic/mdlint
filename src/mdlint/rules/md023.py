@@ -24,7 +24,8 @@ class MD023(Rule[MD023Config]):
         "This rule is triggered when a heading is preceded by one or more "
         "spaces. Headings must start at the very beginning of the line without "
         "any leading whitespace. Headings inside list items and blockquotes "
-        "are not flagged, as their indentation is structural."
+        "are not flagged, even when they are indented further than the text "
+        "around them."
     )
 
     rationale = (
