@@ -612,3 +612,13 @@ Use `[Link](#Heading)` as example.
         fixed_doc = Document(Path("link_titles.md"), result)
         assert rule.check(fixed_doc, config) == []
         assert rule.fix(fixed_doc, config) is None
+
+    def test_tags_in_text(self, rule: MD051, config: MD051Config) -> None:
+        """A tag that is only shown in a code span or escaped sets no anchor."""
+        content = load_fixture("md051", "tags_in_text.md")
+        doc = Document(Path("tags_in_text.md"), content)
+
+        assert [v.message for v in rule.check(doc, config)] == [
+            "Link fragment #code not found in document",
+            "Link fragment #escaped not found in document",
+        ]

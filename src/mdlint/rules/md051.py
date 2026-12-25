@@ -301,12 +301,16 @@ Another [bad link](#missing-section) here.
                             if anchor not in fragments:
                                 fragments[anchor] = 1
 
-        # Collect fragments from HTML anchors. Block content is searched as a whole because a
-        # tag can wrap onto the next line.
-        for token in tokens:
-            if token.type not in ("inline", "html_block"):
-                continue
-            for tag_match in self.HTML_TAG_PATTERN.finditer(token.content):
+        # Collect fragments from HTML anchors. Tags in code spans and escaped ones are text.
+        html = [token.content for token in tokens if token.type == "html_block"]
+        html.extend(
+            element.token.content
+            for text in document.inline_texts
+            for element in text.elements
+            if element.token.type == "html_inline"
+        )
+        for content in html:
+            for tag_match in self.HTML_TAG_PATTERN.finditer(content):
                 tag_name = tag_match.group(1).lower()
                 attrs = tag_match.group(2)
 
