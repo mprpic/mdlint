@@ -176,6 +176,32 @@ class TestMD003:
         assert len(violations) == 3
         assert all(v.message == "Expected atx_closed, found atx" for v in violations)
 
+    def test_empty_heading_not_atx_closed(self, rule: MD003, config: MD003Config) -> None:
+        """The opening hashes of an indented, listed or quoted empty heading do not close it."""
+        content = load_fixture("md003", "empty_headings.md")
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, config) == []
+        violations = rule.check(doc, MD003Config(style="atx_closed"))
+        assert [v.line for v in violations] == [1, 3, 5, 8, 10, 12, 14]
+
+    def test_empty_closed_heading_is_atx_closed(self, rule: MD003, config: MD003Config) -> None:
+        """An empty heading with a closing sequence is closed, in containers too."""
+        content = load_fixture("md003", "empty_closed_headings.md")
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, config) == []
+        violations = rule.check(doc, MD003Config(style="atx"))
+        assert [v.line for v in violations] == [1, 3, 5, 7, 10, 12, 14, 16]
+
+    def test_closed_heading_in_tab_indented_container(
+        self, rule: MD003, config: MD003Config
+    ) -> None:
+        """A tab that reaches past the parent item's content does not hide the closing hashes."""
+        content = "# Doc #\n\n- Item\n\n\t- ## Nested ##\n\n\t> ## Quoted ##\n"
+
+        assert rule.check(Document(Path("test.md"), content), config) == []
+
     def test_consistent_setext_first_flags_atx(self, rule: MD003, config: MD003Config) -> None:
         """Consistent mode with setext-first doc should flag ATX headings."""
         content = load_fixture("md003", "setext_first.md")
@@ -386,6 +412,27 @@ class TestMD003Fix:
         result = rule.fix(doc, config)
         assert result == expected
         assert rule.check(Document(Path("test.md"), result), config) == []
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_empty_headings_to_atx_closed(self, rule: MD003) -> None:
+        """Empty headings get a closing sequence, in containers too."""
+        config = MD003Config(style="atx_closed")
+        content = load_fixture("md003", "empty_headings.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == (
+            "# Doc #\n\n## ##\n\n- ## ##\n- Item\n\n  ### ###\n\n> ## ##\n\n> - ## ##\n\n"
+            "1. > ## ##\n"
+        )
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_empty_closed_headings_to_atx(self, rule: MD003) -> None:
+        """Empty closed headings lose only their closing sequence."""
+        config = MD003Config(style="atx")
+        content = load_fixture("md003", "empty_closed_headings.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == (
+            "# Doc\n\n##\n\n##\n\n- ##\n- Item\n\n  ###\n\n> ##\n\n> - ##\n\n1. > ##\n"
+        )
         assert rule.fix(Document(Path("test.md"), result), config) is None
 
     def test_fix_atx_to_setext_declines_unsafe(self, rule: MD003) -> None:
