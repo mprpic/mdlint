@@ -45,6 +45,9 @@ Import the class and add it to `RULE_REGISTRY` in `src/mdlint/rules/__init__.py`
   `multiline_and_nested.md`.
 - Write the tests in `tests/unit/rules/test_mdXXX.py`. Load fixtures with `load_fixture()` from `tests/conftest.py`;
   use inline strings only for trivial one-line cases.
+- `tests/integration/test_fixtures_in_context.py` runs every fixture again in quotes, lists, table cells and after
+  escapes. Add a rule about inline content to its `INLINE_RULES`, and settings to `SETTINGS` if the rule reports nothing
+  by default. If a fixture differs in a context, that is a bug unless you can give a reason in `EXCEPTIONS`.
 
 ## 4. Add the docs page
 
