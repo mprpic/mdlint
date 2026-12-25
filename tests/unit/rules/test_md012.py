@@ -105,8 +105,34 @@ class TestMD012:
 
         violations = rule.check(doc, config)
 
-        assert len(violations) == 1
-        assert violations[0].line == 3
+        assert [v.line for v in violations] == [2, 3]
+
+    @pytest.mark.parametrize(
+        ("fixture", "maximum", "expected_lines"),
+        [
+            ("blank_line_at_end.md", 1, [4]),
+            ("blank_line_at_end.md", 2, []),
+            ("blank_lines_at_end.md", 1, [4, 5, 6]),
+            ("blank_lines_at_end.md", 2, [5, 6]),
+            ("blank_lines_at_end.md", 3, [6]),
+            ("unclosed_fence_at_end.md", 1, []),  # the blank lines are code
+        ],
+    )
+    def test_end_of_file_counts_as_blank_line(
+        self, rule: MD012, fixture: str, maximum: int, expected_lines: list[int]
+    ) -> None:
+        """A file may end with one blank line fewer than the maximum."""
+        doc = Document(Path(fixture), load_fixture("md012", fixture))
+
+        violations = rule.check(doc, MD012Config(maximum=maximum))
+
+        assert [v.line for v in violations] == expected_lines
+
+    def test_final_newline_allowed_with_maximum_zero(self, rule: MD012) -> None:
+        """The newline that ends the last line is never reported."""
+        doc = Document(Path("test.md"), "Text\n")
+
+        assert rule.check(doc, MD012Config(maximum=0)) == []
 
     def test_single_blank_line_allowed(self, rule: MD012, config: MD012Config) -> None:
         """Single blank lines are allowed throughout."""
@@ -253,7 +279,16 @@ class TestMD012:
         content = "# Heading\n\n\n"
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
-        assert result == "# Heading\n\n"
+        assert result == "# Heading\n"
+
+    @pytest.mark.parametrize("fixture", ["blank_line_at_end.md", "blank_lines_at_end.md"])
+    def test_fix_leaves_single_final_newline(
+        self, rule: MD012, config: MD012Config, fixture: str
+    ) -> None:
+        """Fix leaves one newline at the end, even if a removed line held whitespace."""
+        doc = Document(Path(fixture), load_fixture("md012", fixture))
+
+        assert rule.fix(doc, config) == "# Heading\n\nSome text here.\n"
 
     def test_fix_whitespace_only_lines(self, rule: MD012, config: MD012Config) -> None:
         """Fix removes whitespace-only lines that exceed the maximum."""

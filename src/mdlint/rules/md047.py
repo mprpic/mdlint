@@ -21,7 +21,8 @@ class MD047(Rule[MD047Config]):
 
     description = (
         "This rule is triggered when there is no newline character at the "
-        "end of a file. The file should end with exactly one newline character."
+        "end of a file. The file should end with exactly one newline character. "
+        "MD012 reports empty lines at the end of a file."
     )
 
     rationale = (

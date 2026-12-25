@@ -94,6 +94,14 @@ class TestMD022:
         assert "above" in violations[0].message.lower()
         assert "2" in violations[0].message
 
+    def test_blank_line_after_last_heading(self, rule: MD022) -> None:
+        """A last heading needs no more blank lines below it, even if one follows."""
+        config = MD022Config(lines_below=2)
+        doc = Document(Path("test.md"), "# Heading\n\n")
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None
+
     def test_lines_below_config(self, rule: MD022) -> None:
         """Custom lines_below configuration."""
         config = MD022Config(lines_below=2)

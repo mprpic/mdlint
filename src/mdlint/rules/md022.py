@@ -134,10 +134,11 @@ Some more text.
                             )
                         )
 
-                # Check blank lines below
-                if lines_below > 0 and heading_end_line < len(document.lines):
+                # Check blank lines below, unless nothing else follows
+                if lines_below > 0:
                     blank_count = self._count_blank_lines_below(document, heading_end_line)
-                    if blank_count < lines_below:
+                    at_end = heading_end_line + blank_count >= len(document.lines)
+                    if blank_count < lines_below and not at_end:
                         violations.append(
                             Violation(
                                 line=heading_start_line,
@@ -194,7 +195,7 @@ Some more text.
                 while idx < num_doc_lines and blank[idx]:
                     existing_below += 1
                     idx += 1
-                if existing_below < lines_below:
+                if existing_below < lines_below and idx < num_doc_lines:
                     blanks_to_add = lines_below - existing_below
                     blank_line = document.blank_line_between(heading_end, heading_end + 1)
                     for _ in range(blanks_to_add):

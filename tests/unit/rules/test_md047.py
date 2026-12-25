@@ -64,7 +64,7 @@ class TestMD047:
 
         violations = rule.check(doc, config)
 
-        # MD047 only checks for missing newline, not multiple newlines
+        # MD047 only checks for missing newline; MD012 reports the blank lines
         assert len(violations) == 0
 
     def test_empty_file(self, rule: MD047, config: MD047Config) -> None:

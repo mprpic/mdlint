@@ -30,7 +30,7 @@ Moved = tuple[str, dict[int, tuple[int, int]]]
 
 
 def _indent(content: str, intro: list[str], prefix: str) -> Moved:
-    lines = content.rstrip("\n").split("\n")
+    lines = content.removesuffix("\n").split("\n")
     moved = {n: (n + len(intro), len(prefix)) for n in range(1, len(lines) + 1)}
     changed = [prefix + line if line else prefix.rstrip() for line in lines]
     return "\n".join(intro + changed) + "\n", moved
@@ -118,7 +118,7 @@ INLINE_RULES = [
 EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     (in_quote, "MD012"): (
         "a line with only a quote marker is not blank to it, as in markdownlint",
-        {"invalid.md"},
+        {"blank_line_at_end.md", "blank_lines_at_end.md", "invalid.md"},
     ),
     (in_quote, "MD018"): (
         "looks only at the start of lines, as markdownlint does",
