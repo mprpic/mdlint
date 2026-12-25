@@ -334,6 +334,13 @@ class TestHtmlCommentPositions:
             8: set(range(3, 13)),
         }
 
+    @pytest.mark.parametrize("comment", ["<!-->", "<!--->"])
+    def test_short_comment_in_html_block(self, comment: str) -> None:
+        """A comment that ends within its opener does not run on to the next closing."""
+        doc = Document(Path("test.md"), f"<div>\n{comment} text -->\n</div>\n")
+
+        assert doc.html_comment_positions == {2: set(range(1, len(comment) + 1))}
+
 
 class TestCodeSpanPositions:
     @pytest.fixture
