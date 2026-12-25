@@ -1,17 +1,11 @@
 import bisect
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 
-from mdlint.document import (
-    AUTOLINK_PATTERN,
-    RAW_HTML_PATTERN,
-    Document,
-    normalize_reference_label,
-    table_cell_ranges,
-)
+from mdlint.document import Document, InlineText
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -93,10 +87,8 @@ Contact us at user@example.com for support.
         re.IGNORECASE,
     )
 
-    # Inline HTML (tags that may wrap lines, comments and so on)
-    HTML_TAG_PATTERN = RAW_HTML_PATTERN
     ANCHOR_OPEN_PATTERN = re.compile(r"<a[\s>]", re.IGNORECASE)
-    ANCHOR_CLOSE_PATTERN = re.compile(r"</a\s*>", re.IGNORECASE)
+    ANCHOR_CLOSE_PATTERN = re.compile(r"</a[\s>]", re.IGNORECASE)
 
     # Hugo shortcodes, whose quoted arguments break if a URL in them gets angle brackets
     SHORTCODE_PATTERN = re.compile(r"\{\{<.*?>\}\}|\{\{%.*?%\}\}", re.DOTALL)
@@ -128,61 +120,57 @@ Contact us at user@example.com for support.
 
         Only inline content is scanned: front matter, code, HTML blocks and reference
         definitions are not rendered as Markdown text, so angle brackets added there
-        would show up literally or change a value. Each block's lines are joined, without
-        their quote and list prefixes, so that link text and HTML tags wrapping across
-        lines are recognized. An address never runs on into the next table cell.
+        would show up literally or change a value.
 
         Yields tuples of (line_num, start, end, bare_text) where start/end are
         0-indexed column positions within the line.
         """
-        blocks: dict[tuple[int, int], bool] = {}
-        table_rows: set[int] = set()
-        for token_index, token in enumerate(document.tokens):
-            if token.type != "inline" or not token.map or not token.children:
+        for text in document.inline_texts:
+            urls = self.find_urls(text.content)
+            if not urls:
                 continue
-            # Table cells of one row share a map, so each row is scanned once.
-            key = (token.map[0], token.map[1])
-            has_links = any(child.type in ("link_open", "image") for child in token.children)
-            blocks[key] = blocks.get(key, False) or has_links
-            if document.tokens[token_index - 1].type in ("th_open", "td_open"):
-                table_rows.add(token.map[0])
-
-        for (first, last), has_links in blocks.items():
-            skips = [len(document.container_prefix(n)) for n in range(first + 1, last + 1)]
-            parts = [
-                line[skip:] for line, skip in zip(document.lines[first:last], skips, strict=False)
-            ]
-            text = "\n".join(parts)
-            line_starts = [0]
-            for part in parts[:-1]:
-                line_starts.append(line_starts[-1] + len(part) + 1)
-            code = {
-                line_starts[index] + column - 1 - skips[index]
-                for index in range(len(parts))
-                for column in document.code_span_positions.get(first + index + 1, ())
-                if column > skips[index]
-            }
-            cells = table_cell_ranges(text) if first in table_rows else [(0, len(text))]
-            # Autolinks are as opaque as code spans, and may hold several addresses.
-            for cell in cells:
-                for match in AUTOLINK_PATTERN.finditer(text, *cell):
-                    if match.start() not in code and not self._is_escaped(text, match.start()):
-                        code.update(range(match.start(), match.end()))
-            excluded = self._excluded_ranges(text, code, has_links, document.reference_definitions)
-
-            urls = [
-                (cell_start + start, cell_start + end)
-                for cell_start, cell_end in cells
-                for start, end in self.find_urls(text[cell_start:cell_end])
-            ]
+            excluded = self._excluded_ranges(text)
+            excluded_starts = [start for start, _ in excluded]
             for start, end in urls:
-                if start > 0 and text[start - 1] in "<[":
+                before = text.content[start - 1 : start]
+                if before == "[" or (
+                    before == "<" and not self._is_escaped(text.content, start - 1)
+                ):
                     continue
-                if start in code or self._overlaps_ranges(start, end, excluded):
+                index = bisect.bisect_left(excluded_starts, end) - 1
+                if index >= 0 and excluded[index][1] > start:
                     continue
-                index = bisect.bisect_right(line_starts, start) - 1
-                column = start - line_starts[index] + skips[index]
-                yield first + index + 1, column, column + end - start, text[start:end]
+                line_num, column = text.position(start)
+                end_column = text.position(end)[1]
+                yield line_num, column, end_column, document.lines[line_num - 1][column:end_column]
+
+    def _excluded_ranges(self, text: InlineText) -> list[tuple[int, int]]:
+        """Return offset ranges of a text whose URLs must not be wrapped, sorted and disjoint.
+
+        Code is literal text. URLs in tag attributes and Hugo shortcodes are quoted
+        arguments. URLs in a link, an image or an ``<a>`` element are already linked or
+        would nest a link inside a link.
+        """
+        ranges = [(m.start(), m.end()) for m in self.SHORTCODE_PATTERN.finditer(text.content)]
+        ranges.extend((start, end) for _, start, end in text.elements)
+        anchor_start: int | None = None
+        for token, start, end in text.elements:
+            if token.type != "html_inline":
+                continue
+            if anchor_start is None:
+                if self.ANCHOR_OPEN_PATTERN.match(token.content):
+                    anchor_start = start
+            elif self.ANCHOR_CLOSE_PATTERN.match(token.content):
+                ranges.append((anchor_start, end))
+                anchor_start = None
+
+        disjoint: list[tuple[int, int]] = []
+        for start, end in sorted(ranges):
+            if disjoint and start < disjoint[-1][1]:
+                disjoint[-1] = (disjoint[-1][0], max(end, disjoint[-1][1]))
+            else:
+                disjoint.append((start, end))
+        return disjoint
 
     @staticmethod
     def _is_escaped(text: str, index: int) -> bool:
@@ -191,82 +179,6 @@ Contact us at user@example.com for support.
         while start > 0 and text[start - 1] == "\\":
             start -= 1
         return (index - start) % 2 == 1
-
-    def _excluded_ranges(
-        self, text: str, code: set[int], has_links: bool, labels: Collection[str]
-    ) -> list[tuple[int, int]]:
-        """Return offset ranges of a block whose URLs must not be wrapped.
-
-        URLs in tag attributes and Hugo shortcodes are quoted arguments. URLs in link
-        text or inside an ``<a>`` element are already linked, and wrapping them would
-        nest a link inside a link.
-        """
-        ranges = [(match.start(), match.end()) for match in self.SHORTCODE_PATTERN.finditer(text)]
-        for match in self.HTML_TAG_PATTERN.finditer(text):
-            if match.start() in code:
-                continue
-            end = match.end()
-            if self.ANCHOR_OPEN_PATTERN.match(match.group()):
-                close = self.ANCHOR_CLOSE_PATTERN.search(text, end)
-                if close:
-                    end = close.end()
-            ranges.append((match.start(), end))
-        if has_links:
-            ranges.extend(self._link_ranges(text, code, labels))
-        return ranges
-
-    @classmethod
-    def _link_ranges(
-        cls, text: str, code: set[int], labels: Collection[str]
-    ) -> list[tuple[int, int]]:
-        """Return ranges of inline and full reference links, from "[" to the closing ")" or "]".
-
-        labels are the document's normalized reference definition labels: "[a][b]" is a full
-        reference only when b is defined; otherwise "[b](url)" may be an inline link.
-        """
-        ranges: list[tuple[int, int]] = []
-        openers: list[int] = []
-        index = 0
-        while index < len(text):
-            char = text[index]
-            if index in code:
-                pass
-            elif char == "\\":
-                index += 1
-            elif char == "[":
-                openers.append(index)
-            elif char == "]" and openers:
-                opener = openers.pop()
-                end = cls._target_end(text, index + 1)
-                if end is not None:
-                    ranges.append((opener, end + 1))
-                    label = text[index + 2 : end]
-                    if text[index + 1] == "(" or normalize_reference_label(label) in labels:
-                        index = end
-            index += 1
-        return ranges
-
-    @staticmethod
-    def _target_end(text: str, start: int) -> int | None:
-        """Return the index closing a link destination "(...)" or label "[...]" at start."""
-        if start >= len(text) or text[start] not in "([":
-            return None
-        opener = text[start]
-        closer = ")" if opener == "(" else "]"
-        depth = 0
-        index = start
-        while index < len(text):
-            char = text[index]
-            if char == "\\":
-                index += 1
-            elif char == opener:
-                depth += 1
-            elif char == closer:
-                depth -= 1
-                if depth == 0:
-                    return index
-            index += 1
-        return None
 
     def check(self, document: Document, config: MD034Config) -> list[Violation]:
         """Check for bare URLs in the document."""

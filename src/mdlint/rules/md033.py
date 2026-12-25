@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import chain
 
@@ -88,76 +89,42 @@ Some text with <span>inline HTML</span> inside.
         r"|<([a-zA-Z][a-zA-Z0-9-]*)(?=\s|/?>)[^>\n]*>"
     )
 
-    COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
+    OPEN_TAG_PATTERN = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)")
 
-    BLANK_LINE_PATTERN = re.compile(r"\n[ \t]*\n")
+    def _inline_tags(self, document: Document) -> Iterator[tuple[int, int, str]]:
+        """Yield the 1-indexed line and column and the name of each open tag in inline content."""
+        comments = document.html_comment_positions
+        for text in document.inline_texts:
+            for token, start, _ in text.elements:
+                if token.type == "html_inline" and (
+                    match := self.OPEN_TAG_PATTERN.match(token.content)
+                ):
+                    line_num, column = text.position(start)
+                    # A comment opened in an HTML block can run on into the paragraphs below
+                    if column + 1 not in comments.get(line_num, set()):
+                        yield line_num, column + 1, match.group(1).lower()
 
-    # The title of an inline link or image, as in [a](b "title"); it may sit on the next line,
-    # but not after a blank line. The lookahead lets every "](" start a match.
-    LINK_TITLE_PATTERN = re.compile(
-        r"\](?=\([ \t]*\n?[ \t]*"
-        r"(?:<(?:[^<>\n\\]|\\.)*>|(?!<)(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))+)"
-        r"(?:[ \t]+\n?|\n)[ \t]*"
-        r'("(?:[^"\\\n]|\\.|\n(?![ \t]*\n))*"'
-        r"|'(?:[^'\\\n]|\\.|\n(?![ \t]*\n))*'"
-        r"|\((?:[^()\\\n]|\\.|\n(?![ \t]*\n))*\))"
-        r"[ \t]*\n?[ \t]*\))"
-    )
+    def _html_block_tags(self, document: Document) -> Iterator[tuple[int, int, str]]:
+        """Yield the 1-indexed line and column and the name of each open tag in HTML blocks."""
+        comments = document.html_comment_positions
+        for first_line, source in document.html_block_sources():
+            pos = counted = 0
+            line_num = first_line
+            while match := self.BLOCK_TAG_PATTERN.search(source, pos):
+                start = match.start()
+                line_num += source.count("\n", counted, start)
+                counted = start
+                column = start - source.rfind("\n", 0, start)  # 1-indexed
 
-    @staticmethod
-    def _add_span(positions: dict[int, set[int]], content: str, start: int, end: int) -> None:
-        """Add the 1-indexed columns of content[start:end], line by line, to positions."""
-        line_num = content.count("\n", 0, start) + 1
-        column = start - content.rfind("\n", 0, start)  # 1-indexed
-        for i, text in enumerate(content[start:end].split("\n")):
-            cols = positions.setdefault(line_num + i, set())
-            first = column if i == 0 else 1
-            cols.update(range(first, first + len(text)))
+                # Text that only reads like a tag may run into a real one behind the comment
+                if column in comments.get(line_num, set()):
+                    pos = start + 1
+                    continue
+                pos = match.end()
 
-    def _get_comment_positions(self, document: Document) -> dict[int, set[int]]:
-        """Get positions inside HTML comments, whose text is not markup.
-
-        Processes the full document content because comments may span several blocks. One that
-        opens in code is skipped, so that a `<!--` in a code block does not hide the HTML up to
-        the next `-->`. So is one that runs across a blank line outside an HTML block: inline
-        HTML stays within its paragraph, so a stray `<!--` in prose does not hide the HTML in
-        later paragraphs.
-
-        Returns:
-            Dict mapping 1-indexed line numbers to sets of 1-indexed positions.
-        """
-        positions: dict[int, set[int]] = {}
-        content = document.content
-        pos = 0
-        while match := self.COMMENT_PATTERN.search(content, pos):
-            line_num = content.count("\n", 0, match.start()) + 1
-            column = match.start() - content.rfind("\n", 0, match.start())
-            if (
-                line_num in document.code_block_lines
-                or line_num in document.front_matter_lines
-                or column in document.code_span_positions.get(line_num, set())
-                or (
-                    line_num not in document.html_block_lines
-                    and self.BLANK_LINE_PATTERN.search(match.group())
-                )
-            ):
-                pos = match.start() + 1
-                continue
-            self._add_span(positions, content, match.start(), match.end())
-            pos = match.end()
-        return positions
-
-    def _get_link_title_positions(self, document: Document) -> dict[int, set[int]]:
-        """Get positions inside link titles, which are text even where they read like a tag.
-
-        Returns:
-            Dict mapping 1-indexed line numbers to sets of 1-indexed positions.
-        """
-        positions: dict[int, set[int]] = {}
-        content = document.content
-        for match in self.LINK_TITLE_PATTERN.finditer(content):
-            self._add_span(positions, content, match.start(1), match.end(1))
-        return positions
+                # Closing tags have no name group
+                if match.lastindex is not None:
+                    yield line_num, column, match.group(match.lastindex).lower()
 
     def check(self, document: Document, config: MD033Config) -> list[Violation]:
         """Check for inline HTML violations."""
@@ -171,15 +138,6 @@ Some text with <span>inline HTML</span> inside.
             else allowed
         )
 
-        # Get inline code span positions per line
-        code_span_positions = document.code_span_positions
-
-        # Get positions inside comments (handles multi-line ones)
-        comment_positions = self._get_comment_positions(document)
-
-        # Get positions inside link titles
-        link_title_positions = self._get_link_title_positions(document)
-
         # Get lines inside tables
         table_lines: set[int] = set()
         for token in document.tokens:
@@ -187,66 +145,24 @@ Some text with <span>inline HTML</span> inside.
                 for line_num in range(token.map[0] + 1, token.map[1] + 1):
                     table_lines.add(line_num)
 
-        # Code blocks, front matter and reference definitions are in neither kind of source
-        for first_line, source in chain(document.inline_sources(), document.html_block_sources()):
-            in_html_block = first_line in document.html_block_lines
-            pattern = self.BLOCK_TAG_PATTERN if in_html_block else RAW_HTML_PATTERN
-            pos = counted = 0
-            line_num = first_line
-            while match := pattern.search(source, pos):
-                start = match.start()
-                line_num += source.count("\n", counted, start)
-                counted = start
-                column = start - source.rfind("\n", 0, start)  # 1-indexed
+        # Code, link titles and escaped text are none of these
+        for line_num, column, element_name in chain(
+            self._inline_tags(document), self._html_block_tags(document)
+        ):
+            # Skip if element is in the appropriate allowed list
+            effective_allowed = table_allowed if line_num in table_lines else allowed
+            if element_name in effective_allowed:
+                continue
 
-                # Text that only reads like a tag may run into a real one, so search on from
-                # inside it
-                pos = start + 1
-
-                # Check if this match is inside an inline code span
-                if column in code_span_positions.get(line_num, set()):
-                    continue
-
-                # Check if this match is inside an HTML comment
-                if column in comment_positions.get(line_num, set()):
-                    continue
-
-                # A link title is text, not HTML
-                if column in link_title_positions.get(line_num, set()):
-                    continue
-
-                # A link destination in angle brackets is not HTML
-                if column in document.angle_destination_positions.get(line_num, set()):
-                    continue
-
-                # An escaped "<" is literal text, except inside an HTML block where
-                # backslash escapes do not apply
-                if not in_html_block:
-                    backslashes = start - len(source[:start].rstrip("\\"))
-                    if backslashes % 2:
-                        continue
-
-                pos = match.end()
-
-                # Skip closing tags, which have no name group
-                if match.lastindex is None:
-                    continue
-                element_name = match.group(match.lastindex).lower()
-
-                # Skip if element is in the appropriate allowed list
-                effective_allowed = table_allowed if line_num in table_lines else allowed
-                if element_name in effective_allowed:
-                    continue
-
-                violations.append(
-                    Violation(
-                        line=line_num,
-                        column=column,
-                        rule_id=self.id,
-                        rule_name=self.name,
-                        message=f"Element <{element_name}> is not allowed",
-                        context=document.get_line(line_num),
-                    )
+            violations.append(
+                Violation(
+                    line=line_num,
+                    column=column,
+                    rule_id=self.id,
+                    rule_name=self.name,
+                    message=f"Element <{element_name}> is not allowed",
+                    context=document.get_line(line_num),
                 )
+            )
 
         return sorted(violations, key=lambda v: v.line)

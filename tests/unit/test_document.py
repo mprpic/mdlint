@@ -66,6 +66,15 @@ class TestDocument:
         assert doc.get_line(5) == "last"
 
 
+class TestDeepNesting:
+    def test_text_after_nested_lists(self) -> None:
+        """The parser must not stop there, or no rule sees the rest of the document."""
+        nested = "".join("  " * level + "- a\n" for level in range(15))
+        doc = Document(Path("test.md"), f"{nested}\n# After\n")
+
+        assert doc.tokens[-1].type == "heading_close"
+
+
 class TestFrontMatterDetection:
     @pytest.mark.parametrize(
         ("content", "front_matter"),
@@ -232,6 +241,98 @@ class TestContainerPrefix:
     )
     def test_follows_bare_list_marker(self, content: str, expected: bool) -> None:
         assert Document(Path("test.md"), content).follows_bare_list_marker(1) is expected
+
+
+class TestInlineTexts:
+    def test_positions(self) -> None:
+        """Every element is found where it is written, whatever comes before it."""
+        doc = Document(Path("inline.md"), load_fixture("document", "inline_elements.md"))
+
+        found = [
+            [doc.lines[line - 1][start:end] for line, start, end in text.line_spans(*element[1:])]
+            for text in doc.inline_texts
+            for element in text.elements
+        ]
+
+        assert found == [
+            ["`a`"],
+            ["<b>"],
+            ["`b`"],
+            ["![alt `c`](c.png)"],
+            ["`c`"],
+            ["[a", "  link](d)"],
+            ["`d", "lazy e`"],
+            ["<https://example.com>"],
+            [r"`f\|g`"],
+            ["`h`"],
+            ["`i`"],
+            ["`j`"],
+        ]
+
+    def test_position_is_column_of_the_file(self) -> None:
+        doc = Document(Path("inline.md"), load_fixture("document", "inline_elements.md"))
+        text = doc.inline_texts[1]
+
+        assert text.position(0) == (3, 3)
+        assert text.position(text.content.index("![")) == (4, 7)
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "> - >\t- `x`\n",
+            ">\t>\t- a `x`\n",
+            "| a | b | c |\n|---|---|---|\n\x1f| `x` | text | - |\n",
+            "  " * 12 + "\n" + "".join("  " * i + "- a\n" for i in range(12)) + "\n`x`\n",
+        ],
+        ids=["marker_as_text", "marker_as_text_in_quotes", "control_character", "deep_nesting"],
+    )
+    def test_unusual_parser_results(self, content: str) -> None:
+        """Positions are right where the parser's text differs from the line, and to the end."""
+        doc = Document(Path("test.md"), content)
+
+        found = [
+            doc.lines[line - 1][start:end]
+            for text in doc.inline_texts
+            for _, first, last in text.elements
+            for line, start, end in text.line_spans(first, last)
+        ]
+
+        assert found == ["`x`"]
+
+    def test_tab_partly_in_container_prefix(self) -> None:
+        """The parser turns such a tab into spaces, which have no column of their own."""
+        doc = Document(Path("tabs.md"), "> 1. t `foo\n>\t\t\t ` x\n")
+
+        for text in doc.inline_texts:
+            for _, start, end in text.elements:
+                line, first, _ = list(text.line_spans(start, end))[1]
+                assert first >= len(doc.container_prefix(line))
+
+    def test_indentation_in_code_span(self) -> None:
+        """All of a line's indentation is in the span, also if the parser drops a part of it."""
+        doc = Document(Path("test.md"), "- x\n  - a `b\n\t  c` d\n")
+
+        assert doc.code_span_positions[3] == {1, 2, 3, 4, 5}
+
+    def test_blank_unicode_line_in_code_span(self) -> None:
+        doc = Document(Path("test.md"), "a `b\n\u00a0\n c` d\n")
+
+        assert doc.code_span_positions[2] == {1}
+
+
+class TestHtmlCommentPositions:
+    def test_only_what_renders_as_comment(self) -> None:
+        """A comment opened in an HTML block goes on below it, one in a paragraph does not."""
+        content = "a <!-- b\n\n<div>x<!-- c -->\ny<!-- d\n\ne --> f\n\ng <!-- h --> \\<!-- i -->\n"
+        doc = Document(Path("test.md"), content)
+
+        assert doc.html_comment_positions == {
+            3: set(range(7, 17)),
+            4: set(range(2, 8)),
+            5: set(),
+            6: set(range(1, 6)),
+            8: set(range(3, 13)),
+        }
 
 
 class TestCodeSpanPositions:

@@ -612,3 +612,35 @@ Use `[Link](#Heading)` as example.
         fixed_doc = Document(Path("link_titles.md"), result)
         assert rule.check(fixed_doc, config) == []
         assert rule.fix(fixed_doc, config) is None
+
+    def test_tags_in_text(self, rule: MD051, config: MD051Config) -> None:
+        """A tag that is only shown in a code span or escaped sets no anchor."""
+        content = load_fixture("md051", "tags_in_text.md")
+        doc = Document(Path("tags_in_text.md"), content)
+
+        assert [v.message for v in rule.check(doc, config)] == [
+            "Link fragment #code not found in document",
+            "Link fragment #escaped not found in document",
+        ]
+
+    def test_fix_in_table_cell(self, rule: MD051, config: MD051Config) -> None:
+        """A pipe in the fragment keeps its backslash, or the link would end with the cell."""
+        content = '<i id="Q|z"></i>\n\n| a |\n|---|\n| [x](#q\\|z) |\n'
+
+        fixed = rule.fix(Document(Path("test.md"), content), config)
+
+        assert fixed == content.replace("#q", "#Q")
+
+    def test_link_syntax(self, rule: MD051, config: MD051Config) -> None:
+        """Links are those the parser finds, with any text, and not text that looks like one."""
+        content = load_fixture("md051", "link_syntax.md")
+        doc = Document(Path("link_syntax.md"), content)
+
+        assert [(v.line, v.column, v.message) for v in rule.check(doc, config)] == [
+            (3, 21, "Link fragment #missing-a not found in document"),
+            (3, 38, "Link fragment #missing-b not found in document"),
+            (3, 60, "Link fragment #missing-c not found in document"),
+            (5, 5, "Expected: #link-syntax; Actual: #Link-Syntax"),
+            (6, 34, "Link fragment #missing-d not found in document"),
+        ]
+        assert rule.fix(doc, config) == content.replace("#Link-Syntax", "#link-syntax")

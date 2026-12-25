@@ -192,19 +192,17 @@ Some text.
 
         # Line 1: <!-- comment --><div>after comment</div> — div flagged at col 17
         # Line 2: <b>before comment</b> <!-- — b flagged at col 1
-        # Line 3: <div>not real</div> — inside comment, not flagged
+        # Line 3: <div>not real</div> — starts an HTML block, which ends the paragraph the
+        #   "<!--" is in, so no comment is open and div is flagged
         # Line 4: --> — comment close, not flagged
         # Line 5-6: multi-line comment, not flagged
         # Line 7: --> <span>after multiline close</span> — span flagged
-        assert len(violations) == 3
-        assert violations[0].line == 1
-        assert violations[0].column == 17
-        assert "div" in violations[0].message
-        assert violations[1].line == 2
-        assert violations[1].column == 1
-        assert "b" in violations[1].message
-        assert violations[2].line == 7
-        assert "span" in violations[2].message
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (1, 17, "Element <div> is not allowed"),
+            (2, 1, "Element <b> is not allowed"),
+            (3, 1, "Element <div> is not allowed"),
+            (7, 5, "Element <span> is not allowed"),
+        ]
 
     def test_html_in_inline_code_span_ignored(self, rule: MD033, config: MD033Config) -> None:
         """HTML inside inline code spans is not flagged."""
@@ -505,4 +503,18 @@ Some text.
             (12, 1, "Element <p> is not allowed"),
             (15, 1, "Element <div> is not allowed"),
             (16, 1, "Element <a> is not allowed"),
+        ]
+
+    def test_escaped_comment(self, rule: MD033, config: MD033Config) -> None:
+        """Only what renders as a comment hides tags, but across blank lines if in a block."""
+        content = load_fixture("md033", "escaped_comment.md")
+        doc = Document(Path("escaped_comment.md"), content)
+
+        violations = [(v.line, v.column, v.message) for v in rule.check(doc, config)]
+
+        assert violations == [
+            (3, 7, "Element <b> is not allowed"),
+            (7, 5, "Element <b> is not allowed"),
+            (9, 1, "Element <div> is not allowed"),
+            (12, 25, "Element <b> is not allowed"),
         ]

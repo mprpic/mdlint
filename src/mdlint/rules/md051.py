@@ -2,6 +2,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from mdlint.document import Document
@@ -26,6 +27,18 @@ class MD051Config(RuleConfig):
             "description": "Regular expression pattern for fragments to ignore.",
         },
     )
+
+
+class _FragmentLink(NamedTuple):
+    """A link to a fragment that does not exist, or not in this case."""
+
+    line: int  # of the link's opening bracket, 1-indexed like its column
+    column: int
+    destination_line: int  # 1-indexed; the destination can be on the line after the text
+    start: int  # 0-indexed columns of the destination
+    end: int
+    destination: str
+    matching_key: str  # the fragment in the right case, or "" if there is none
 
 
 class MD051(Rule[MD051Config]):
@@ -78,9 +91,6 @@ This [link](#non-existent) references a non-existent heading.
 Another [bad link](#missing-section) here.
 """
 
-    # Pattern to match inline links: [text](destination)
-    INLINE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
-
     # The value of an HTML attribute, with or without quotes
     _ATTRIBUTE_VALUE = r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))"""
 
@@ -106,44 +116,46 @@ Another [bad link](#missing-section) here.
 
     def _find_fragment_links(
         self, document: Document, config: MD051Config
-    ) -> Iterator[tuple[int, int, int, int, str, str]]:
-        """Yield invalid fragment links with metadata.
-
-        Yields tuples of (line_num, column, start, end, destination, matching_key), where
-        start and end are the 0-indexed span of the destination in the line. matching_key
-        is the correctly-cased fragment for case mismatches, or "" if not found at all.
-        """
-        code_block_lines = document.code_block_lines
+    ) -> Iterator[_FragmentLink]:
+        """Find the links whose fragment is invalid."""
         fragments = self.collect_fragments(document)
         fragments_lower: dict[str, str] = {k.lower(): k for k in fragments}
-        code_span_positions = document.code_span_positions
-        definition_lines = {
-            definition.start_line for definition in document.reference_definition_entries
-        }
 
         ignored_pattern_re = None
         if config.ignored_pattern:
             ignored_pattern_re = re.compile(config.ignored_pattern)
 
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in code_block_lines:
-                continue
-
-            for match in self.INLINE_LINK_PATTERN.finditer(line):
-                column = match.start() + 1
-                if column in code_span_positions.get(line_num, set()):
+        for text in document.inline_texts:
+            for element in text.elements:
+                # The destination of a reference is in its definition
+                if element.text_end is None or "label" in element.token.meta:
                     continue
-
-                start, end = self._destination_span(line, match.start(2), match.end(2))
-                destination = line[start:end]
+                start, end = self._destination_span(
+                    text.content, element.text_end + 2, element.end - 1
+                )
+                destination = text.content[start:end]
                 result = self.classify_fragment(
                     destination, fragments, fragments_lower, config, ignored_pattern_re
                 )
                 if result is not None:
-                    yield line_num, column, start, end, destination, result
+                    line_num, column = text.position(
+                        element.start + (element.token.type == "image")
+                    )
+                    destination_line, start_column = text.position(start)
+                    end_column = text.position(end)[1]
+                    yield _FragmentLink(
+                        line_num,
+                        column + 1,
+                        destination_line,
+                        start_column,
+                        end_column,
+                        destination,
+                        result,
+                    )
 
-            if line_num not in definition_lines:
-                continue
+        for definition in document.reference_definition_entries:
+            line_num = definition.start_line
+            line = document.lines[line_num - 1]
             prefix_len = len(document.container_prefix(line_num))
             ref_match = Document.REFERENCE_DEF_PATTERN.match(line[prefix_len:])
             if ref_match:
@@ -155,7 +167,9 @@ Another [bad link](#missing-section) here.
                     destination, fragments, fragments_lower, config, ignored_pattern_re
                 )
                 if result is not None:
-                    yield line_num, start + 1, start, end, destination, result
+                    yield _FragmentLink(
+                        line_num, start + 1, line_num, start, end, destination, result
+                    )
 
     @staticmethod
     def _destination_span(line: str, start: int, end: int) -> tuple[int, int]:
@@ -218,26 +232,24 @@ Another [bad link](#missing-section) here.
         """Check for invalid link fragment violations."""
         violations: list[Violation] = []
 
-        for line_num, column, _, _, destination, matching_key in self._find_fragment_links(
-            document, config
-        ):
-            if matching_key:
-                message = f"Expected: {matching_key}; Actual: {destination}"
+        for link in self._find_fragment_links(document, config):
+            if link.matching_key:
+                message = f"Expected: {link.matching_key}; Actual: {link.destination}"
             else:
-                message = f"Link fragment {destination} not found in document"
+                message = f"Link fragment {link.destination} not found in document"
 
             violations.append(
                 Violation(
-                    line=line_num,
-                    column=column,
+                    line=link.line,
+                    column=link.column,
                     rule_id=self.id,
                     rule_name=self.name,
                     message=message,
-                    context=document.get_line(line_num),
+                    context=document.get_line(link.line),
                 )
             )
 
-        return violations
+        return sorted(violations, key=lambda v: (v.line, v.column))
 
     def fix(self, document: Document, config: MD051Config) -> str | None:
         """Fix case-mismatch link fragments by replacing with the correct casing.
@@ -247,9 +259,11 @@ Another [bad link](#missing-section) here.
         """
         replacements_by_line: dict[int, list[tuple[int, int, str]]] = {}
 
-        for line_num, _, start, end, _, matching_key in self._find_fragment_links(document, config):
-            if matching_key:
-                replacements_by_line.setdefault(line_num, []).append((start, end, matching_key))
+        for link in self._find_fragment_links(document, config):
+            if link.matching_key:
+                replacements_by_line.setdefault(link.destination_line, []).append(
+                    (link.start, link.end, link.matching_key)
+                )
 
         if not replacements_by_line:
             return None
@@ -258,6 +272,8 @@ Another [bad link](#missing-section) here.
         for line_num, line_replacements in replacements_by_line.items():
             line = lines[line_num - 1]
             for start, end, new_dest in sorted(line_replacements, reverse=True):
+                if r"\|" in line[start:end]:  # in a table cell, where a bare pipe ends the cell
+                    new_dest = new_dest.replace("|", r"\|")
                 line = line[:start] + new_dest + line[end:]
             lines[line_num - 1] = line
 
@@ -301,12 +317,16 @@ Another [bad link](#missing-section) here.
                             if anchor not in fragments:
                                 fragments[anchor] = 1
 
-        # Collect fragments from HTML anchors. Block content is searched as a whole because a
-        # tag can wrap onto the next line.
-        for token in tokens:
-            if token.type not in ("inline", "html_block"):
-                continue
-            for tag_match in self.HTML_TAG_PATTERN.finditer(token.content):
+        # Collect fragments from HTML anchors. Tags in code spans and escaped ones are text.
+        html = [token.content for token in tokens if token.type == "html_block"]
+        html.extend(
+            element.token.content
+            for text in document.inline_texts
+            for element in text.elements
+            if element.token.type == "html_inline"
+        )
+        for content in html:
+            for tag_match in self.HTML_TAG_PATTERN.finditer(content):
                 tag_name = tag_match.group(1).lower()
                 attrs = tag_match.group(2)
 

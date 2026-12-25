@@ -319,3 +319,16 @@ class TestMD045:
         doc = Document(Path("test.md"), content)
 
         assert rule.check(doc, config) == []
+
+    def test_not_rendered(self, rule: MD045, config: MD045Config) -> None:
+        """Only images that render are reported."""
+        content = load_fixture("md045", "not_rendered.md")
+        doc = Document(Path("not_rendered.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 7), (11, 20), (13, 8)]
+
+    def test_image_in_alt_text(self, rule: MD045, config: MD045Config) -> None:
+        """Alt text does not render images, so one in it needs no alt text of its own."""
+        doc = Document(Path("test.md"), "![x ![](b.png) <img src=c.png>](d.png)\n")
+
+        assert rule.check(doc, config) == []

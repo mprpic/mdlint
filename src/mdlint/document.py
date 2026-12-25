@@ -1,6 +1,6 @@
 import bisect
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
-from markdown_it.rules_inline import StateInline, link
+from markdown_it.rules_inline import StateInline, autolink, backtick, html_inline, image, link
 from markdown_it.token import Token
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mkdn"})
@@ -18,6 +18,7 @@ _BLOCKQUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
 _CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
 # Opening line of front matter -> lines that close it. YAML also ends a document with "...".
 _FRONT_MATTER_DELIMITERS = {"---": ("---", "..."), "+++": ("+++",)}
 
@@ -78,13 +79,36 @@ class _Container:
     width: int = 0  # list items: columns from the item's start to its content column
 
 
-def _link_rule(state: StateInline, silent: bool) -> bool:
-    """Run markdown-it's link rule, tagging the link with the offsets of its text's brackets.
+# Inline tokens that carry their place in the source, see _located()
+_LOCATED_TYPES = frozenset({"code_inline", "html_inline", "image", "link_open"})
+_InlineRule = Callable[[StateInline, bool], bool]
 
-    Link text cannot be found again from its parsed tokens, which drop spaces around line
-    breaks and decode entities, so ``link_open.meta["text_brackets"]`` holds the offsets of
-    the "[" and the "]" in the content of the token that has the link among its children.
+
+def _located(rule: _InlineRule) -> _InlineRule:
+    """Wrap an inline parser rule to record where in the source its tokens come from.
+
+    markdown-it gives inline tokens no position, and searching the source for them again goes
+    wrong next to escapes, table cells and unbalanced markers. ``meta["span"]`` holds the start
+    and end offsets of the element in the text the parser was given.
     """
+
+    def wrapped(state: StateInline, silent: bool) -> bool:
+        start = state.pos
+        first_new = len(state.tokens)
+        if not rule(state, silent):
+            return False
+        if not silent:
+            for token in state.tokens[first_new:]:
+                if token.type in _LOCATED_TYPES:
+                    # The elements inside a link already have their own span
+                    token.meta.setdefault("span", (start, state.pos))
+        return True
+
+    return wrapped
+
+
+def _link_rule(state: StateInline, silent: bool) -> bool:
+    """Run markdown-it's link rule, tagging the link with the offsets of its text's brackets."""
     start = state.pos
     first_new = len(state.tokens)
     if not link(state, silent):
@@ -184,85 +208,6 @@ RAW_HTML_PATTERN = re.compile(
     r"|<!\[CDATA\[[\s\S]*?\]\]>"
 )
 
-# A link destination in angle brackets, after the "](" of an inline link or image or the "]:"
-# of a reference definition; it may sit on the next line. An inline link's destination must be
-# followed by its ")" or a title, which may start on the next line.
-_ANGLE_DESTINATION_PATTERN = re.compile(
-    r"\](?:(\()[ \t]*\n?[ \t]*(<(?:[^<>\n\\]|\\.)*>)(?=[ \t]*\)|\s+[\"'(])"
-    r"|(:)[ \t]*\n?[ \t]*(<(?:[^<>\n\\]|\\.)*>))"
-)
-
-# URL and email autolinks
-AUTOLINK_PATTERN = re.compile(
-    r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>"
-    r"|<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
-    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
-)
-
-
-def _find_code_spans(text: str) -> list[tuple[int, int]]:
-    """Return (start, end) offsets of CommonMark code spans, delimiters included.
-
-    Raw HTML and autolinks bind as tightly as code spans, so whichever starts first wins: a
-    backtick inside a tag's attribute does not open a code span.
-    """
-    spans: list[tuple[int, int]] = []
-    i = 0
-    while i < len(text):
-        char = text[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == "<" and (
-            match := RAW_HTML_PATTERN.match(text, i) or AUTOLINK_PATTERN.match(text, i)
-        ):
-            i = match.end()
-            continue
-        if char != "`":
-            i += 1
-            continue
-        run_end = i
-        while run_end < len(text) and text[run_end] == "`":
-            run_end += 1
-        run = run_end - i
-        close = -1
-        search = run_end
-        while (found := text.find("`" * run, search)) >= 0:
-            found_end = found
-            while found_end < len(text) and text[found_end] == "`":
-                found_end += 1
-            if found_end - found == run:
-                close = found
-                break
-            search = found_end
-        if close < 0:
-            i = run_end  # no matching closer: the run is literal text
-            continue
-        spans.append((i, close + run))
-        i = close + run
-    return spans
-
-
-def _match_code_spans(
-    text: str, spans: list[tuple[int, int]], contents: list[str]
-) -> list[tuple[int, int]]:
-    """Pair each parsed code span content, in order, with the scanned span that shows it."""
-    matched: list[tuple[int, int]] = []
-    next_span = 0
-    for content in contents:
-        wanted = _normalize_space(content)
-        for k in range(next_span, len(spans)):
-            span_start, span_end = spans[k]
-            run = 0
-            while text[span_start + run] == "`":
-                run += 1
-            if _normalize_space(text[span_start + run : span_end - run]) != wanted:
-                continue
-            next_span = k + 1
-            matched.append(spans[k])
-            break
-    return matched
-
 
 def table_cell_ranges(row: str) -> list[tuple[int, int]]:
     """Return (start, end) offsets of a table row's cells, split as markdown-it splits them.
@@ -316,6 +261,111 @@ class ReferenceDefinition(NamedTuple):
     end_line: int  # 1-indexed, inclusive
 
 
+class InlineElement(NamedTuple):
+    """A code span, piece of raw HTML, image, link or autolink the parser found.
+
+    The offsets are those of the whole element in the content of its `InlineText`.
+    """
+
+    token: Token  # of type code_inline, html_inline, image or link_open
+    start: int
+    end: int
+
+    @property
+    def text_end(self) -> int | None:
+        """Offset of the "]" that closes the text of a link or image; None for other elements."""
+        if self.token.type == "image":
+            return self.start + 2 + len(self.token.content)
+        if "text_brackets" in self.token.meta:
+            opening, closing = self.token.meta["text_brackets"]
+            return self.start + closing - opening
+        return None  # an autolink has no brackets
+
+
+class InlineText:
+    """Text parsed as inline content, such as a paragraph or a table cell, and where it is.
+
+    Rules should look for inline constructs here instead of searching the lines of the file,
+    where escapes, code and table cells would have to be told apart again.
+
+    Attributes:
+        content: The text as written, but without container prefixes and without the backslash
+            of an escaped pipe in a table cell.
+        elements: The elements in it, in order, with those in an image's alt text after the image.
+    """
+
+    def __init__(
+        self, token: Token, first_line: int, columns: list[tuple[int, int]], in_cell: bool
+    ) -> None:
+        """Initialize from an inline token.
+
+        Args:
+            token: The parser's token of type "inline".
+            first_line: The 1-indexed line its content starts on.
+            columns: Per line of its content, two 0-indexed columns in the file: where the
+                container prefix ends, and the first character that is not whitespace.
+            in_cell: Whether the text is a table cell.
+        """
+        self.content = token.content
+        self.elements = list(self._find_elements(token.children or [], 0))
+        self._first_line = first_line
+        self._columns = columns
+        # Each pipe in a cell had a backslash, which the parser drops
+        self._pipes = [i for i, c in enumerate(self.content) if c == "|"] if in_cell else []
+        self._line_starts: list[int] = []
+        self._text_starts: list[int] = []  # of the text behind each line's indentation
+        start = 0
+        for line in self.content.split("\n"):
+            self._line_starts.append(start)
+            indent = len(line) - len(line.lstrip()) if line.strip() else 0
+            self._text_starts.append(start + indent)
+            start += len(line) + 1
+
+    @classmethod
+    def _find_elements(cls, tokens: list[Token], offset: int) -> Iterator[InlineElement]:
+        for token in tokens:
+            if "span" not in token.meta:
+                continue
+            start, end = token.meta["span"]
+            yield InlineElement(token, offset + start, offset + end)
+            if token.type == "image":
+                # The alt text is parsed on its own, from after the "!["
+                yield from cls._find_elements(token.children or [], offset + start + 2)
+
+    @property
+    def rendered_elements(self) -> Iterator[InlineElement]:
+        """The elements without those in the alt text of an image, which only shows as text."""
+        alt_end = 0
+        for element in self.elements:
+            if element.start >= alt_end:
+                yield element
+                if element.token.type == "image":
+                    alt_end = element.end
+
+    def position(self, offset: int) -> tuple[int, int]:
+        """Return the 1-indexed line and 0-indexed column in the file of an offset in content."""
+        row = bisect.bisect_right(self._line_starts, offset) - 1
+        prefix_end, text_column = self._columns[row]
+        column = text_column + offset - self._text_starts[row]
+        column += bisect.bisect_left(self._pipes, offset)
+        # The parser expands a tab that is partly in the prefix, so the indentation can be
+        # longer in the content than in the file
+        return self._first_line + row, max(column, prefix_end)
+
+    def line_spans(self, start: int, end: int) -> Iterator[tuple[int, int, int]]:
+        """Yield (line, start, end) in the file for each line of content[start:end].
+
+        Lines are 1-indexed and columns 0-indexed.
+        """
+        for index, part in enumerate(self.content[start:end].split("\n")):
+            line_num, column = self.position(start)
+            if index:
+                # The parser may have dropped some of the indentation, so count from the prefix
+                column = min(column, self._columns[line_num - self._first_line][0])
+            yield line_num, column, self.position(start + len(part))[1]
+            start += len(part) + 1
+
+
 class Document:
     """A parsed Markdown file.
 
@@ -332,9 +382,21 @@ class Document:
     @classmethod
     def _get_parser(cls) -> MarkdownIt:
         if cls._parser is None:
-            cls._parser = MarkdownIt().enable("table")
+            # store_labels: links and images by reference get their label in meta["label"].
+            # maxNesting: at the preset's 20 levels, the parser drops the rest of a document that
+            # has ten nested lists. 100 is what markdown-it's other preset has.
+            cls._parser = MarkdownIt(
+                options_update={"store_labels": True, "maxNesting": 100}
+            ).enable("table")
             cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
-            cls._parser.inline.ruler.at("link", _link_rule)
+            for name, rule in {
+                "autolink": autolink,
+                "backticks": backtick,
+                "html_inline": html_inline,
+                "image": image,
+                "link": _link_rule,
+            }.items():
+                cls._parser.inline.ruler.at(name, _located(rule))
         return cls._parser
 
     @classmethod
@@ -448,51 +510,47 @@ class Document:
         return html_lines
 
     @cached_property
-    def angle_destination_positions(self) -> dict[int, set[int]]:
-        """Columns of link destinations written in angle brackets, as in `[a](<b c.png>)`.
-
-        Such a destination is part of the link, not raw HTML, even when it reads like a tag.
-
-        Returns:
-            Dict mapping 1-indexed line numbers to sets of 1-indexed column positions.
-        """
-        positions: dict[int, set[int]] = {}
-        for match in _ANGLE_DESTINATION_PATTERN.finditer(self.content):
-            group = 2 if match.group(1) else 4
-            start = match.start(group)
-            line_num = self.content.count("\n", 0, start) + 1
-            if group == 4 and line_num not in self.reference_definition_lines:
-                continue
-            column = start - (self.content.rfind("\n", 0, start) + 1) + 1
-            positions.setdefault(line_num, set()).update(
-                range(column, column + len(match.group(group)))
-            )
-        return positions
-
-    @cached_property
     def html_comment_positions(self) -> dict[int, set[int]]:
         """Map 1-indexed line numbers to the 1-indexed columns inside HTML comments.
 
         A browser ends a comment only at its ``-->``, while the parser ends an HTML block such
-        as ``<div>`` at a blank line, even one inside a comment. A ``<!--`` inside a code block
-        or code span is literal text and opens no comment.
+        as ``<div>`` at a blank line, even one inside a comment. In a paragraph, a comment is
+        what the parser takes for one, so it ends with the paragraph.
         """
         positions: dict[int, set[int]] = {}
-        content = self.content
+        for text in self.inline_texts:
+            for token, start, end in text.elements:
+                if token.type == "html_inline" and token.content.startswith("<!--"):
+                    for line_num, first, last in text.line_spans(start, end):
+                        positions.setdefault(line_num, set()).update(range(first + 1, last + 1))
+
+        line_starts = [0]
+        for line in self.lines:
+            line_starts.append(line_starts[-1] + len(line) + 1)
         pos = 0
-        while match := _HTML_COMMENT.search(content, pos):
-            line_num = content.count("\n", 0, match.start()) + 1
-            line_start = content.rfind("\n", 0, match.start()) + 1
-            column = match.start() - line_start + 1
-            if line_num in self.code_block_lines or column in self.code_span_positions.get(
-                line_num, set()
-            ):
-                pos = match.start() + 1
+        start = -1  # of the next comment, kept so that no text is searched twice
+        for token in self.tokens:
+            if token.type != "html_block" or not token.map:
                 continue
-            for i, text in enumerate(match.group().split("\n")):
-                start = column if i == 0 else 1
-                positions.setdefault(line_num + i, set()).update(range(start, start + len(text)))
-            pos = match.end()
+            block_start, block_end = (line_starts[index] for index in token.map)
+            pos = max(pos, block_start)
+            while True:
+                if start < pos:
+                    start = self.content.find("<!--", pos)
+                if start >= block_end:
+                    break
+                end = self.content.find("-->", start + 4)
+                if start < 0 or end < 0:
+                    return positions
+                pos = end + 3
+                first_line = bisect.bisect_right(line_starts, start)
+                last_line = bisect.bisect_right(line_starts, end)
+                for line_num in range(first_line, last_line + 1):
+                    offset = line_starts[line_num - 1]
+                    line_end = offset + len(self.lines[line_num - 1])
+                    positions.setdefault(line_num, set()).update(
+                        range(max(start, offset) - offset + 1, min(pos, line_end) - offset + 1)
+                    )
         return positions
 
     @cached_property
@@ -585,109 +643,71 @@ class Document:
                 ends[token.map[0]] = max(ends.get(token.map[0], 0), token.map[1])
         return ends
 
+    def _own_text(self, index: int) -> str:
+        """A 0-indexed line without its container prefix."""
+        return self.lines[index][len(self._container_prefixes[index][0]) :]
+
+    @cached_property
+    def inline_texts(self) -> list[InlineText]:
+        """The document's paragraphs, headings and table cells, in order."""
+        texts: list[InlineText] = []
+        cells: Iterator[tuple[int, int]] = iter(())
+        for index, token in enumerate(self.tokens):
+            if token.type == "tr_open" and token.map:
+                row = token.map[0]
+                skip = len(self._container_prefixes[row][0])
+                cells = iter(table_cell_ranges(self.lines[row][skip:]))
+            if token.type != "inline" or not token.map:
+                continue
+
+            opening = self.tokens[index - 1]
+            in_cell = opening.type in ("th_open", "td_open")
+            parts = token.content.split("\n")
+            first = token.map[0]
+            # Some versions of the parser strip Unicode whitespace, and with it whole lines
+            while parts[0].strip() and not self._own_text(first).strip():
+                first += 1
+            columns: list[tuple[int, int]] = []
+            for line_index, part in enumerate(parts, start=first):
+                # The parser replaces NUL characters.
+                line = self.lines[line_index].replace("\0", "\ufffd")
+                prefix_end = start = len(self._container_prefixes[line_index][0])
+                end = len(line)
+                if in_cell:
+                    # The parser adds empty cells to a row that has fewer than the header.
+                    cell_start, cell_end = next(cells, (0, 0))
+                    start, end = prefix_end + cell_start, prefix_end + cell_end
+                    part = part.replace("|", "\\|")
+                elif opening.markup.startswith("#") and (
+                    markers := _ATX_MARKERS.match(line, start)
+                ):
+                    start = markers.end()
+                # The parser may have changed the indentation, but not what follows it.
+                column = line.find(part.strip(), start, end)
+                if column < 0:
+                    # It reads a list marker as text after some tabs in nested quotes, and takes
+                    # control characters at the edges of a row for a cell
+                    column = max(line.find(part.strip()), 0)
+                    prefix_end = min(prefix_end, column)
+                columns.append((prefix_end, column))
+            texts.append(InlineText(token, first + 1, columns, in_cell))
+        return texts
+
     @cached_property
     def code_span_positions(self) -> dict[int, set[int]]:
-        """Column positions inside inline code spans.
-
-        Spans are found by scanning the raw source, because markdown-it's ``code_inline``
-        content drops padding spaces and line breaks and so cannot be searched for. Each
-        scanned span is kept only if it lines up with a parsed ``code_inline`` token, which
-        filters out backticks that the parser treated as something else.
+        """Column positions inside inline code spans, delimiters included.
 
         Returns:
             Dict mapping 1-indexed line numbers to sets of 1-indexed column
             positions that are inside inline code spans.
         """
-        expected: dict[tuple[int, int], list[str]] = {}
-        table_rows: dict[int, list[list[str]]] = {}
-        for index, token in enumerate(self.tokens):
-            if token.type != "inline" or not token.map or token.children is None:
-                continue
-            contents = [child.content for child in token.children if child.type == "code_inline"]
-            if index > 0 and self.tokens[index - 1].type in ("th_open", "td_open"):
-                # The cells of a row share its map; they are scanned one by one so that a
-                # stray backtick in one cell cannot pair with a code span in another.
-                table_rows.setdefault(token.map[0], []).append(contents)
-            elif contents:
-                expected.setdefault((token.map[0], token.map[1]), []).extend(contents)
-
-        code_columns: dict[int, set[int]] = {}
-        for (start, end), contents in expected.items():
-            self._mark_code_spans(start, end, contents, code_columns)
-        for row, cells in table_rows.items():
-            self._mark_table_code_spans(row, cells, code_columns)
-        return code_columns
-
-    def _mark_code_spans(
-        self, start: int, end: int, contents: list[str], code_columns: dict[int, set[int]]
-    ) -> None:
-        """Record the columns of the code spans in one inline block's lines.
-
-        Container prefixes are removed before scanning so a span wrapping inside a quote
-        compares equal to the parsed content, and the prefix columns are not marked.
-        """
-        line_numbers: list[int] = []
-        line_skips: list[int] = []
-        offsets: list[int] = []
-        parts: list[str] = []
-        offset = 0
-        for line_number in range(start + 1, end + 1):
-            line = self.get_line(line_number)
-            if line is None or line_number in self.code_block_lines:
-                continue
-            skip = len(self.container_prefix(line_number))
-            line_numbers.append(line_number)
-            line_skips.append(skip)
-            offsets.append(offset)
-            parts.append(line[skip:])
-            offset += len(line) - skip + 1
-        text = "\n".join(parts)
-
-        for span_start, span_end in _match_code_spans(text, _find_code_spans(text), contents):
-            for position in range(span_start, span_end):
-                if text[position] == "\n":
-                    continue
-                part = bisect.bisect_right(offsets, position) - 1
-                column = line_skips[part] + position - offsets[part] + 1
-                code_columns.setdefault(line_numbers[part], set()).add(column)
-
-    def _mark_table_code_spans(
-        self, row: int, cells: list[list[str]], code_columns: dict[int, set[int]]
-    ) -> None:
-        """Record the columns of the code spans in the table row on 0-indexed line `row`."""
-        line_number = row + 1
-        line = self.get_line(line_number)
-        if line is None:
-            return
-        skip = len(self.container_prefix(line_number))
-        text = line[skip:]
-        # A row can have more cells than the header; the parser drops the extra ones.
-        for (cell_start, cell_end), contents in zip(table_cell_ranges(text), cells, strict=False):
-            cell = text[cell_start:cell_end]
-            offset = skip + cell_start
-            for span_start, span_end in _match_code_spans(cell, _find_code_spans(cell), contents):
-                columns = range(offset + span_start + 1, offset + span_end + 1)
-                code_columns.setdefault(line_number, set()).update(columns)
-
-    @cached_property
-    def table_cell_offsets(self) -> dict[int, tuple[int, int]]:
-        """Map the token index of each table cell's text to the cell's offsets in its row.
-
-        The cells of a row share the row's line, so a search without these limits can pair a
-        stray backtick in one cell with a code span in the next. Offsets exclude the row's
-        container prefix.
-        """
-        offsets: dict[int, tuple[int, int]] = {}
-        ranges: Iterator[tuple[int, int]] = iter(())
-        for index, token in enumerate(self.tokens):
-            if token.type == "tr_open" and token.map:
-                row = token.map[0]
-                skip = len(self.container_prefix(row + 1))
-                ranges = iter(table_cell_ranges(self.lines[row][skip:]))
-            elif token.type in ("th_open", "td_open"):
-                # The parser adds empty cells to a row that has fewer than the header.
-                offsets[index + 1] = next(ranges, (0, 0))
-        return offsets
+        positions: dict[int, set[int]] = {}
+        for text in self.inline_texts:
+            for token, start, end in text.elements:
+                if token.type == "code_inline":
+                    for line_num, first, last in text.line_spans(start, end):
+                        positions.setdefault(line_num, set()).update(range(first + 1, last + 1))
+        return positions
 
     def inline_sources(self) -> Iterator[tuple[int, str]]:
         """Yield the 1-indexed first line and the source of each text parsed as inline content.
@@ -711,38 +731,22 @@ class Document:
 
     @cached_property
     def links(self) -> list[Link]:
-        """The inline and reference links, in document order, without autolinks and HTML links."""
+        """The inline and reference links, in document order, without autolinks and HTML links.
+
+        Links in the alt text of an image are left out, because they do not render as links.
+        """
         links: list[Link] = []
-        search_from: dict[int, int] = {}  # the cells of a table row share a line
-        for index, token in enumerate(self.tokens):
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            # The parser drops the backslash of an escaped pipe in a table cell.
-            in_cell = self.tokens[index - 1].type in ("th_open", "td_open")
-            pipe = "\\|" if in_cell else "|"
-            starts: list[int] = []  # of each line in the content
-            columns: list[int] = []  # of each line's first character in the file
-            offset = 0
-            for line_num, part in enumerate(token.content.split("\n"), start=token.map[0] + 1):
-                source = part.strip().replace("|", pipe)
-                # The parser replaces NUL characters.
-                line = (self.get_line(line_num) or "").replace("\0", "\ufffd")
-                columns.append(line.find(source, search_from.get(line_num, 0)))
-                search_from[line_num] = columns[-1] + len(source)
-                starts.append(offset)
-                offset += len(part) + 1
-
-            for child in token.children:
-                if "text_brackets" not in child.meta:
-                    continue
-                positions: list[tuple[int, int]] = []
-                for bracket in child.meta["text_brackets"]:
-                    row = bisect.bisect_right(starts, bracket) - 1
-                    before = token.content[starts[row] : bracket].lstrip().replace("|", pipe)
-                    positions.append((token.map[0] + 1 + row, columns[row] + len(before)))
-                start, end = child.meta["text_brackets"]
-                links.append(Link(token.content[start + 1 : end], *positions))
+        for text in self.inline_texts:
+            for token, _, _ in text.rendered_elements:
+                if "text_brackets" in token.meta:
+                    opening, closing = token.meta["text_brackets"]
+                    links.append(
+                        Link(
+                            text.content[opening + 1 : closing],
+                            text.position(opening),
+                            text.position(closing),
+                        )
+                    )
         return links
 
     def html_block_sources(self) -> Iterator[tuple[int, str]]:
