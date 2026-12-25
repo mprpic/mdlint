@@ -1,5 +1,7 @@
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import chain
 
 from mdlint.document import Document
 from mdlint.rules.base import Rule, RuleConfig
@@ -70,25 +72,10 @@ HTML image without alt attribute:
 <img src="image.png" />
 """
 
-    # Pattern to match markdown images: ![alt](url) or ![alt][ref]
-    # Captures: (1) alt text, (2) closing bracket + rest
-    MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])")
-
     # Pattern to match HTML img tags
     # Matches: <img>, <img ...> or <img ... />; a ">" inside a quoted attribute value does not end
     # the tag, and the attributes may span lines
     HTML_IMG_PATTERN = re.compile(r"""<img(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>""", re.IGNORECASE)
-
-    # Pattern to match an img tag that is valid CommonMark raw HTML (an open tag); outside an HTML
-    # block, anything else (e.g. `<img "a.png">`) renders as literal text
-    COMMONMARK_IMG_PATTERN = re.compile(
-        r"""<img(?:\s+[a-z_:][a-z0-9_.:-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
-        r"""\s*/?>""",
-        re.IGNORECASE,
-    )
-
-    # Pattern to find where an img tag may start; the tag may continue on the next line
-    HTML_IMG_START_PATTERN = re.compile(r"<img(?=[\s/>]|$)", re.IGNORECASE)
 
     # Pattern to match alt attribute in HTML
     # Matches: alt="value", alt='value', or alt=value
@@ -100,151 +87,55 @@ HTML image without alt attribute:
     def check(self, document: Document, config: MD045Config) -> list[Violation]:
         """Check for images without alt text."""
         violations: list[Violation] = []
+        # An image inside an HTML comment does not render
+        comments = document.html_comment_positions
 
-        # Get lines that are inside code blocks
-        code_block_lines = document.code_block_lines
-
-        # Get inline code span columns per line
-        code_span_positions = document.code_span_positions
-
-        comment_positions = document.html_comment_positions
-
-        block_ends = self._block_ends(document)
-
-        for line_num, line in enumerate(document.lines, start=1):
-            # Skip lines in code blocks and front matter
-            if line_num in code_block_lines or line_num in document.front_matter_lines:
+        for line_num, column, message in chain(
+            self._inline_images(document), self._html_block_images(document)
+        ):
+            if column in comments.get(line_num, set()):
                 continue
-
-            # Images inside inline code or HTML comments do not render, and a link destination
-            # in angle brackets is not HTML
-            skip_columns = (
-                code_span_positions.get(line_num, set())
-                | comment_positions.get(line_num, set())
-                | document.angle_destination_positions.get(line_num, set())
-            )
-
-            # Check markdown images
-            violations.extend(self._check_markdown_images(line, line_num, document, skip_columns))
-
-            # Check HTML img tags
-            violations.extend(
-                self._check_html_images(
-                    line, line_num, document, skip_columns, block_ends.get(line_num, line_num)
+            violations.append(
+                Violation(
+                    line=line_num,
+                    column=column,
+                    rule_id=self.id,
+                    rule_name=self.name,
+                    message=message,
+                    context=document.get_line(line_num),
                 )
             )
 
-        return violations
+        return sorted(violations, key=lambda v: (v.line, v.column))
 
-    @staticmethod
-    def _block_ends(document: Document) -> dict[int, int]:
-        """Map 1-indexed line numbers to the last line of the paragraph or HTML block they are in.
+    def _inline_images(self, document: Document) -> Iterator[tuple[int, int, str]]:
+        """Yield line, column and message of the images without alt text in inline content."""
+        for text in document.inline_texts:
+            for token, start, _ in text.rendered_elements:
+                if token.type == "image" and not token.content.strip():
+                    message = "Image is missing alternate text"
+                elif token.type == "html_inline" and self._lacks_alt(token.content):
+                    message = "HTML image is missing alt attribute"
+                else:
+                    continue
+                line_num, column = text.position(start)
+                yield line_num, column + 1, message
 
-        An HTML tag can wrap onto the following lines of its block, but not past it.
-        """
-        ends: dict[int, int] = {}
-        for token in document.tokens:
-            if token.type in ("inline", "html_block") and token.map:
-                for line_num in range(token.map[0] + 1, token.map[1] + 1):
-                    ends[line_num] = max(ends.get(line_num, 0), token.map[1])
-        return ends
+    def _html_block_images(self, document: Document) -> Iterator[tuple[int, int, str]]:
+        """Yield line, column and message of the img tags without alt text in HTML blocks."""
+        for first_line, source in document.html_block_sources():
+            line_num, counted = first_line, 0
+            for match in self.HTML_IMG_PATTERN.finditer(source):
+                if self._lacks_alt(match.group()):
+                    line_num += source.count("\n", counted, match.start())
+                    counted = match.start()
+                    column = match.start() - source.rfind("\n", 0, match.start())  # 1-indexed
+                    yield line_num, column, "HTML image is missing alt attribute"
 
-    @staticmethod
-    def _is_escaped(line: str, index: int, line_num: int, document: Document) -> bool:
-        """Whether the "<" at `index` is escaped, which makes it literal text.
-
-        Backslash escapes do not apply inside an HTML block.
-        """
-        if line_num in document.html_block_lines:
-            return False
-        backslashes = index - len(line[:index].rstrip("\\"))
-        return backslashes % 2 == 1
-
-    def _check_markdown_images(
-        self,
-        line: str,
-        line_num: int,
-        document: Document,
-        skip_columns: set[int],
-    ) -> list[Violation]:
-        """Check markdown images for missing alt text."""
-        violations: list[Violation] = []
-
-        for match in self.MARKDOWN_IMAGE_PATTERN.finditer(line):
-            alt_text = match.group(1)
-            column = match.start() + 1  # 1-indexed
-
-            if column in skip_columns:
-                continue
-
-            # Check if alt text is empty or whitespace only
-            if not alt_text.strip():
-                violations.append(
-                    Violation(
-                        line=line_num,
-                        column=column,
-                        rule_id=self.id,
-                        rule_name=self.name,
-                        message="Image is missing alternate text",
-                        context=document.get_line(line_num),
-                    )
-                )
-
-        return violations
-
-    def _check_html_images(
-        self,
-        line: str,
-        line_num: int,
-        document: Document,
-        skip_columns: set[int],
-        block_end: int,
-    ) -> list[Violation]:
-        """Check HTML img tags starting on this line for missing alt attribute."""
-        violations: list[Violation] = []
-
-        pos = 0
-        while start := self.HTML_IMG_START_PATTERN.search(line, pos):
-            column = start.start() + 1  # 1-indexed
-            match = self.HTML_IMG_PATTERN.match(line, start.start())
-            if not match and block_end > line_num:
-                # The tag may wrap onto the rest of its block, read without container prefixes
-                following = "".join(
-                    "\n" + document.lines[next_num - 1][len(document.container_prefix(next_num)) :]
-                    for next_num in range(line_num + 1, block_end + 1)
-                )
-                match = self.HTML_IMG_PATTERN.match(line[start.start() :] + following)
-
-            if (
-                not match
-                or (
-                    line_num not in document.html_block_lines
-                    and not self.COMMONMARK_IMG_PATTERN.fullmatch(match.group(0))
-                )
-                or column in skip_columns
-                or self._is_escaped(line, start.start(), line_num, document)
-            ):
-                pos = start.end()
-                continue
-
-            img_tag = match.group(0)
-            pos = start.start() + len(img_tag)
-
-            # Skip if aria-hidden="true" is present
-            if self.ARIA_HIDDEN_PATTERN.search(img_tag):
-                continue
-
-            # Check if alt attribute is present
-            if not self.ALT_ATTR_PATTERN.search(img_tag):
-                violations.append(
-                    Violation(
-                        line=line_num,
-                        column=column,
-                        rule_id=self.id,
-                        rule_name=self.name,
-                        message="HTML image is missing alt attribute",
-                        context=document.get_line(line_num),
-                    )
-                )
-
-        return violations
+    def _lacks_alt(self, tag: str) -> bool:
+        """Whether an HTML tag is an image that needs alt text and has none."""
+        return (
+            self.HTML_IMG_PATTERN.match(tag) is not None
+            and not self.ARIA_HIDDEN_PATTERN.search(tag)
+            and not self.ALT_ATTR_PATTERN.search(tag)
+        )
