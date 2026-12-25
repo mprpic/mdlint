@@ -27,6 +27,10 @@ Create `src/mdlint/rules/mdXXX.py` with a subclass of `Rule` from `src/mdlint/ru
 For options, write a dataclass extending `RuleConfig` and set `config_class`. Each field's `metadata` gives the docs
 text: `description`, and `option_descriptions` for each value of a `Literal` field.
 
+To find code spans, inline HTML, images, links or autolinks, use `Document.inline_texts`. It has the elements that the
+parser found and maps them to lines and columns of the file. Do not search the lines with a pattern instead: such
+searches go wrong next to backslash escapes, table cells and unpaired markers.
+
 Override `fix()` to make the rule fixable. Set `preserves_rendering = True` if the fix only changes how the Markdown
 is written.
 
