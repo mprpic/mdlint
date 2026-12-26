@@ -377,6 +377,7 @@ class InlineText:
     where escapes, code and table cells would have to be told apart again.
 
     Attributes:
+        token: The parser's token of type "inline".
         content: The text as written, but without container prefixes and without the backslash
             of an escaped pipe in a table cell.
         elements: The elements in it, in order, with those in an image's alt text after the image.
@@ -394,6 +395,7 @@ class InlineText:
                 container prefix ends, and the first character that is not whitespace.
             in_cell: Whether the text is a table cell.
         """
+        self.token = token
         self.content = token.content
         self.elements = list(self._find_elements(token.children or [], 0))
         self._first_line = first_line

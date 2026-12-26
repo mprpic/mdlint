@@ -84,14 +84,9 @@ But this uses __underscores__ for bold.
         if config.style in ("asterisk", "underscore"):
             expected_style = config.style
 
-        line_cursors: dict[int, int] = {}
-
-        for token in document.tokens:
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            positions = emphasis_marker_positions(document, token, line_cursors)
-            children = flatten_inline(token.children)
+        for text in document.inline_texts:
+            positions = emphasis_marker_positions(document, text)
+            children = flatten_inline(text.token.children or [])
 
             for i, child in enumerate(children):
                 if child.type != "strong_open":
@@ -101,7 +96,7 @@ But this uses __underscores__ for bold.
                 if marker not in self.MARKUP_TO_STYLE:
                     continue
 
-                line, column = positions.get(i, (token.map[0] + 1, 1))
+                line, column = positions.get(i, (text.position(0)[0], 1))
 
                 current_style = self.MARKUP_TO_STYLE[marker]
 
@@ -155,14 +150,10 @@ But this uses __underscores__ for bold.
 
         # Collect (line_1indexed, column_1indexed) positions of markers to replace
         replacements: list[tuple[int, int]] = []
-        line_cursors: dict[int, int] = {}
 
-        for token in document.tokens:
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            positions = emphasis_marker_positions(document, token, line_cursors)
-            children = flatten_inline(token.children)
+        for text in document.inline_texts:
+            positions = emphasis_marker_positions(document, text)
+            children = flatten_inline(text.token.children or [])
             # Opener position of each open strong if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
             pairs: list[tuple[tuple[int, int], ...]] = []
@@ -193,7 +184,7 @@ But this uses __underscores__ for bold.
                         pairs.append((open_position, close_position))
                     continue
 
-            replacements.extend(convertible_markers(document, token, pairs, target_marker))
+            replacements.extend(convertible_markers(document, text.token, pairs, target_marker))
 
         if not replacements:
             return None

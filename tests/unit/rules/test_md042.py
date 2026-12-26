@@ -247,3 +247,19 @@ class TestMD042:
         violations = rule.check(doc, config)
 
         assert len(violations) == 0
+
+    def test_escaped_pipes_in_table_cells(self, rule: MD042, config: MD042Config) -> None:
+        """Columns count the backslash of each escaped pipe, which the parser drops."""
+        content = load_fixture("md042", "escaped_pipe.md")
+
+        violations = rule.check(Document(Path("test.md"), content), config)
+
+        assert [(v.line, v.column) for v in violations] == [(5, 13), (6, 18), (6, 36), (7, 3)]
+
+    def test_escapes_and_images_in_link_text(self, rule: MD042, config: MD042Config) -> None:
+        """Each link is found where it is, not where the same text comes up in a code span."""
+        content = "# T\n\nSee [a\\_b]() and [![x](i.png)](#) and `[y]()` [y]().\n"
+
+        violations = rule.check(Document(Path("test.md"), content), config)
+
+        assert [(v.line, v.column) for v in violations] == [(3, 5), (3, 18), (3, 47)]
