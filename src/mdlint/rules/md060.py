@@ -211,6 +211,9 @@ class MD060(Rule[MD060Config]):
     ) -> list[Violation]:
         """Check if table pipes are vertically aligned.
 
+        A row with fewer pipes than the header cannot be matched with it pipe by pipe, because
+        the missing one may be anywhere, so its pipes may be below any of the header's.
+
         Args:
             document: The document being checked.
             rows: List of (line_number, line_content) tuples.
@@ -238,9 +241,12 @@ class MD060(Rule[MD060Config]):
         for line_num, line in rows[1:]:
             row_info = self._get_pipe_info(line)
             offset = len(document.container_prefix(line_num))
+            has_missing_pipes = len(row_info) < len(header_info)
 
             # Compare visual positions
             for i, (char_idx, visual_pos) in enumerate(row_info):
+                if has_missing_pipes and visual_pos in header_visual_positions:
+                    continue
                 if i < len(header_visual_positions):
                     if visual_pos != header_visual_positions[i]:
                         violations.append(

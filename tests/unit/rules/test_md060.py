@@ -310,6 +310,35 @@ class TestMD060:
 
         assert [(v.line, v.column) for v in violations] == [(5, 1), (5, 5), (5, 9)]
 
+    @pytest.mark.parametrize("style", ["any", "aligned"])
+    def test_missing_cells_with_aligned_pipes(
+        self, rule: MD060, style: MD060Config.TableStyle
+    ) -> None:
+        """A row with missing or extra cells is aligned if its pipes are below header pipes."""
+        content = load_fixture("md060", "missing_cells_aligned.md")
+        doc = Document(Path("missing_cells_aligned.md"), content)
+
+        assert rule.check(doc, MD060Config(style=style)) == []
+
+    def test_missing_cells_with_misaligned_pipes(self, rule: MD060) -> None:
+        """A short row's pipes must be below header pipes, a full row's each below its own."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "missing_cells_misaligned.md")
+        doc = Document(Path("missing_cells_misaligned.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            (5, 14),
+            (6, 5),
+            (7, 29),
+            (8, 5),
+            (9, 31),
+            (10, 19),
+            (10, 27),
+            (10, 31),
+        ]
+
     def test_blockquote_marker_is_not_padding(self, rule: MD060) -> None:
         """The space after a blockquote marker is not cell padding."""
         config = MD060Config(style="tight")
@@ -627,6 +656,15 @@ class TestMD060Fix:
         content = load_fixture("md060", "indented_uneven.md")
         result = _apply_fix(rule, content, config)
         assert result == content.replace("\n| x | y |", "\n  | x | y |")
+        assert _table_cells(result) == _table_cells(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_missing_cells_to_aligned(self, rule: MD060) -> None:
+        """The aligned fix puts the pipes of rows with missing or extra cells below the header's."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "missing_cells_misaligned.md")
+        result = _apply_fix(rule, content, config)
+        assert result != content
         assert _table_cells(result) == _table_cells(content)
         assert rule.check(Document(Path("test.md"), result), config) == []
 
