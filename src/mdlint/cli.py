@@ -18,6 +18,7 @@ from mdlint import __version__
 from mdlint.config import (
     ConfigError,
     apply_cli_overrides,
+    check_limits,
     load_config,
     resolve_file_config,
     resolve_rule_names,
@@ -193,15 +194,17 @@ def check(
         # Validate every rule flag at once so all unknown names are reported together
         resolve_rule_names(sorted({*select, *ignore, *extend_select, *extend_ignore}))
         config = load_config(config_path=config_path)
+        cli_flags = {
+            "select": tuple(resolve_rule_names(select)),
+            "ignore": tuple(resolve_rule_names(ignore)),
+            "extend_select": tuple(resolve_rule_names(extend_select)),
+            "extend_ignore": tuple(resolve_rule_names(extend_ignore)),
+        }
+        selected = cli_flags["select"] + cli_flags["extend_select"]
+        check_limits(apply_cli_overrides(config, **cli_flags), selected)
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(2)
-    cli_flags = {
-        "select": tuple(resolve_rule_names(select)),
-        "ignore": tuple(resolve_rule_names(ignore)),
-        "extend_select": tuple(resolve_rule_names(extend_select)),
-        "extend_ignore": tuple(resolve_rule_names(extend_ignore)),
-    }
     config_for_file = None
     if config.overrides:
         config_for_file = partial(resolve_file_config, config=config, cli_flags=cli_flags)

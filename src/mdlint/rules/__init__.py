@@ -63,6 +63,7 @@ from mdlint.rules.mdl002 import MDL002
 from mdlint.rules.mdl003 import MDL003
 from mdlint.rules.mdl004 import MDL004
 from mdlint.rules.mdl005 import MDL005
+from mdlint.rules.mdl006 import MDL006
 
 __all__ = ["RULE_REGISTRY", "resolve_rule_id"]
 
@@ -125,6 +126,7 @@ RULE_REGISTRY: dict[str, type[Rule]] = {
     "MDL003": MDL003,
     "MDL004": MDL004,
     "MDL005": MDL005,
+    "MDL006": MDL006,
 }
 
 _RULE_LOOKUP: dict[str, str] = {
