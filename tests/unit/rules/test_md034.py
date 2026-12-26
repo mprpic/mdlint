@@ -618,6 +618,21 @@ Some text:
         assert "[^1]: <https://example.com/one>\n" in fixed
         assert "    See <https://example.com/three>.\n" in fixed
 
+    def test_address_ends(self, rule: MD034, config: MD034Config) -> None:
+        """Entities and backslashes at the end are not part of an address."""
+        content = load_fixture("md034", "address_ends.md")
+        fixed = load_fixture("md034", "address_ends_fixed.md")
+
+        assert _fix_idempotent(rule, config, content) == fixed
+
+    def test_entity_inside_address(self, rule: MD034, config: MD034Config) -> None:
+        """Only the entity at the end is cut off, not one in the middle of an address."""
+        doc = Document(Path("test.md"), "See https://a.com/?x=1&amp;y=2&amp; now\n")
+
+        assert [v.message for v in rule.check(doc, config)] == [
+            "Bare URL used: https://a.com/?x=1&amp;y=2"
+        ]
+
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:
     """Fix content and assert that fixing the result again changes nothing."""

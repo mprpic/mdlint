@@ -298,3 +298,12 @@ class TestMD035:
         doc = Document(Path("test.md"), content)
         assert [v.line for v in rule.check(doc, config)] == [1]
         assert rule.fix(doc, config) is None
+
+    def test_fix_quoted_in_tab_indented_item(self, rule: MD035) -> None:
+        """The quote marker after a tab is not part of the rule."""
+        config = MD035Config(style="***")
+        content = "1. > a\n   >\n\t> ---\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) == "1. > a\n   >\n\t> ***\n"

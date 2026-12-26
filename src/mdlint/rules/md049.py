@@ -5,7 +5,7 @@ from markdown_it.rules_inline import emphasis, image
 from markdown_it.rules_inline.state_inline import StateInline
 from markdown_it.token import Token
 
-from mdlint.document import Document, Parser
+from mdlint.document import Document, InlineText, Parser
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -61,10 +61,8 @@ _OFFSET_PARSER.inline.ruler.at("emphasis", record_delimiter_offsets)
 _OFFSET_PARSER.inline.ruler.at("image", _shift_image_offsets)
 
 
-def emphasis_marker_positions(
-    document: Document, token: Token, line_cursors: dict[int, int]
-) -> dict[int, tuple[int, int]]:
-    """Map the em/strong children of an inline token to the raw (line, column) of their markup.
+def emphasis_marker_positions(document: Document, text: InlineText) -> dict[int, tuple[int, int]]:
+    """Map the em/strong children of an inline text to the raw (line, column) of their markup.
 
     Children are indexed as in ``flatten_inline()``, which includes image alt text.
 
@@ -72,36 +70,16 @@ def emphasis_marker_positions(
     content is re-parsed with delimiter offsets recorded, and the offsets are trusted only
     when that parse yields the same em/strong sequence as the document and the raw line
     holds the expected markup at the computed column; anything else is left out.
-
-    Each content line is located in its raw line after the container prefix. Table cells
-    share a line, so ``line_cursors`` carries the search start from one cell to the next and
-    must be shared across all inline tokens of a document, in order.
     """
-    if not token.map:
-        return {}
-
-    # (offset of the line in the content, 1-indexed line, 0-indexed column or -1)
-    content_lines: list[tuple[int, int, int]] = []
-    offset = 0
-    for index, content_line in enumerate(token.content.split("\n")):
-        line_num = token.map[0] + 1 + index
-        raw = document.get_line(line_num) or ""
-        start = line_cursors.get(line_num, len(document.container_prefix(line_num)))
-        column = raw.find(content_line, start)
-        if column >= 0:
-            line_cursors[line_num] = column + len(content_line)
-        content_lines.append((offset, line_num, column))
-        offset += len(content_line) + 1
-
     wanted = [
         (index, child)
-        for index, child in enumerate(flatten_inline(token.children or []))
+        for index, child in enumerate(flatten_inline(text.token.children or []))
         if child.type in _EMPHASIS_TYPES
     ]
     if not wanted:
         return {}
     # The references decide whether brackets hold a label, whose markers are not emphasis.
-    inline = _OFFSET_PARSER.parseInline(token.content, document._parse_env)[0]
+    inline = _OFFSET_PARSER.parseInline(text.content, document._parse_env)[0]
     reparsed = [
         child for child in flatten_inline(inline.children or []) if child.type in _EMPHASIS_TYPES
     ]
@@ -114,12 +92,7 @@ def emphasis_marker_positions(
         marker_offset = parsed.meta["delimiter_offset"]
         if child.type == "strong_open":
             marker_offset -= 1
-        line_offset, line_num, column = next(
-            entry for entry in reversed(content_lines) if entry[0] <= marker_offset
-        )
-        if column < 0:
-            continue
-        column += marker_offset - line_offset
+        line_num, column = text.position(marker_offset)
         raw = document.get_line(line_num) or ""
         if raw[column : column + len(child.markup)] == child.markup:
             positions[index] = (line_num, column + 1)
@@ -304,14 +277,10 @@ But this uses _italic_ with underscores.
             expected_style = config.style
 
         code_block_lines = document.code_block_lines
-        line_cursors: dict[int, int] = {}
 
-        for token in document.tokens:
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            positions = emphasis_marker_positions(document, token, line_cursors)
-            children = flatten_inline(token.children)
+        for text in document.inline_texts:
+            positions = emphasis_marker_positions(document, text)
+            children = flatten_inline(text.token.children or [])
 
             for i, child in enumerate(children):
                 if child.type != "em_open":
@@ -321,7 +290,7 @@ But this uses _italic_ with underscores.
                 if marker not in self.MARKER_TO_STYLE:
                     continue
 
-                line, column = positions.get(i, (token.map[0] + 1, 1))
+                line, column = positions.get(i, (text.position(0)[0], 1))
 
                 if line in code_block_lines:
                     continue
@@ -381,14 +350,10 @@ But this uses _italic_ with underscores.
 
         # Collect (line_1indexed, column_1indexed) positions to replace
         replacements: list[tuple[int, int]] = []
-        line_cursors: dict[int, int] = {}
 
-        for token in document.tokens:
-            if token.type != "inline" or not token.children or not token.map:
-                continue
-
-            positions = emphasis_marker_positions(document, token, line_cursors)
-            children = flatten_inline(token.children)
+        for text in document.inline_texts:
+            positions = emphasis_marker_positions(document, text)
+            children = flatten_inline(text.token.children or [])
             # Opener position of each open em if it should be fixed, None otherwise
             fix_stack: list[tuple[int, int] | None] = []
             pairs: list[tuple[tuple[int, int], ...]] = []
@@ -425,7 +390,7 @@ But this uses _italic_ with underscores.
                         pairs.append((open_position, close_position))
                     continue
 
-            replacements.extend(convertible_markers(document, token, pairs, target_marker))
+            replacements.extend(convertible_markers(document, text.token, pairs, target_marker))
 
         if not replacements:
             return None

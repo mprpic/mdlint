@@ -222,6 +222,22 @@ Then uses **asterisks** later.
         violations = rule.check(doc, MD050Config(style="asterisk"))
         assert [(v.line, v.column) for v in violations] == [(3, 6), (7, 11), (7, 65), (9, 7)]
 
+    def test_escaped_pipes_in_table_cells(self, rule: MD050) -> None:
+        """Columns count the backslash of each escaped pipe, which the parser drops."""
+        content = load_fixture("md050", "escaped_pipe.md")
+
+        violations = rule.check(Document(Path("test.md"), content), MD050Config())
+
+        assert [(v.line, v.column) for v in violations] == [
+            (5, 14),
+            (6, 18),
+            (6, 35),
+            (7, 10),
+            (7, 18),
+            (8, 3),
+            (8, 13),
+        ]
+
 
 class TestMD050Fix:
     @pytest.fixture
@@ -436,3 +452,11 @@ class TestMD050Fix:
         doc = Document(Path("test.md"), content)
 
         assert rule.fix(doc, config) == content.replace("*__b__*", "***b***")
+
+    def test_fix_escaped_pipes_in_table_cells(self, rule: MD050, config: MD050Config) -> None:
+        """Fix converts markers in cells with escaped pipes and keeps the backslashes."""
+        content = load_fixture("md050", "escaped_pipe.md")
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == content.replace("__", "**")

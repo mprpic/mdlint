@@ -211,6 +211,22 @@ class TestMD049:
         violations = rule.check(doc, MD049Config(style="asterisk"))
         assert [(v.line, v.column) for v in violations] == [(3, 6), (7, 11), (7, 63), (9, 7)]
 
+    def test_escaped_pipes_in_table_cells(self, rule: MD049) -> None:
+        """Columns count the backslash of each escaped pipe, which the parser drops."""
+        content = load_fixture("md049", "escaped_pipe.md")
+
+        violations = rule.check(Document(Path("test.md"), content), MD049Config())
+
+        assert [(v.line, v.column) for v in violations] == [
+            (5, 12),
+            (6, 18),
+            (6, 33),
+            (7, 10),
+            (7, 16),
+            (8, 3),
+            (8, 11),
+        ]
+
 
 class TestMD049Fix:
     @pytest.fixture
@@ -437,3 +453,11 @@ class TestMD049Fix:
 
         assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 60)]
         assert rule.fix(doc, config) == content.replace("*another*", "_another_")
+
+    def test_fix_escaped_pipes_in_table_cells(self, rule: MD049, config: MD049Config) -> None:
+        """Fix converts markers in cells with escaped pipes and keeps the backslashes."""
+        content = load_fixture("md049", "escaped_pipe.md")
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == content.replace("_", "*")

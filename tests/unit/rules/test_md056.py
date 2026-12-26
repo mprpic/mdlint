@@ -156,3 +156,10 @@ class TestMD056:
         violations = rule.check(doc, config)
 
         assert len(violations) == 0
+
+    def test_quoted_table_in_tab_indented_item(self, rule: MD056, config: MD056Config) -> None:
+        """A quote marker after a tab is not a cell."""
+        content = "1. > a\n   >\n\t> | a | b |\n\t> |---|---|\n\t> | 1 | 2 |\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == []

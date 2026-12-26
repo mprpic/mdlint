@@ -215,3 +215,11 @@ class TestMD019:
         assert lines[:6] + lines[7:] == content.split("\n")[:6] + content.split("\n")[7:]
         fixed_doc = Document(Path("unicode_spaces.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_tab_indented_heading(self, rule: MD019, config: MD019Config) -> None:
+        """A tab past the content column of a list item does not hide a heading."""
+        content = "1. a\n\n\t##  B\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) == "1. a\n\n\t## B\n"

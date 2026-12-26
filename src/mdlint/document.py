@@ -20,7 +20,6 @@ _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])")
 _FOOTNOTE_LABEL = re.compile(r"\[(\^[^ \t\n\[\]]+)\]")
 FOOTNOTE_MARKER = re.compile(r"[ \t]*" + _FOOTNOTE_LABEL.pattern + r":[ \t]*")
 FOOTNOTE_INDENT = 4  # columns that the lines after a footnote's marker are indented by
-_CLOSING_FENCE_PATTERN = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
 # Opening line of front matter -> lines that close it. YAML also ends a document with "...".
@@ -156,7 +155,7 @@ class _Container:
 
     kind: str  # "blockquote", "list_item" or "footnote"
     start: int  # 0-indexed line of the opening marker
-    width: int = 0  # columns from the start of a list item or footnote to its content column
+    width: int = 0  # columns from the outer container's content to a list item's or footnote's
 
 
 # Inline tokens that carry their place in the source, see _located()
@@ -226,9 +225,13 @@ def _peel_containers(line: str, index: int, chain: list[_Container]) -> tuple[st
     Returns the prefix actually present on the line and the prefix a new line inserted
     after it needs. Lazy continuation lines lack some markers, so peeling stops at the
     first container that is not present and the rest is synthesized for the second value.
+
+    A tab can reach past the column where a container's content starts. It cannot be split, so
+    all of it is prefix, and `column` can be ahead of `base`.
     """
     pos = 0
-    column = 0
+    column = 0  # reached by the prefix so far
+    base = 0  # where the content of the innermost container starts
     lazy = False
     continuation: list[str] = []
     for container in chain:
@@ -241,7 +244,10 @@ def _peel_containers(line: str, index: int, chain: list[_Container]) -> tuple[st
             marker = match.group()
             # A bare ">" line still needs the marker's space before any new content.
             at_end = match.end() == len(line)
-            continuation.append(marker + " " if at_end and marker[-1] == ">" else marker)
+            continuation.append(
+                marker + " " if at_end and marker[-1] == ">" else marker.replace("\t", " ")
+            )
+            base = column + len(marker)  # the quote takes one column of a tab
             for char in marker:
                 column = _next_column(column, char)
             pos = match.end()
@@ -255,25 +261,25 @@ def _peel_containers(line: str, index: int, chain: list[_Container]) -> tuple[st
                 pos = match.end()
                 for char in match.group():
                     column = _next_column(column, char)
+                base = column
         elif not lazy and index == container.start:
             start = _list_item_start(line, pos, column)
             if start is None:
                 lazy = True
             else:
-                pos, container.width = start
-                column += container.width
+                pos, width = start
+                column += width
+                container.width = column - base
+                base = column
         elif not lazy:
-            end, reached, target = pos, column, column + container.width
+            end, reached, target = pos, column, base + container.width
             while end < len(line) and line[end] in " \t" and reached < target:
-                after = _next_column(reached, line[end])
-                if after > target:
-                    break  # a tab straddling the content column cannot be split
-                reached = after
+                reached = _next_column(reached, line[end])
                 end += 1
-            if reached < target and end < len(line) and line[end] not in " \t":
+            if reached < target and end < len(line):
                 lazy = True  # paragraph continuation without the item's indentation
             else:
-                pos, column = end, reached
+                pos, column, base = end, reached, target
         continuation.append(" " * container.width)
     return line[:pos], "".join(continuation)
 
@@ -377,6 +383,7 @@ class InlineText:
     where escapes, code and table cells would have to be told apart again.
 
     Attributes:
+        token: The parser's token of type "inline".
         content: The text as written, but without container prefixes and without the backslash
             of an escaped pipe in a table cell.
         elements: The elements in it, in order, with those in an image's alt text after the image.
@@ -394,6 +401,7 @@ class InlineText:
                 container prefix ends, and the first character that is not whitespace.
             in_cell: Whether the text is a table cell.
         """
+        self.token = token
         self.content = token.content
         self.elements = list(self._find_elements(token.children or [], 0))
         self._first_line = first_line
@@ -565,15 +573,13 @@ class Document:
             if token.type != "fence" or not token.map:
                 continue
             lines.add(token.map[0] + 1)
-            # An unclosed fence's map ends at its last content line instead
-            last = token.map[1]
+            # A closing fence is the one line at the end that is not in the parser's code. Its text
+            # alone does not tell, because a fence indented too far is code. The parser also leaves
+            # out a blank last line without a line break, so check the text as well.
+            start, last = token.map
+            code_lines = token.content.removesuffix("\n").split("\n") if token.content else []
             line = self.get_line(last) or ""
-            match = _CLOSING_FENCE_PATTERN.fullmatch(line[len(self.container_prefix(last)) :])
-            if (
-                match
-                and match.group(1)[0] == token.markup[0]
-                and len(match.group(1)) >= len(token.markup)
-            ):
+            if last - start - 1 > len(code_lines) and line.rstrip(" \t").endswith(token.markup):
                 lines.add(last)
         return frozenset(lines)
 

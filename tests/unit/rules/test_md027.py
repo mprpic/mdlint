@@ -169,6 +169,13 @@ class TestMD027:
             *((line, 2) for line in (32, 33, 34, 35, 40, 41)),
         ]
 
+    def test_quote_in_tab_indented_item(self, rule: MD027, config: MD027Config) -> None:
+        """A tab in front of a quote does not hide the quote."""
+        content = "1. a\n\n\t>  b\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+
     def test_fenced_code_tabs(self, rule: MD027, config: MD027Config) -> None:
         """Tabs before a fence or its code count as extra space, tabs in the code do not."""
         content = load_fixture("md027", "fenced_code_tabs.md")

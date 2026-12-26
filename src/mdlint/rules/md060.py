@@ -63,7 +63,7 @@ class MD060(Rule[MD060Config]):
         "vertically aligned (using visual width for CJK/emoji characters), "
         "`compact` with single space around content (empty cells may use a single "
         "space), and `tight` with no padding. The `any` style accepts any "
-        "consistent style. Blockquote markers and list indentation before a row "
+        "consistent style. Blockquote markers and indentation before a row "
         "are not counted as padding. The fix leaves a table unchanged when padding "
         "a first cell such as `+`, `1.` or `#` would turn its row into a list item "
         "or heading."
@@ -211,6 +211,9 @@ class MD060(Rule[MD060Config]):
     ) -> list[Violation]:
         """Check if table pipes are vertically aligned.
 
+        A row with fewer pipes than the header cannot be matched with it pipe by pipe, because
+        the missing one may be anywhere, so its pipes may be below any of the header's.
+
         Args:
             document: The document being checked.
             rows: List of (line_number, line_content) tuples.
@@ -238,9 +241,12 @@ class MD060(Rule[MD060Config]):
         for line_num, line in rows[1:]:
             row_info = self._get_pipe_info(line)
             offset = len(document.container_prefix(line_num))
+            has_missing_pipes = len(row_info) < len(header_info)
 
             # Compare visual positions
             for i, (char_idx, visual_pos) in enumerate(row_info):
+                if has_missing_pipes and visual_pos in header_visual_positions:
+                    continue
                 if i < len(header_visual_positions):
                     if visual_pos != header_visual_positions[i]:
                         violations.append(
@@ -275,6 +281,8 @@ class MD060(Rule[MD060Config]):
         offset = len(document.container_prefix(line_num))
         # The compact style also accepts a delimiter row without padding ("|---|:-:|").
         unpadded_chars = ("|", "-", ":") if is_delim else ("|",)
+        # The row itself may be indented, which is not padding of a cell.
+        row_start = len(line) - len(line.lstrip())
 
         # Find pipe positions (skip escaped pipes)
         i = 0
@@ -282,8 +290,8 @@ class MD060(Rule[MD060Config]):
             if line[i] == "|" and (i == 0 or line[i - 1] != "\\"):
                 col = offset + i + 1  # 1-indexed column
 
-                # Check space to the left (if not at start of line)
-                if i > 0:
+                # Check space to the left (if not at start of row)
+                if i > row_start:
                     left_char = line[i - 1]
                     if left_char == " ":
                         # Check for extra spaces (more than one)
@@ -450,8 +458,11 @@ class MD060(Rule[MD060Config]):
             if any(_BLOCK_START.match(new_row) for _, new_row in new_rows):
                 continue
 
+            # All rows get the header's indentation, as the aligned style needs them to share one.
+            header = rows[0][1]
+            indent = header[: len(header) - len(header.lstrip())]
             for line_num, new_row in new_rows:
-                new_line = document.container_prefix(line_num) + new_row
+                new_line = document.container_prefix(line_num) + indent + new_row
                 if lines[line_num - 1] != new_line:
                     lines[line_num - 1] = new_line
                     changed = True

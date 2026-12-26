@@ -20,11 +20,11 @@ _QUOTE_MARKER = re.compile(r"[ \t]*>")
 def find_list_marker(line: str, token: Token, outer_items: int) -> re.Match[str] | None:
     """Locate a list item's marker on the item's first line.
 
-    ``Document.container_prefix`` covers the item's own marker as well and stops early on
-    tab-indented lines, so it cannot say where the marker is. Everything in front of the
-    marker is container syntax, though: ``>`` and footnote markers, indentation, and the markers of
-    enclosing items that open on the same line. Skipping ``outer_items`` list markers
-    therefore lands on this item's marker, which is then confirmed against the token.
+    ``Document.container_prefix`` covers the item's own marker as well, so it cannot say where
+    the marker is. Everything in front of the marker is container syntax, though: ``>`` and
+    footnote markers, indentation, and the markers of enclosing items that open on the same line.
+    Skipping ``outer_items`` list markers therefore lands on this item's marker, which is then
+    confirmed against the token.
 
     Args:
         line: The item's first line.
@@ -264,9 +264,6 @@ class MD030(Rule[MD030Config]):
         """
         line = document.lines[index]
         end = len(document.container_prefix(index + 1))
-        content = document.continuation_prefix(index + 1)
-        if len(line[:end].expandtabs(4)) < len(content):
-            end += 1  # a tab that starts before the content column and ends after it
         return line[:end].expandtabs(4) + line[end:]
 
     @staticmethod

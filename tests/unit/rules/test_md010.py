@@ -274,6 +274,28 @@ class TestMD010Fix:
         result = rule.fix(doc, config)
         assert result is None
 
+    def test_tab_indented_fences(self, rule: MD010, config: MD010Config) -> None:
+        """Both fence lines are found where a tab reaches past the content column of an item."""
+        content = load_fixture("md010", "tab_indented_fences.md")
+        doc = Document(Path("tab_indented_fences.md"), content)
+
+        fences = [5, 7, 12, 14, 18, 20, 24, 26, 30, 32, 36]
+        assert [v.line for v in rule.check(doc, config)] == fences
+        code = [6, 13, 19, 25, 31, 37, 38]
+        violations = rule.check(doc, MD010Config(code_blocks=True))
+        assert [v.line for v in violations] == sorted(fences + code)
+
+    @pytest.mark.parametrize("code_blocks", [False, True])
+    def test_fix_tab_indented_fences(self, rule: MD010, code_blocks: bool) -> None:
+        """Fix keeps the fences and their code in the list items."""
+        config = MD010Config(code_blocks=code_blocks)
+        content = load_fixture("md010", "tab_indented_fences.md")
+
+        result = _fix_twice(rule, config, content)
+
+        assert Document.render_html(result) == Document.render_html(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
     def test_fixable_property(self, rule: MD010) -> None:
         """Rule reports as fixable."""
         assert rule.fixable is True

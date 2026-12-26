@@ -93,8 +93,11 @@ Contact us at user@example.com for support.
     # Hugo shortcodes, whose quoted arguments break if a URL in them gets angle brackets
     SHORTCODE_PATTERN = re.compile(r"\{\{<.*?>\}\}|\{\{%.*?%\}\}", re.DOTALL)
 
-    # GFM does not count these as part of a URL's end, e.g. a sentence's period or "**"
-    TRAILING_PUNCT = ".,:;?!*_~"
+    # GFM does not count these as part of a URL's end, e.g. a sentence's period, "**" or
+    # "&nbsp;". Numeric entities are left out too, and so is a backslash, which escapes the
+    # character after it or breaks the line. This matches the reversed URL, because searching
+    # for the end is slow on long runs of these.
+    REVERSED_TRAILING_PATTERN = re.compile(r"(?:;[a-z0-9]+#?&|[.,:;?!*_~\\])*", re.IGNORECASE)
 
     @classmethod
     def find_urls(cls, text: str) -> list[tuple[int, int]]:
@@ -104,10 +107,10 @@ Contact us at user@example.com for support.
         URLs wherever they appear. An address inside a URL (``https://user@host/``)
         belongs to the URL, because two overlapping matches make the fix duplicate text.
         """
-        urls = [
-            (match.start(), match.start() + len(match.group().rstrip(cls.TRAILING_PUNCT)))
-            for match in cls.URL_PATTERN.finditer(text)
-        ]
+        urls = []
+        for match in cls.URL_PATTERN.finditer(text):
+            trailing = cls.REVERSED_TRAILING_PATTERN.match(match.group()[::-1])
+            urls.append((match.start(), match.end() - (trailing.end() if trailing else 0)))
         emails = [
             (match.start(), match.end())
             for match in cls.EMAIL_PATTERN.finditer(text)

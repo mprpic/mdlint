@@ -489,3 +489,11 @@ Cell 3    | Cell 4
         assert result is not None
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
+
+    def test_quoted_table_in_tab_indented_item(self, rule: MD055) -> None:
+        """A quote marker after a tab does not hide the leading pipe."""
+        config = MD055Config(style="leading_and_trailing")
+        content = "1. > a\n   >\n\t> | a | b |\n\t> |---|---|\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == []

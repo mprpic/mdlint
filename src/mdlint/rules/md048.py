@@ -171,7 +171,7 @@ echo "Hello"
             length = max([len(token.markup)] + [run + 1 for run in runs])
 
             fence_lines = [start]
-            if end - start - 1 > len(code_lines):
+            if end > start + 1 and end in document.fence_delimiter_lines:
                 fence_lines.append(end - 1)  # the fence is closed
 
             # Both fence lines change together, or the block would lose its closing fence.

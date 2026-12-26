@@ -462,6 +462,11 @@ class TestMD003Fix:
         assert [v.line for v in rule.check(fixed_doc, config)] == [4, 6, 8, 10, 12, 14, 16]
         assert rule.fix(fixed_doc, config) is None
 
+    def test_fix_tab_indented_heading(self, rule: MD003) -> None:
+        """A tab that reaches past an item's content column keeps the heading in the item."""
+        doc = Document(Path("test.md"), "1. a\n\n\t## B ##\n")
+        assert rule.fix(doc, MD003Config(style="atx")) == "1. a\n\n\t## B\n"
+
     def test_fixable_property(self, rule: MD003) -> None:
         """Rule should report as fixable."""
         assert rule.fixable is True
