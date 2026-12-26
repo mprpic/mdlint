@@ -280,6 +280,36 @@ class TestMD060:
 
         assert len(violations) == 0
 
+    @pytest.mark.parametrize("style", ["any", "compact"])
+    def test_row_indentation_is_not_padding(
+        self, rule: MD060, style: MD060Config.TableStyle
+    ) -> None:
+        """Rows indented further than their container needs are not padded cells."""
+        content = load_fixture("md060", "indented_compact.md")
+        doc = Document(Path("indented_compact.md"), content)
+
+        assert rule.check(doc, MD060Config(style=style)) == []
+
+    @pytest.mark.parametrize("style", ["any", "tight"])
+    def test_row_indentation_is_not_padding_tight(
+        self, rule: MD060, style: MD060Config.TableStyle
+    ) -> None:
+        """A tight table may be indented, even by a single space."""
+        content = load_fixture("md060", "indented_tight.md")
+        doc = Document(Path("indented_tight.md"), content)
+
+        assert rule.check(doc, MD060Config(style=style)) == []
+
+    def test_uneven_row_indentation_is_not_aligned(self, rule: MD060) -> None:
+        """Indentation still counts for the aligned style, where it moves a row's pipes."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "indented_uneven.md")
+        doc = Document(Path("indented_uneven.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(5, 1), (5, 5), (5, 9)]
+
     def test_blockquote_marker_is_not_padding(self, rule: MD060) -> None:
         """The space after a blockquote marker is not cell padding."""
         config = MD060Config(style="tight")
@@ -578,6 +608,26 @@ class TestMD060Fix:
         assert result == content.replace("|x|y|", "| x | y |")
         assert _table_cells(result) == _table_cells(content)
         assert _apply_fix(rule, result, config) == result
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_keeps_indentation(self, rule: MD060) -> None:
+        """An indented table stays where it is when its cells are reformatted."""
+        config = MD060Config(style="compact")
+        content = load_fixture("md060", "indented_tight.md")
+        result = _apply_fix(rule, content, config)
+        assert result == content.replace("|a|b|", "| a | b |").replace(
+            "|-|-|", "| - | - |"
+        ).replace("|long text|y|", "| long text | y |")
+        assert _table_cells(result) == _table_cells(content)
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_uneven_indentation_to_aligned(self, rule: MD060) -> None:
+        """The aligned fix gives every row the header's indentation."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "indented_uneven.md")
+        result = _apply_fix(rule, content, config)
+        assert result == content.replace("\n| x | y |", "\n  | x | y |")
+        assert _table_cells(result) == _table_cells(content)
         assert rule.check(Document(Path("test.md"), result), config) == []
 
     @pytest.mark.parametrize("style", ["any", "compact"])
