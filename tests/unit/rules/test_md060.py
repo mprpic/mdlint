@@ -679,3 +679,10 @@ class TestMD060Fix:
             .replace("|---| --- |", "| --- | --- |")
         )
         assert _apply_fix(rule, content, MD060Config(style=style)) == expected
+
+    def test_fix_tab_indented_table(self, rule: MD060) -> None:
+        """A tab that reaches past an item's content column keeps the table in the item."""
+        content = "1. a\n\n\t|a|b|\n\t|-|-|\n"
+        config = MD060Config(style="compact")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == "1. a\n\n\t| a | b |\n\t| - | - |\n"

@@ -270,7 +270,7 @@ class TestFixPreservesRendering:
             ("MD007", {}, "rendering_list_paragraph.md"),  # would pull the paragraph in
             ("MD007", {}, "rendering_lazy_line.md"),  # would make a lazy line a list
             ("MD027", {}, "rendering_quote_lazy_line.md"),  # lazy line would become a list
-            ("MD046", {"style": "fenced"}, "rendering_code_tab.md"),  # code would leave the list
+            ("MD046", {"style": "indented"}, "rendering_code_language.md"),  # would lose "python"
             ("MD003", {"style": "atx"}, "rendering_setext_hash.md"),  # "#" would close the ATX
             ("MD029", {"style": "ordered"}, "rendering_wide_numbers.md"),  # code would lose a space
             ("MD030", {"ol_multi": 2}, "rendering_code_indent.md"),  # code would lose a space

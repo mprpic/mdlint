@@ -387,3 +387,17 @@ class TestMD031:
         ]
         lines = content.split("\n")
         assert rule.fix(doc, config) == "\n".join([*lines[:6], "", *lines[6:]])
+
+    def test_unclosed_fence_like_code(self, rule: MD031, config: MD031Config) -> None:
+        """Code that looks like a fence does not need a blank line below."""
+        content = load_fixture("md031", "unclosed_fence_like_code.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == []
+
+    def test_quoted_in_tab_indented_item(self, rule: MD031, config: MD031Config) -> None:
+        """A closing fence is found behind a tab and a quote marker."""
+        content = "1. > a\n   >\n\t> ```\n\t> b\n\t> ```\n\t> c\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [5]

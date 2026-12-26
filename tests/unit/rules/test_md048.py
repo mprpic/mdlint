@@ -263,3 +263,21 @@ class TestMD048:
         doc = Document(Path("test.md"), content)
         assert len(rule.check(doc, config)) == 1
         assert rule.fix(doc, config) is None
+
+    def test_fix_quoted_in_tab_indented_item(self, rule: MD048) -> None:
+        """A fence is found behind a tab and a quote marker."""
+        config = MD048Config(style="backtick")
+        content = "1. > a\n   >\n\t> ~~~\n\t> b\n\t> ~~~\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) == "1. > a\n   >\n\t> ```\n\t> b\n\t> ```\n"
+
+    def test_fix_unclosed_fence_with_blank_end(self, rule: MD048) -> None:
+        """A blank last line does not pass for a closing fence."""
+        config = MD048Config(style="backtick")
+        content = "> ~~~\n> a\n>"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [1]
+        assert rule.fix(doc, config) == "> ```\n> a\n>"

@@ -92,13 +92,7 @@ Some more text here.
                 ):
                     continue
                 last = token.map[1]  # 1-indexed number of the fence's last line
-                closing = (document.get_line(last) or "")[len(document.container_prefix(last)) :]
-                closing = closing.strip()
-                closed = (
-                    last > token.map[0] + 1
-                    and len(closing) >= len(token.markup)
-                    and closing == token.markup[0] * len(closing)
-                )
+                closed = last > token.map[0] + 1 and last in document.fence_delimiter_lines
                 fences.append((token.map[0], token.map[1], closed))
         return fences
 

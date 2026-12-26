@@ -340,6 +340,15 @@ class TestMD046Fix:
         assert len(rule.check(doc, config)) == 1
         assert rule.fix(doc, config) is None
 
+    def test_fix_declines_tab_past_content_column(self, rule: MD046) -> None:
+        """A tab reaching past the content column can hold spaces of the code."""
+        config = MD046Config(style="indented")
+        content = "1. a\n\n\t```\n\tb\n\t```\n"
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) is None
+
     def test_fixable_property(self, rule: MD046) -> None:
         """Rule reports as fixable."""
         assert rule.fixable is True

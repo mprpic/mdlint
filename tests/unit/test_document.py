@@ -210,6 +210,28 @@ class TestContainerPrefix:
         assert doc.continuation_prefix(line) == continuation
         assert doc.blank_container_line(line) == blank
 
+    @pytest.mark.parametrize(
+        ("line", "prefix", "continuation"),
+        [
+            (3, "\t", "   "),
+            (6, "\t- ", "      "),
+            (7, "\t  ", "      "),
+            (9, "\t\t> ", "      > "),
+            (11, "> - ", ">   "),
+            (13, ">\t", ">   "),
+            (18, "\t", "    "),
+            (22, " \t", "    "),
+            (26, "\t", "  "),  # the second tab is code
+            (30, "\t", "    "),
+        ],
+    )
+    def test_tab_past_content_column(self, line: int, prefix: str, continuation: str) -> None:
+        """A tab that ends past a container's content column belongs to the prefix as a whole."""
+        doc = Document(Path("tabs.md"), load_fixture("document", "tab_containers.md"))
+
+        assert doc.container_prefix(line) == prefix
+        assert doc.continuation_prefix(line) == continuation
+
     def test_prefix_is_leading_substring(self, doc: Document) -> None:
         for line_num, line in enumerate(doc.lines, start=1):
             assert line.startswith(doc.container_prefix(line_num))
@@ -309,10 +331,10 @@ class TestInlineTexts:
                 assert first >= len(doc.container_prefix(line))
 
     def test_indentation_in_code_span(self) -> None:
-        """All of a line's indentation is in the span, also if the parser drops a part of it."""
+        """A line's indentation is in the span as far as it does not belong to a container."""
         doc = Document(Path("test.md"), "- x\n  - a `b\n\t  c` d\n")
 
-        assert doc.code_span_positions[3] == {1, 2, 3, 4, 5}
+        assert doc.code_span_positions[3] == {2, 3, 4, 5}
 
     def test_blank_unicode_line_in_code_span(self) -> None:
         doc = Document(Path("test.md"), "a `b\n\u00a0\n c` d\n")
@@ -499,3 +521,22 @@ class TestFootnotes:
         # Of each type, the last block
         maps = {token.type.removesuffix("_open"): token.map for token in tokens if token.map}
         assert expected.items() <= maps.items()
+
+
+class TestFenceDelimiterLines:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("```\ncode\n```", {1, 3}),
+            ("```\n```\n", {1, 2}),
+            ("```\n", {1}),
+            ("~~~\n```\n", {1}),
+            ("````\ncode\n```\n", {1}),
+            ("```\ncode\n    ```", {1}),  # indented too far to close the fence
+            ("> ```\n> code\n>", {1}),
+            ("1. a\n\n\t```\n\tcode\n\t  ```\n", {3, 5}),
+            ("1. a\n\n\t```\n\tcode\n\t   ```\n", {3}),
+        ],
+    )
+    def test_closed_only_by_parser(self, content: str, expected: set[int]) -> None:
+        assert Document(Path("test.md"), content).fence_delimiter_lines == expected
