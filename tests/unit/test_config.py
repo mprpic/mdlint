@@ -494,6 +494,56 @@ class TestBuildConfiguration:
             build_configuration(data)
 
 
+LIMIT = {"max-length": {"max_lines": 5}}
+NO_LIMIT = {"max-length": {"include_front_matter": True}}
+
+
+class TestLimits:
+    """A setting that names a rule which needs a limit is an error if no limit is set."""
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"rules": NO_LIMIT},
+            {"rules": {"MDL006": {}}},
+            {"rules": {"MDL006": {"max_lines": 0, "max_words": -1}}},
+            {"select": ["MD001", "max-length"]},
+            {"overrides": [{"files": ["a"], "rules": NO_LIMIT}]},
+            {"overrides": [{"files": ["a"], "select": ["MDL006"]}]},
+            {"ignore": ["MDL006"], "overrides": [{"files": ["a"], "select": ["MDL006"]}]},
+        ],
+    )
+    def test_missing(self, data: dict) -> None:
+        message = r"^MDL006 \(max-length\): Set at least one of its limits: max_lines, max_words$"
+        with pytest.raises(ConfigError, match=message):
+            build_configuration(data)
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {},
+            # Not enabled, so it needs no limit
+            {"ignore": ["max-length"], "rules": NO_LIMIT},
+            {"ignore": ["max-length"], "select": ["MD001", "max-length"]},
+            {"select": ["MD001"], "rules": NO_LIMIT},
+            {"select": ["max-length"], "rules": LIMIT},
+            {"rules": NO_LIMIT, "overrides": [{"files": ["a"], "rules": LIMIT}]},
+            {"rules": LIMIT, "overrides": [{"files": ["a"], "rules": NO_LIMIT}]},
+            {"select": ["max-length"], "overrides": [{"files": ["a"], "rules": LIMIT}]},
+        ],
+    )
+    def test_not_missing(self, data: dict) -> None:
+        build_configuration(data)
+
+    def test_inline_values_are_checked_together(self) -> None:
+        values = ("select=['max-length']", "max-length.include_front_matter=true")
+
+        with pytest.raises(ConfigError, match=r"^<inline>: MDL006 \(max-length\): Set at least"):
+            load_config(values)
+
+        assert load_config((*values, "max-length.max_words=5")).select == ["MDL006"]
+
+
 class TestLoadConfigErrors:
     """load_config reports problems as ConfigError prefixed with the config source."""
 

@@ -498,7 +498,7 @@ def _merge_inline_configs(config_strs: Iterable[str]) -> dict:
     merged: dict = {"rules": {}}
     for config_str in config_strs:
         config_data = parse_inline_config(config_str)
-        build_configuration(config_data)
+        build_configuration(config_data, partial=True)
         for key, options in config_data.pop("rules", {}).items():
             # The values may refer to the same rule by ID and by name
             _merge_tables(merged["rules"].setdefault(resolve_rule_id(key), {}), options)
@@ -559,7 +559,37 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
         raise ConfigError(f"{source}: {e}") from None
 
 
-def build_configuration(config_data: dict, source: str | None = None) -> Configuration:
+def check_limits(config: Configuration, rule_ids: Iterable[str]) -> None:
+    """Reject rules that are turned on by name but lack a limit they need to check anything.
+
+    Without this, a rule that someone turned on would silently pass every file. All rules run by
+    default, so rules that no setting names are not a mistake. One limit anywhere is enough,
+    because an override may add it to options that are set elsewhere.
+
+    Args:
+        config: The complete configuration.
+        rule_ids: IDs of the rules that settings or command-line flags name.
+
+    Raises:
+        ConfigError: If neither the top-level settings nor an override set a limit for a rule.
+    """
+    enabled = config.enabled_rules.union(*(override.select for override in config.overrides))
+    for rule_id in rule_ids:
+        if rule_id not in enabled:
+            continue
+        rule_config = config.rules[rule_id]
+        tables = [vars(rule_config), *(o.rules.get(rule_id, {}) for o in config.overrides)]
+        names = rule_config.limits
+        if names and not any(table.get(name, 0) > 0 for table in tables for name in names):
+            raise ConfigError(
+                f"{rule_id} ({RULE_REGISTRY[rule_id].name}): Set at least one of its limits: "
+                f"{', '.join(names)}"
+            )
+
+
+def build_configuration(
+    config_data: dict, source: str | None = None, *, partial: bool = False
+) -> Configuration:
     """Validate parsed settings and turn them into a Configuration.
 
     load_config() uses this for config files and inline TOML, and the docs playground calls
@@ -568,9 +598,11 @@ def build_configuration(config_data: dict, source: str | None = None) -> Configu
     Args:
         config_data: Parsed settings, in the shape of a .mdlint.toml file.
         source: Where the settings came from, recorded on the Configuration.
+        partial: Whether other settings will be merged with these, so that a limit that a rule
+            needs may still be missing.
 
     Raises:
-        ConfigError: If a key, rule name or option value is invalid.
+        ConfigError: If a key, rule name or option value is invalid, or a rule lacks a limit.
     """
     _check_keys(config_data, _TOP_LEVEL_KEYS)
 
@@ -585,6 +617,11 @@ def build_configuration(config_data: dict, source: str | None = None) -> Configu
     config_dir = config.config_dir
     for rule_config in config.rules.values():
         rule_config.config_dir = config_dir
+    if not partial:
+        named = resolve_rule_names(config_data.get("rules", {})) + config.select
+        for override in config.overrides:
+            named += [*override.rules, *override.select]
+        check_limits(config, named)
     return config
 
 

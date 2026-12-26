@@ -643,6 +643,34 @@ class TestCLIConfigErrors:
         assert result.exit_code == 0, result.output
 
 
+class TestCLILimits:
+    """Turning on a rule that needs a limit with a flag is an error if no limit is set."""
+
+    @pytest.mark.parametrize("flag", ["--select", "--extend-select"])
+    def test_missing_limit(self, flag: str) -> None:
+        args = ["check", "--config", "exclude=[]", flag, "max-length", "-"]
+
+        result = CliRunner().invoke(cli, args, input="# Title\n\nText\n")
+
+        assert result.exit_code == 2
+        assert result.stderr.startswith("Error: MDL006 (max-length): Set at least one of its")
+
+    def test_ignored_rule_needs_no_limit(self) -> None:
+        args = ["check", "--config", "exclude=[]", "--select", "MDL006", "--ignore", "MDL006", "-"]
+
+        result = CliRunner().invoke(cli, args, input="# Title\n\nText\n")
+
+        assert result.exit_code == 0
+
+    def test_with_limit(self) -> None:
+        args = ["check", "--config", "max-length.max_lines=2", "--select", "max-length", "-"]
+
+        result = CliRunner().invoke(cli, args, input="# Title\n\nText\n")
+
+        assert result.exit_code == 1
+        assert "MDL006" in result.output
+
+
 class TestCLIRuleNames:
     """Rules can be referred to by ID or name, in any case."""
 

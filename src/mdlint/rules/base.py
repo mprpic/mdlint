@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import ClassVar, Generic, TypeVar
 
 from mdlint.document import Document
 from mdlint.violation import Violation
@@ -13,6 +13,10 @@ class RuleConfig:
     # Directory of the config file in use, as a Path, for options that hold a path. Not annotated,
     # because an annotation would make it a dataclass field, and every field is a user option.
     config_dir = None
+
+    # Integer options that are limits, where 0 means no limit, if the rule checks nothing without
+    # one. A configuration that names the rule must then set at least one of them.
+    limits: ClassVar[tuple[str, ...]] = ()
 
 
 ConfigT = TypeVar("ConfigT", bound=RuleConfig)
