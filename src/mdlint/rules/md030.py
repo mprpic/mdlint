@@ -5,13 +5,15 @@ from typing import NamedTuple
 
 from markdown_it.token import Token
 
-from mdlint.document import Document
+from mdlint.document import FOOTNOTE_MARKER, Document
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
-# One piece of the container syntax in front of a list item's content: a blockquote marker,
-# or a list marker with the whitespace after it.
-_CONTAINER_MARKER = re.compile(r"[ \t]*(?:>|(?P<marker>\d{1,9}[.)]|[-+*])(?P<space>[ \t]+|$))")
+# One piece of the container syntax in front of a list item's content: a blockquote or footnote
+# marker, or a list marker with the whitespace after it.
+_CONTAINER_MARKER = re.compile(
+    FOOTNOTE_MARKER.pattern + r"|[ \t]*(?:>|(?P<marker>\d{1,9}[.)]|[-+*])(?P<space>[ \t]+|$))"
+)
 _QUOTE_MARKER = re.compile(r"[ \t]*>")
 
 
@@ -20,7 +22,7 @@ def find_list_marker(line: str, token: Token, outer_items: int) -> re.Match[str]
 
     ``Document.container_prefix`` covers the item's own marker as well and stops early on
     tab-indented lines, so it cannot say where the marker is. Everything in front of the
-    marker is container syntax, though: ``>`` markers, indentation, and the markers of
+    marker is container syntax, though: ``>`` and footnote markers, indentation, and the markers of
     enclosing items that open on the same line. Skipping ``outer_items`` list markers
     therefore lands on this item's marker, which is then confirmed against the token.
 

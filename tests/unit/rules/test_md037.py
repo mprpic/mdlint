@@ -282,6 +282,13 @@ Regular text here.
 
         assert violations == []
 
+    def test_links_to_any_address(self, rule: MD037, config: MD037Config) -> None:
+        """Markers inside and outside a link do not pair, whatever its address is."""
+        content = load_fixture("md037", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [7, 7]
+
     def test_not_fixable(self, rule: MD037) -> None:
         """Spaced asterisks are often literal (math, footnote markers), so nothing is rewritten."""
         assert rule.fixable is False

@@ -30,7 +30,7 @@ Moved = tuple[str, dict[int, tuple[int, int]]]
 
 
 def _indent(content: str, intro: list[str], prefix: str) -> Moved:
-    lines = content.rstrip("\n").split("\n")
+    lines = content.removesuffix("\n").split("\n")
     moved = {n: (n + len(intro), len(prefix)) for n in range(1, len(lines) + 1)}
     changed = [prefix + line if line else prefix.rstrip() for line in lines]
     return "\n".join(intro + changed) + "\n", moved
@@ -118,7 +118,7 @@ INLINE_RULES = [
 EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     (in_quote, "MD012"): (
         "a line with only a quote marker is not blank to it, as in markdownlint",
-        {"invalid.md"},
+        {"blank_line_at_end.md", "blank_lines_at_end.md", "invalid.md"},
     ),
     (in_quote, "MD018"): (
         "looks only at the start of lines, as markdownlint does",
@@ -314,6 +314,14 @@ def test_same_columns_in_inline_context(context: Callable[[str], Moved], rule_id
             (moved[line][0], column + moved[line][1]) for line, column in _places(rule_id, content)
         )
         assert _places(rule_id, changed) == expected, name
+
+
+@pytest.mark.parametrize("rule_id", RULES)
+def test_same_places_for_any_address(rule_id: str) -> None:
+    """Links to `file:` addresses, which markdown-it refuses, count like those it accepts."""
+    for name, content in _fixtures(rule_id):
+        refused, accepted = (content.replace("https:", scheme) for scheme in ("file:", "fish:"))
+        assert _places(rule_id, refused) == _places(rule_id, accepted), name
 
 
 def _visible_text(content: str) -> str:

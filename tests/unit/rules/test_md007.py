@@ -265,3 +265,31 @@ class TestMD007:
         once = rule.fix(Document(Path("test.md"), content), config)
         assert once is not None
         assert rule.fix(Document(Path("test.md"), once), config) is None
+
+    def test_footnotes(self, rule: MD007, config: MD007Config) -> None:
+        """Lists in a footnote are measured from the indentation of its text."""
+        content = load_fixture("md007", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [(v.line, v.message) for v in rule.check(doc, config)] == [
+            (7, "Expected 6 spaces, found 7"),
+            (17, "Expected 4 spaces, found 5"),
+            (24, "Expected 6 spaces, found 7"),
+        ]
+        fixed = rule.fix(doc, config)
+        assert fixed is not None
+        assert "\n    - next item\n      - nested too far\n" in fixed
+        assert rule.check(Document(Path("footnotes.md"), fixed), config) == []
+
+    def test_fix_leaves_footnote_marker_line(self, rule: MD007) -> None:
+        """An item next to a footnote's marker cannot move, so its list stays as it is."""
+        doc = Document(Path("test.md"), "[^1]: - a\n    - b\n")
+
+        assert [v.line for v in rule.check(doc, MD007Config(start_indented=True))] == [1, 2]
+        assert rule.fix(doc, MD007Config(start_indented=True)) is None
+
+    def test_nested_list_on_footnote_marker_line(self, rule: MD007, config: MD007Config) -> None:
+        """The width of the footnote's marker does not count as indentation."""
+        doc = Document(Path("test.md"), "[^1]: - - a\n      - b\n")
+
+        assert rule.check(doc, config) == []

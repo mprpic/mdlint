@@ -339,9 +339,26 @@ Use `[undefined][ref]` syntax for links.
             (6, 71, '"be"'),
         ]
 
+    def test_references_to_any_address(self, rule: MD052, config: MD052Config) -> None:
+        """A definition or link to a script or local file is one like any other."""
+        content = load_fixture("md052", "any_address.md")
+        doc = Document(Path("any_address.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 42)]
+
     def test_default_config(self) -> None:
         """Test default configuration values."""
         config = MD052Config()
 
         assert config.shortcut_syntax is False
         assert config.ignored_labels == ["x"]
+
+    def test_footnotes(self, rule: MD052, config: MD052Config) -> None:
+        """A footnote is no missing reference, and the brackets next to it are not its text."""
+        doc = Document(Path("footnotes.md"), load_fixture("md052", "footnotes.md"))
+
+        assert [(v.line, v.column, v.message.split('"')[1]) for v in rule.check(doc, config)] == [
+            (5, 26, "undefined"),
+            (5, 45, "^missing"),
+            (5, 66, "^also"),
+        ]

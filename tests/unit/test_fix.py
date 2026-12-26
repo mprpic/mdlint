@@ -8,7 +8,9 @@ from mdlint.linter import MAX_FIX_PASSES, FileResult, Linter, LintResult
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.md001 import MD001, MD001Config
+from mdlint.rules.md012 import MD012Config
 from mdlint.rules.md013 import MD013
+from mdlint.rules.md022 import MD022Config
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
@@ -326,6 +328,26 @@ class TestFixPreservesRendering:
 
         assert fixed == "```text\ncode\n"
         assert result.refused_fixes == []
+
+    def test_unterminated_whitespace_line_ends_as_single_newline(self) -> None:
+        """MD047 ends the whitespace-only last line, which MD012 then removes."""
+        result, fixed = Linter(enabled_rules={"MD012", "MD047"}).fix_stdin("Text\n   ")
+
+        assert fixed == "Text\n"
+        assert result.violations == []
+
+    def test_blank_lines_after_last_heading_are_removed(self) -> None:
+        """MD022 does not put back the blank lines that MD012 removes at the end of a file."""
+        configs: dict[str, RuleConfig] = {
+            "MD012": MD012Config(maximum=2),
+            "MD022": MD022Config(lines_above=2, lines_below=2),
+        }
+        linter = Linter(rule_configs=configs, enabled_rules={"MD012", "MD022"})
+
+        result, fixed = linter.fix_stdin("# A\n\n\n## B\n\n\n")
+
+        assert fixed == "# A\n\n\n## B\n\n"
+        assert result.violations == []
 
     def test_rule_meant_to_change_rendering_still_fixes(self) -> None:
         """MD034 turns a bare URL into a link, which is a rendering change it is meant to make."""

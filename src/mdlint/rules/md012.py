@@ -35,6 +35,9 @@ class MD012(Rule[MD012Config]):
         "exceeds the configured maximum (default: 1). Multiple consecutive "
         "blank lines inside code blocks and front matter are excluded and "
         "will not trigger this rule.\n\n"
+        "The end of the file counts as one more blank line. By default, a file "
+        "that ends with an empty line therefore triggers this rule. With "
+        "`maximum` set to 2, a file may end with one empty line.\n\n"
         "This rule also checks blank lines around headings. If MD022's "
         "`lines_above` or `lines_below` is higher than 1, this rule reports "
         "the blank lines that MD022 requires. To allow them, set `maximum` "
@@ -65,83 +68,57 @@ Some text here.
 Some more text here.
 """
 
-    def _get_excluded_lines(self, document: Document) -> set[int]:
-        """Get line numbers inside code blocks or front matter."""
-        return document.code_block_lines | document.front_matter_lines
+    def _extra_blank_lines(self, document: Document, maximum: int) -> dict[int, str]:
+        """Messages for the blank lines above the maximum, by line number."""
+        excluded_lines = document.code_block_lines | document.front_matter_lines
+
+        # The final line break counts as a blank line, so fewer are allowed in front of it
+        maximum_at_end = max(maximum - 1, 0)
+        text = document.content.rstrip()
+        last_text_line = text.count("\n") + 1 if text else 0
+        ends_with_newline = document.content.endswith("\n")
+
+        extra: dict[int, str] = {}
+        blank_count = 0
+        for line_num, line in enumerate(document.lines, start=1):
+            if line_num in excluded_lines or line.strip():
+                blank_count = 0
+                continue
+
+            blank_count += 1
+
+            if ends_with_newline and line_num > last_text_line:
+                if blank_count > maximum_at_end:
+                    extra[line_num] = (
+                        f"Expected at most {maximum_at_end} blank lines at the end of "
+                        f"the file, found {blank_count}"
+                    )
+            elif blank_count > maximum:
+                extra[line_num] = (
+                    f"Expected at most {maximum} consecutive blank lines, found {blank_count}"
+                )
+
+        return extra
 
     def check(self, document: Document, config: MD012Config) -> list[Violation]:
         """Check for multiple consecutive blank lines."""
-        violations: list[Violation] = []
-
-        maximum = config.maximum
-        excluded_lines = self._get_excluded_lines(document)
-
-        # Track consecutive blank line count
-        blank_count = 0
-
-        for line_num, line in enumerate(document.lines, start=1):
-            in_excluded = line_num in excluded_lines
-
-            # Reset count if in excluded region or line has content
-            if in_excluded or line.strip():
-                blank_count = 0
-                continue
-
-            # Line is blank and not in excluded region
-            blank_count += 1
-
-            if blank_count > maximum:
-                violations.append(
-                    Violation(
-                        line=line_num,
-                        column=1,
-                        rule_id=self.id,
-                        rule_name=self.name,
-                        message=(
-                            f"Expected at most {maximum} consecutive blank "
-                            f"lines, found {blank_count}"
-                        ),
-                        context=None,
-                    )
-                )
-
-        return violations
+        return [
+            Violation(
+                line=line_num,
+                column=1,
+                rule_id=self.id,
+                rule_name=self.name,
+                message=message,
+                context=None,
+            )
+            for line_num, message in self._extra_blank_lines(document, config.maximum).items()
+        ]
 
     def fix(self, document: Document, config: MD012Config) -> str | None:
         """Fix multiple consecutive blank lines by collapsing them to the maximum allowed."""
-        maximum = config.maximum
-
-        excluded_lines = self._get_excluded_lines(document)
-
-        lines = document.content.split("\n")
-        result: list[str] = []
-        blank_count = 0
-        changed = False
-        num_lines = len(document.lines)
-
-        for line_num, line in enumerate(lines, start=1):
-            if line_num > num_lines:
-                # Preserve trailing element from split("\n") that is beyond
-                # the actual document lines (artifact of trailing newline)
-                result.append(line)
-                continue
-
-            in_excluded = line_num in excluded_lines
-
-            if in_excluded or line.strip():
-                blank_count = 0
-                result.append(line)
-                continue
-
-            blank_count += 1
-
-            if blank_count > maximum:
-                changed = True
-                continue
-
-            result.append(line)
-
-        if not changed:
+        extra = self._extra_blank_lines(document, config.maximum)
+        if not extra:
             return None
 
-        return "\n".join(result)
+        lines = document.content.split("\n")
+        return "\n".join(line for i, line in enumerate(lines, start=1) if i not in extra)

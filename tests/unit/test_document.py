@@ -438,3 +438,64 @@ class TestReferenceDefinitions:
     )
     def test_normalize_label(self, label: str, expected: str) -> None:
         assert normalize_reference_label(label) == expected
+
+
+class TestFootnotes:
+    @pytest.fixture
+    def doc(self) -> Document:
+        return Document(Path("footnotes.md"), load_fixture("document", "footnotes.md"))
+
+    def test_definitions(self, doc: Document) -> None:
+        """They interrupt a paragraph, and their labels have no spaces."""
+        assert doc.footnotes == {"^a", "^b", "^c"}
+        maps = [token.map for token in doc.tokens if token.type == "footnote_open"]
+        assert maps == [[2, 4], [4, 14], [16, 20], [23, 24]]
+        assert doc.reference_definitions == {"^two words": "https://example.com/two"}
+        assert doc.code_block_lines == set()
+
+    def test_references(self, doc: Document) -> None:
+        """Without a definition they are text, and before a destination they are a link."""
+        children = doc.tokens[1].children or []
+        labels = [t.attrs["id"] for t in children if t.type == "footnote_reference"]
+        assert labels == ["^A", "^B", "^B"]
+        assert [link.text for link in doc.links] == ["^a", "see [^b]"]
+
+    def test_container_prefix(self, doc: Document) -> None:
+        prefixes = {n: doc.container_prefix(n) for n in (3, 4, 5, 7, 11, 13, 17, 18, 20)}
+        assert prefixes == {
+            3: "[^a]: ",
+            4: "",  # a lazy continuation line
+            5: "[^b]:",
+            7: "    ",
+            11: "      - ",
+            13: "        ",
+            17: ">    [^c]: - ",
+            18: ">        - ",
+            20: ">          ",
+        }
+        assert doc.continuation_prefix(3) == "    "
+        assert doc.continuation_prefix(17) == ">          "
+
+    def test_rendering_shows_changes(self) -> None:
+        """Fixes compare the HTML, so moving text out of a footnote has to change it."""
+        inside = Document.render_html("[^1]: a\n\n    b\n")
+        assert inside != Document.render_html("[^1]: a\n\nb\n")
+        assert inside != Document.render_html("[^2]: a\n\n    b\n")
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("> q\n[^1]: x\n", {"blockquote": [0, 1], "footnote": [1, 2]}),
+            ("a\n\n    [^1]: x\n", {"code_block": [2, 3]}),
+            # The tab ends at column 12, so the item's other lines need 9 columns of indentation
+            ("[^12]: -\ta\n\n        b\n", {"list_item": [0, 2], "code_block": [2, 3]}),
+            ("- [^1]: x\n    - y\n", {"footnote": [0, 1], "list_item": [1, 2]}),
+            ("- a\n  - b\n\n    [^1]: x\n- c\n", {"bullet_list": [1, 4]}),
+        ],
+    )
+    def test_boundaries(self, content: str, expected: dict[str, list[int]]) -> None:
+        """Where a footnote and the blocks around it end, as on GitHub."""
+        tokens = Document(Path("test.md"), content).tokens
+        # Of each type, the last block
+        maps = {token.type.removesuffix("_open"): token.map for token in tokens if token.map}
+        assert expected.items() <= maps.items()

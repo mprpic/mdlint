@@ -376,3 +376,20 @@ class TestMD030:
         config = MD030Config(ul_single=2, ul_multi=2, ol_single=2, ol_multi=2)
 
         assert rule.fix(Document(Path("test.md"), content), config) == expected
+
+    def test_footnotes(self, rule: MD030) -> None:
+        """The marker of a footnote can come before a list marker."""
+        content = load_fixture("md030", "footnotes.md")
+        doc = Document(Path("footnotes.md"), content)
+
+        assert [(v.line, v.column) for v in rule.check(doc, MD030Config())] == [
+            (5, 8),
+            (6, 6),
+            (8, 9),
+        ]
+        assert rule.fix(doc, MD030Config()) == (
+            content.replace("-  first", "- first")
+            .replace("-   next", "- next")
+            .replace("1.  ordered", "1. ordered")
+            .replace("          second", "         second")
+        )

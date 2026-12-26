@@ -79,8 +79,12 @@ Setext Heading 2
 Mixed heading styles in the same document.
 """
 
-    @staticmethod
-    def _get_heading_style(token_markup: str, raw_line: str | None) -> str:
+    # Matches the opening hashes too, so that those of an empty heading are not taken for closing
+    # ones. No indent, list marker or quote marker in front of them holds a hash.
+    CLOSED_ATX_PATTERN = re.compile(r"[^#]*#+(?:[ \t].*)?[ \t]#+[ \t]*")
+
+    @classmethod
+    def _get_heading_style(cls, token_markup: str, raw_line: str | None) -> str:
         """Determine heading style from token markup and raw line content.
 
         Args:
@@ -91,8 +95,7 @@ Mixed heading styles in the same document.
             The heading style: "atx", "atx_closed", or "setext".
         """
         if token_markup.startswith("#"):
-            # Check raw line for closing hashes (atx_closed style)
-            if raw_line and re.search(r"\s#+\s*$", raw_line):
+            if raw_line and cls.CLOSED_ATX_PATTERN.fullmatch(raw_line):
                 return "atx_closed"
             return "atx"
         if token_markup in ("=", "-"):

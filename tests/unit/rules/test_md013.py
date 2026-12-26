@@ -365,6 +365,35 @@ class TestMD013:
 
         assert [v.line for v in violations] == [1, 3, 5]
 
+    def test_link_only_table_rows_exempted(self, rule: MD013, config: MD013Config) -> None:
+        """A table row is exempt if its cells hold nothing but links and images."""
+        content = load_fixture("md013", "link_only_table.md")
+        doc = Document(Path("link_only_table.md"), content)
+
+        violations = rule.check(doc, config)
+
+        # Line 1 has a word next to the link in the header; lines 8-11 have text or code
+        assert [v.line for v in violations] == [1, 8, 9, 10, 11]
+
+    def test_link_only_table_rows_flagged_in_strict_mode(self, rule: MD013) -> None:
+        """The link-only exemption does not apply to table rows in strict mode."""
+        content = load_fixture("md013", "link_only_table.md")
+        doc = Document(Path("link_only_table.md"), content)
+        config = MD013Config(strict=True)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, *range(3, 12), 13, 19]
+
+    def test_link_only_headings_exempted(self, rule: MD013, config: MD013Config) -> None:
+        """Headings that hold only links are exempt, those with other text are not."""
+        content = load_fixture("md013", "link_only_heading.md")
+        doc = Document(Path("link_only_heading.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [5, 10]
+
     def test_long_trailing_token_is_linear(self, rule: MD013, config: MD013Config) -> None:
         """A huge token followed by a word is checked in linear time."""
         content = f"# T\n\n![x](data:image/png;base64,{'A' * 40000}) caption\n"

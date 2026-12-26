@@ -12,7 +12,13 @@ _BACKTICK_RUN = re.compile(r"`+")
 
 # Blocks after which indented code would be absorbed: a list item continues into it, and a
 # code block separated from it only by blank lines merges with it.
-_ABSORBING_PREVIOUS = ("bullet_list_open", "ordered_list_open", "code_block", "fence")
+_ABSORBING_PREVIOUS = (
+    "bullet_list_open",
+    "ordered_list_open",
+    "footnote_open",
+    "code_block",
+    "fence",
+)
 
 
 @dataclass
@@ -153,10 +159,10 @@ Indented code block:
 
         lines = document.content.split("\n")
         token_index = {id(token): index for index, token in enumerate(document.tokens)}
-        list_item_starts = {
+        marker_lines = {
             token.map[0]
             for token in document.tokens
-            if token.type == "list_item_open" and token.map is not None
+            if token.type in ("list_item_open", "footnote_open") and token.map is not None
         }
 
         # Process in reverse order to maintain correct line numbers
@@ -172,7 +178,7 @@ Indented code block:
                 replacement = self._to_fenced(document, token, start, end)
             else:
                 replacement = self._to_indented(
-                    document, token_index[id(token)], start, end, list_item_starts
+                    document, token_index[id(token)], start, end, marker_lines
                 )
 
             if replacement is not None:
@@ -204,19 +210,19 @@ Indented code block:
         return new_lines
 
     def _to_indented(
-        self, document: Document, index: int, start: int, end: int, list_item_starts: set[int]
+        self, document: Document, index: int, start: int, end: int, marker_lines: set[int]
     ) -> list[str] | None:
         """Turn a fenced block into indented code, or return None if that changes the document.
 
         Indented code cannot interrupt a paragraph, cannot start or end with a blank line,
-        continues a list item that precedes it, and merges with code blocks that are only
-        separated from it by blank lines.
+        continues a list item or footnote that precedes it, and merges with code blocks that are
+        only separated from it by blank lines.
         """
         tokens = document.tokens
         code_lines = self._code_lines(tokens[index])
 
-        if start in list_item_starts:
-            return None  # removing the opening fence would remove the list marker
+        if start in marker_lines:
+            return None  # removing the opening fence would remove the list or footnote marker
         if not code_lines[0].strip(" \t") or not code_lines[-1].strip(" \t"):
             return None
         if not is_blank_line(document.get_line(start) or ""):
