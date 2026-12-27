@@ -7,7 +7,7 @@ import pytest
 from mdlint.config import build_configuration
 from mdlint.document import Document
 from mdlint.linter import Linter
-from mdlint.rules.mdl005 import MDL005, KeySchema, MDL005Config
+from mdlint.rules.mdl005 import MDL005, KeySchema, MDL005Config, unique_values
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
@@ -309,6 +309,104 @@ class TestSpecialCharacters:
             (2, f"a `{shown}` must be an integer"),
             (3, f"Unknown key {shown}, expected one of a"),
         ]
+
+
+class TestUniqueValues:
+    """What is compared with other files, which the linter does (see test_cli.py)."""
+
+    @staticmethod
+    def values(content: str, *unique: str | list[str], **types: Any) -> list[Any]:
+        config = MDL005Config(
+            unique=list(unique), keys={name: KeySchema(type=t) for name, t in types.items()}
+        )
+        document = Document(Path("test.md"), content)
+        return [value.identity[1] for value in unique_values(document, config)]
+
+    def test_message_and_position(self) -> None:
+        config = MDL005Config(unique=["title", ["space", "title"], ["number", "labels"]])
+        document = Document(Path("test.md"), load_fixture("mdl005", "unique.md"))
+
+        violations = [
+            value.shared_with([Path("b.md")]) for value in unique_values(document, config)
+        ]
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (3, 1, "title `Release process` is also used by b.md"),
+            (3, 1, "(space, title) = (ENG, Release process) is also used by b.md"),
+            (5, 1, "(number, labels) = (0012, [a, b]) is also used by b.md"),
+        ]
+        assert violations[0].context == 'title: " Release process "'
+        assert violations[0].rule_id == "MDL005"
+
+    @pytest.mark.parametrize(
+        ("others", "named"),
+        [
+            (["b.md", "c.md"], "b.md, c.md"),
+            (["b.md", "c.md", "d.md"], "b.md, c.md, d.md"),
+            (["b.md", "c.md", "d.md", "e.md", "f.md"], "b.md, c.md, d.md and 2 more"),
+        ],
+    )
+    def test_several_other_files(self, others: list[str], named: str) -> None:
+        document = Document(Path("a.md"), "---\nid: 1\n---\n")
+        [value] = unique_values(document, MDL005Config(unique=["id"]))
+
+        violation = value.shared_with([Path(name) for name in others])
+
+        assert violation.message == f"id `1` is also used by {named}"
+
+    def test_control_characters_are_not_shown(self) -> None:
+        config = MDL005Config(unique=["escaped"])
+        document = Document(Path("test.md"), load_fixture("mdl005", "unique.md"))
+
+        [value] = unique_values(document, config)
+
+        assert value.violation.message == "escaped `\ufffd[31mred`"
+
+    @pytest.mark.parametrize(
+        ("value_type", "one", "other", "equal"),
+        [
+            (None, "a", "'a '", True),
+            (None, "a", "A", False),
+            (None, "12", "0012", False),
+            ("string", "12", "0012", False),
+            ("int", "12", "0012", True),
+            ("float", "1.5", "1.50", True),
+            ("bool", "false", "False", True),
+            (None, "[a, b]", "['a', b]", True),
+            (None, "[a, b]", "[b, a]", False),
+            (None, "[a]", "a", False),
+        ],
+    )
+    def test_equal_values(self, value_type: str, one: str, other: str, equal: bool) -> None:
+        first = self.values(f"---\nkey: {one}\n---\n", "key", key=value_type)
+        second = self.values(f"---\nkey: {other}\n---\n", "key", key=value_type)
+
+        assert first
+        assert second
+        assert (first == second) is equal
+
+    @pytest.mark.parametrize(
+        "entry", ["empty", "map", "nested", "missing", ["title", "missing"], ["title", "empty"], []]
+    )
+    def test_not_compared(self, entry: str | list[str]) -> None:
+        assert self.values(load_fixture("mdl005", "unique.md"), entry) == []
+
+    @pytest.mark.parametrize(
+        ("value", "compared"), [("null", False), ("~", False), ("'null'", True), ("[a, '']", False)]
+    )
+    def test_null_and_empty_items(self, value: str, compared: bool) -> None:
+        assert bool(self.values(f"---\nkey: {value}\n---\n", "key")) is compared
+
+    def test_value_of_the_wrong_type_is_not_compared(self) -> None:
+        assert self.values("---\nid: a\n---\n", "id", id="int") == []
+
+    @pytest.mark.parametrize("fixture", ["toml.md", "invalid_yaml.md"])
+    def test_front_matter_that_is_not_read(self, fixture: str) -> None:
+        assert self.values(load_fixture("mdl005", fixture), "title") == []
+
+    @pytest.mark.parametrize("content", ["", "# Title\n", "---\n---\n", "---\n- title\n---\n"])
+    def test_no_keys(self, content: str) -> None:
+        assert self.values(content, "title") == []
 
 
 def test_configured_for_one_directory() -> None:
