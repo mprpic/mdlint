@@ -102,11 +102,11 @@ Some examples here.
 
         def get_expected() -> str:
             nonlocal req_idx
-            if req_idx < len(required_headings):
-                result = required_headings[req_idx]
-                req_idx += 1
-                return result
-            return "[None]"
+            in_range = req_idx < len(required_headings)
+            result = required_headings[req_idx] if in_range else "[None]"
+            # Move on even past the end, because a wildcard steps back afterwards
+            req_idx += 1
+            return result
 
         while doc_idx < len(doc_headings) and not has_error:
             actual_text, actual_line = doc_headings[doc_idx]

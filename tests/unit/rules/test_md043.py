@@ -242,6 +242,25 @@ class TestMD043:
         assert len(violations) == 1
         assert "+" in violations[0].message
 
+    @pytest.mark.parametrize("fixture", ["missing_heading.md", "valid.md", "wildcard_star.md"])
+    def test_wildcard_plus_at_end_matches_any_number(self, rule: MD043, fixture: str) -> None:
+        """Plus wildcard at end accepts one, two or three further headings."""
+        config = MD043Config(headings=["# Document Title", "+"])
+        doc = Document(Path(fixture), load_fixture("md043", fixture))
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 0
+
+    def test_wildcard_star_then_question_at_end(self, rule: MD043) -> None:
+        """Star followed by question mark at end accepts more than two headings."""
+        config = MD043Config(headings=["*", "?"])
+        doc = Document(Path("valid.md"), load_fixture("md043", "valid.md"))
+
+        violations = rule.check(doc, config)
+
+        assert len(violations) == 0
+
     def test_wildcard_plus_zero_matches_fails(self, rule: MD043) -> None:
         """Plus wildcard with zero matches between required headings fails."""
         config = MD043Config(headings=["# Document Title", "+", "## Footer"])
