@@ -285,6 +285,11 @@ class Configuration:
         return dataclasses.replace(self, rules=rules, select=select, ignore=ignore)
 
 
+def _read_toml(path: Path) -> dict:
+    """Read a TOML file, without the byte order mark that some Windows editors put at its start."""
+    return tomllib.loads(path.read_bytes().decode("utf-8").removeprefix("\ufeff"))
+
+
 def find_config_file(start_dir: Path | None = None) -> Path | None:
     """Search upward for configuration file.
 
@@ -298,17 +303,17 @@ def find_config_file(start_dir: Path | None = None) -> Path | None:
     """
     current = (start_dir or Path.cwd()).resolve()
     while current != current.parent:
-        # Check for .mdlint.toml first
+        # Check for .mdlint.toml first. Before Python 3.14, Path.is_file() raises an error if a
+        # directory on the way to the file is not accessible.
         mdlint_config = current / ".mdlint.toml"
-        if mdlint_config.is_file():
+        if os.path.isfile(mdlint_config):
             return mdlint_config
 
         # Check for pyproject.toml with [tool.mdlint] section
         pyproject = current / "pyproject.toml"
-        if pyproject.is_file():
+        if os.path.isfile(pyproject):
             try:
-                with pyproject.open("rb") as f:
-                    data = tomllib.load(f)
+                data = _read_toml(pyproject)
                 if "tool" in data and "mdlint" in data["tool"]:
                     return pyproject
             except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
@@ -328,8 +333,7 @@ def parse_toml_file(path: Path) -> dict:
     Returns:
         Configuration dictionary.
     """
-    with path.open("rb") as f:
-        data = tomllib.load(f)
+    data = _read_toml(path)
 
     # Handle pyproject.toml format
     if path.name == "pyproject.toml":
@@ -517,8 +521,8 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
         Merged Configuration object.
 
     Raises:
-        ConfigError: If the config file is missing, is not valid TOML, holds invalid
-            settings, or is combined with other values. The message names the config source.
+        ConfigError: If the config file is missing, cannot be read, is not valid TOML, holds
+            invalid settings, or is combined with other values. The message names the config source.
     """
     config_values = (config_path,) if isinstance(config_path, str) else config_path or ()
     # An empty value, such as an unset shell variable, counts as not given
@@ -555,6 +559,8 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
         return build_configuration(config_data, source)
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ConfigError(f"{source}: Invalid TOML: {e}") from None
+    except OSError as e:
+        raise ConfigError(f"{source}: Cannot read file: {e.strerror}") from None
     except ConfigError as e:
         raise ConfigError(f"{source}: {e}") from None
 

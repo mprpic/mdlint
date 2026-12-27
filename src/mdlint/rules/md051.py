@@ -294,9 +294,13 @@ Another [bad link](#missing-section) here.
         MDL002 uses this too, to check fragments of links to other files.
 
         Returns:
-            Dict mapping fragment strings (with #) to occurrence count.
+            Dict whose keys are the fragment strings (with #).
         """
-        fragments: dict[str, int] = {"#top": 0}
+        # Renderers number repeated slugs differently if they support {#anchor}: they drop it from
+        # the text, and in most of them the anchor is taken too. GitHub renders it literally and
+        # slugs it with the rest of the text. Anchors of both kinds are valid.
+        github_slugs: dict[str, int] = {}
+        anchor_slugs: dict[str, int] = {}
 
         # Collect fragments from headings
         tokens = document.tokens
@@ -307,23 +311,15 @@ Another [bad link](#missing-section) here.
                     heading_text = self._extract_heading_text(tokens[i + 1])
                     # GitHub numbers repeats of an empty slug too, but not headings without content
                     if tokens[i + 1].content:
-                        slugs = [self._heading_to_fragment(heading_text)]
-                        if self.CUSTOM_ANCHOR_PATTERN.search(heading_text):
-                            # GitHub renders {#anchor} literally and slugs it with the rest
-                            # of the text; renderers that support it drop it from the text.
+                        slug = self._heading_to_fragment(heading_text)
+                        self._add_slug(github_slugs, slug)
+                        custom_anchors = self.CUSTOM_ANCHOR_PATTERN.findall(heading_text)
+                        if custom_anchors:
                             stripped = self.CUSTOM_ANCHOR_PATTERN.sub("", heading_text).strip()
-                            slugs.append(self._heading_to_fragment(stripped))
-                        for fragment in slugs:
-                            count = fragments.get(fragment, 0)
-                            if count:
-                                fragments.setdefault(f"{fragment}-{count}", 0)
-                            fragments[fragment] = count + 1
-
-                        # Check for custom anchor syntax
-                        for match in self.CUSTOM_ANCHOR_PATTERN.finditer(heading_text):
-                            anchor = match.group(1)
-                            if anchor not in fragments:
-                                fragments[anchor] = 1
+                            slug = self._heading_to_fragment(stripped)
+                        self._add_slug(anchor_slugs, slug)
+                        for anchor in custom_anchors:
+                            anchor_slugs.setdefault(anchor, 0)
 
         # Collect fragments from HTML anchors. Tags in code spans and escaped ones are text.
         heading_lines = {
@@ -364,8 +360,24 @@ Another [bad link](#missing-section) here.
                     heading_end = content.lower().find(f"</{tag_name}", tag_match.end())
 
         # The form as written comes last, because a link in another case gets the last one
-        fragments.update(dict.fromkeys(lowercase + anchors, 0))
-        return fragments
+        return {"#top": 0} | github_slugs | anchor_slugs | dict.fromkeys(lowercase + anchors, 0)
+
+    @staticmethod
+    def _add_slug(slugs: dict[str, int], slug: str) -> None:
+        """Add a heading's slug, with the next free number if another heading has it already.
+
+        Like GitHub, this counts on past numbers that are taken by a heading such as ``# foo-1``,
+        and a numbered slug is taken for later headings as well.
+
+        Args:
+            slugs: The slugs of the headings so far, with the last number given to each.
+            slug: The slug to add.
+        """
+        unique = slug
+        while unique in slugs:
+            slugs[slug] += 1
+            unique = f"{slug}-{slugs[slug]}"
+        slugs[unique] = 0
 
     @staticmethod
     def _extract_heading_text(inline_token) -> str:

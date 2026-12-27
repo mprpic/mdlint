@@ -66,7 +66,9 @@ class MD060(Rule[MD060Config]):
         "consistent style. Blockquote markers and indentation before a row "
         "are not counted as padding. The fix leaves a table unchanged when padding "
         "a first cell such as `+`, `1.` or `#` would turn its row into a list item "
-        "or heading."
+        "or heading. It does not add or remove pipes, so with the `aligned` style a "
+        "leading pipe that the header row lacks is still reported after the fix. "
+        "MD055 makes leading pipes consistent."
     )
 
     rationale = (
@@ -214,6 +216,10 @@ class MD060(Rule[MD060Config]):
         A row with fewer pipes than the header cannot be matched with it pipe by pipe, because
         the missing one may be anywhere, so its pipes may be below any of the header's.
 
+        If only the header or only the row has a leading pipe, the row's pipes are matched with
+        those that follow the same columns. A leading pipe that the header lacks is not aligned,
+        unless it is below the header's first pipe, as when the row's first cell is blank.
+
         Args:
             document: The document being checked.
             rows: List of (line_number, line_content) tuples.
@@ -242,13 +248,16 @@ class MD060(Rule[MD060Config]):
             row_info = self._get_pipe_info(line)
             offset = len(document.container_prefix(line_num))
             has_missing_pipes = len(row_info) < len(header_info)
+            shift = self._has_leading_pipe(header_line) - self._has_leading_pipe(line)
+            if row_info and row_info[0][1] == header_visual_positions[0]:
+                shift = 0
 
             # Compare visual positions
-            for i, (char_idx, visual_pos) in enumerate(row_info):
+            for i, (char_idx, visual_pos) in enumerate(row_info, start=shift):
                 if has_missing_pipes and visual_pos in header_visual_positions:
                     continue
                 if i < len(header_visual_positions):
-                    if visual_pos != header_visual_positions[i]:
+                    if i < 0 or visual_pos != header_visual_positions[i]:
                         violations.append(
                             Violation(
                                 line=line_num,
@@ -438,16 +447,25 @@ class MD060(Rule[MD060Config]):
             if config.aligned_delimiter and style in ("compact", "tight") and parsed:
                 header_cells = parsed[0][1]
                 delim_widths = [self._visual_width(c) for c in header_cells]
+                # Make up for a leading pipe that only one of the two rows has.
+                pipe_width = 1 if style == "tight" else 2
+                delim_widths[0] += pipe_width * (parsed[0][2] - parsed[1][2])
 
             # Format each row
+            any_leading = any(has_leading for _, _, has_leading, _, _ in parsed)
             new_rows: list[tuple[int, str]] = []
             for line_num, cells, has_leading, has_trailing, is_delim in parsed:
+                row_widths = col_widths
+                if col_widths and any_leading and not has_leading and (has_trailing or cells[1:]):
+                    # A wider first cell takes the place of the leading pipe that other rows have.
+                    # Indenting the row instead could move it out of the table.
+                    row_widths = [col_widths[0] + 2, *col_widths[1:]]
                 new_row = self._build_table_line(
                     cells,
                     has_leading,
                     has_trailing,
                     style,
-                    col_widths=col_widths,
+                    col_widths=row_widths,
                     delim_widths=delim_widths if is_delim else None,
                     is_delim=is_delim,
                 )
@@ -475,7 +493,7 @@ class MD060(Rule[MD060Config]):
         rows: list[tuple[int, str]],
         aligned_delimiter: bool,
     ) -> tuple[str, int]:
-        """Determine which style produces fewest violations for a table.
+        """Determine the style with the fewest violations, except aligned if it cannot be applied.
 
         Returns:
             Tuple of (best_style_name, error_count).
@@ -507,8 +525,16 @@ class MD060(Rule[MD060Config]):
             (errors_compact, "compact"),
             (errors_tight, "tight"),
         ]
+        # The fix cannot align a leading pipe that the header lacks
+        header_leading, *others = (self._has_leading_pipe(line) for _, line in rows)
+        if any(others) and not header_leading:
+            del candidates[0]
         best = min(candidates, key=lambda x: x[0])
         return best[1], best[0]
+
+    @staticmethod
+    def _has_leading_pipe(line: str) -> bool:
+        return line.lstrip().startswith("|")
 
     @staticmethod
     def _split_cells(line: str) -> tuple[list[str], bool, bool]:
@@ -518,7 +544,7 @@ class MD060(Rule[MD060Config]):
             Tuple of (cells, has_leading_pipe, has_trailing_pipe).
         """
         stripped = line.strip()
-        has_leading = stripped.startswith("|")
+        has_leading = MD060._has_leading_pipe(line)
         has_trailing = len(stripped) > 1 and stripped.endswith("|")
 
         cells: list[str] = []
