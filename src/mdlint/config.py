@@ -48,6 +48,8 @@ def _table_class(hint: Any) -> type | None:
 
 def _describe(hint: Any) -> str:
     """Describe a type hint in the words used for config error messages."""
+    if hint == list[str | list[str]]:
+        return "a list of strings or lists of strings"
     origin = get_origin(hint)
     args = get_args(hint)
     if origin is Literal:

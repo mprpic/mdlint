@@ -38,6 +38,15 @@ def is_blank_line(line: str) -> bool:
     return _BLANK_LINE_PATTERN.fullmatch(line) is not None
 
 
+def front_matter_end(lines: list[str]) -> int | None:
+    """0-indexed line that closes the front matter of a file, or None if it has none."""
+    # Whole lines, so a marker inside a container (such as "- ---") is not a delimiter.
+    closing = _FRONT_MATTER_DELIMITERS.get(lines[0].rstrip(" \t"))
+    if closing is None:
+        return None
+    return next((i for i, line in enumerate(lines[1:], 1) if line.rstrip(" \t") in closing), None)
+
+
 def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
     """Parse YAML (``---``) or TOML (``+++``) front matter at the start of a file.
 
@@ -47,18 +56,14 @@ def _front_matter_rule(state: StateBlock, start_line: int, end_line: int, silent
     if start_line != 0:
         return False
 
-    # Whole lines, so a marker inside a container (such as "- ---") is not a delimiter.
-    lines = [line.rstrip(" \t") for line in state.src.split("\n")]
-    closing = _FRONT_MATTER_DELIMITERS.get(lines[0])
-    if closing is None:
-        return False
-    end = next((i for i, line in enumerate(lines[1:], start=1) if line in closing), None)
+    lines = state.src.split("\n")
+    end = front_matter_end(lines)
     if end is None:
         return False
 
     token = state.push("front_matter", "", 0)
     token.hidden = True
-    token.markup = lines[0]
+    token.markup = lines[0].rstrip(" \t")
     token.content = state.src[state.bMarks[1] : state.eMarks[end - 1]]
     token.block = True
     token.map = [0, end + 1]

@@ -1,9 +1,10 @@
 import bisect
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 
 import yaml
@@ -27,6 +28,9 @@ _INT = re.compile(r"[-+]?[0-9]+")
 _FLOAT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# Most files that the message about a duplicate value names
+_MAX_NAMED_FILES = 3
 
 # Types of the values that TOML does not keep as text -> the matching `type` of a key
 _TOML_TYPES = {bool: "bool", int: "int", float: "float", date: "date"}
@@ -104,6 +108,35 @@ class MDL005Config(RuleConfig):
             ),
         },
     )
+    unique: list[str | list[str]] = field(
+        default_factory=list,
+        metadata={
+            "description": (
+                "Keys whose value no two files may share. A list of keys inside the list stands "
+                "for the combination of their values."
+            ),
+        },
+    )
+
+
+@dataclass(frozen=True)
+class UniqueValue:
+    """What one file has for an entry of the `unique` option, to compare with other files.
+
+    Attributes:
+        identity: The keys and their values, which are equal in files that share them.
+        violation: What to report if another file has the same, except for the files' names.
+    """
+
+    identity: tuple[tuple[str, ...], tuple[Any, ...]]
+    violation: Violation
+
+    def shared_with(self, paths: list[Path]) -> Violation:
+        """The violation to report if the files at these paths have the same value."""
+        files = ", ".join(str(path) for path in paths[:_MAX_NAMED_FILES])
+        if len(paths) > _MAX_NAMED_FILES:
+            files += f" and {len(paths) - _MAX_NAMED_FILES} more"
+        return replace(self.violation, message=f"{self.violation.message} is also used by {files}")
 
 
 class MDL005(Rule[MDL005Config]):
@@ -154,6 +187,24 @@ class MDL005(Rule[MDL005Config]):
         'numbers, so write versions as strings: `"3.10"`, because `3.10` equals `3.1`.\n\n'
         "A key without a value counts as an empty string, list or map, which is neither a number "
         "nor a date.\n\n"
+        "`unique` lists keys whose value no two files may share, such as the number of a decision "
+        "record. If only a combination of values has to be unique, list its keys together. For "
+        "example, this allows the same title in two spaces:\n\n"
+        "```toml\n"
+        "[rules.front-matter-schema]\n"
+        'unique = ["id", ["space", "title"]]\n'
+        "```\n\n"
+        "Every file with a shared value is reported, at the last key of a combination. Values are "
+        "compared as their `type` says and without whitespace around them, so `0012` and `12` are "
+        "the same `int` but not the same `string`. Lists are compared as a whole. Files that lack "
+        "one of the keys are not compared, nor are empty values, `null`, maps, and lists with "
+        "empty or nested items.\n\n"
+        "The comparison includes files that are not being linted, so it also works in a pre-commit "
+        "hook that only gets the changed files. mdlint looks for them in the directory of the "
+        "configuration file (or in the current directory without one) and skips excluded and "
+        "ignored files. It only compares files that get `unique` from the same place in the "
+        "configuration: if two overrides each set it, files of one are not compared with files of "
+        "the other. Input from stdin is not compared.\n\n"
         "Problems are reported at the line of the key, and a missing key or missing front matter "
         "at line 1. Front matter that is not valid YAML is reported too. TOML front matter "
         "(between `+++` lines) is not checked.\n\n"
@@ -220,14 +271,7 @@ date: 2026-02-31
     def _problems(front_matter: str, config: MDL005Config) -> Iterator[tuple[tuple[int, int], str]]:
         """Yield the line and column in the document, and the message, of each problem."""
 
-        line_starts = [0, *(match.end() for match in re.finditer("\n", front_matter))]
-
-        def position(index: int) -> tuple[int, int]:
-            # YAML marks also count lines, but at Unicode line separators too, unlike Document.
-            line = bisect.bisect_right(line_starts, index)
-            # The first line of the document is the opening delimiter
-            return line + 1, index - line_starts[line - 1] + 1
-
+        position = _position_finder(front_matter)
         try:
             # Only composed, not loaded, because YAML 1.1 typing would change the values
             root = yaml.compose(front_matter, Loader=_Loader)
@@ -250,12 +294,7 @@ date: 2026-02-31
             yield position(root.start_mark.index), "Front matter must be a map of keys to values"
             return
 
-        # A key can itself be a list or map in YAML, which no schema can name
-        entries = [
-            (key.value, key.start_mark.index, value)
-            for key, value in (root.value if root else [])
-            if isinstance(key, yaml.ScalarNode)
-        ]
+        entries = _entries(root)
         present = {name for name, _, _ in entries}
         for name in config.required:
             if name not in present:
@@ -273,6 +312,85 @@ date: 2026-02-31
                 if known:
                     message += f", expected one of {', '.join(known)}"
                 yield position(index), message
+
+
+def unique_values(document: Document, config: MDL005Config) -> list[UniqueValue]:
+    """The document's values for the entries of the `unique` option.
+
+    A rule sees one document at a time, so the linter collects these and compares them.
+    """
+    if not config.unique or document.front_matter is None or document.lines[0].startswith("+++"):
+        return []
+    try:
+        root = yaml.compose(document.front_matter, Loader=_Loader)
+    except (yaml.YAMLError, ValueError, OverflowError, RecursionError):
+        return []  # check() reports it
+    if not isinstance(root, yaml.MappingNode):
+        return []
+
+    position = _position_finder(document.front_matter)
+    nodes = {name: (index, value) for name, index, value in _entries(root)}
+    result = []
+    for entry in config.unique:
+        keys = (entry,) if isinstance(entry, str) else tuple(entry)
+        if not keys or not all(key in nodes for key in keys):
+            continue
+        values = tuple(
+            _comparable(nodes[key][1], config.keys.get(key, KeySchema()).type) for key in keys
+        )
+        if None in values:
+            continue
+        shown = [_shown(nodes[key][1]) for key in keys]
+        if len(keys) == 1:
+            message = f"{keys[0]} `{shown[0]}`"
+        else:
+            message = f"({', '.join(keys)}) = ({', '.join(shown)})"
+        violation = MDL005()._violation(document, *position(nodes[keys[-1]][0]), message)
+        result.append(UniqueValue((keys, values), violation))
+    return result
+
+
+def _comparable(node: yaml.Node, value_type: str | None) -> Any:
+    """A value in a form that is equal for equal values, or None if it is not to be compared."""
+    if isinstance(node, yaml.SequenceNode) and value_type in (None, "list"):
+        items = tuple((_text(item) or "").strip() for item in node.value)
+        # Nested lists and maps have no text
+        return items if items and all(items) else None
+    text = (_text(node) or "").strip()
+    # YAML writers put `null` where there is no value
+    if not text or node.tag == "tag:yaml.org,2002:null" or value_type in ("list", "map"):
+        return None
+    return _convert(text, value_type or "string")
+
+
+def _shown(node: yaml.Node) -> str:
+    """A value that _comparable() accepts, as shown in a message."""
+    if isinstance(node, yaml.SequenceNode):
+        return f"[{', '.join(_printable(item.value) for item in node.value)}]"
+    return _printable(node.value)
+
+
+def _entries(root: yaml.MappingNode | None) -> list[tuple[str, int, yaml.Node]]:
+    """The name, index in the front matter and value of each key."""
+    # A key can itself be a list or map in YAML, which no schema can name
+    return [
+        (key.value, key.start_mark.index, value)
+        for key, value in (root.value if root else [])
+        if isinstance(key, yaml.ScalarNode)
+    ]
+
+
+def _position_finder(front_matter: str) -> Callable[[int], tuple[int, int]]:
+    """A function that maps an index in the front matter to a line and column of the document."""
+    line_starts = [0, *(match.end() for match in re.finditer("\n", front_matter))]
+
+    def position(index: int) -> tuple[int, int]:
+        # YAML marks also count lines, but at Unicode line separators too, unlike Document.
+        line = bisect.bisect_right(line_starts, index)
+        # The first line of the document is the opening delimiter
+        return line + 1, index - line_starts[line - 1] + 1
+
+    return position
 
 
 def _value_problems(node: yaml.Node, schema: KeySchema) -> Iterator[str]:

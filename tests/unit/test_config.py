@@ -469,6 +469,16 @@ class TestNamedTableOptions:
                 {"rejected_keys": {"parent": 1}},
                 'rejected_keys: Expected a table of strings, got {"parent": 1}',
             ),
+            (
+                {"unique": "title"},
+                'unique: Expected a list of strings or lists of strings, got "title"; '
+                'write it as unique = ["title"]',
+            ),
+            (
+                {"unique": ["title", ["space", 1]]},
+                "unique: Expected a list of strings or lists of strings, "
+                'got ["title", ["space", 1]]',
+            ),
         ],
     )
     def test_invalid_options(self, options: dict, message: str) -> None:
