@@ -255,12 +255,13 @@ def check(
                 click.echo(f"Error: no such file or directory: {path}", err=True)
                 sys.exit(2)
 
-        if config.exclude and not exclude:
-            exclude_list: list[str] | Exclusions = Exclusions(
-                config.config_dir or Path.cwd().resolve(), config.exclude, extend_exclude
+        exclude_list = None
+        if config.exclude or exclude or extend_exclude:
+            exclude_list = Exclusions(
+                config_dir=config.config_dir or Path.cwd().resolve(),
+                config_patterns=[] if exclude else config.exclude,
+                cli_patterns=exclude + extend_exclude,
             )
-        else:
-            exclude_list = [*exclude, *extend_exclude]
 
         if show_files:
             files = discover_files(

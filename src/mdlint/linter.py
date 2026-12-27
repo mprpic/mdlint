@@ -4,18 +4,20 @@ __lazy_modules__ = ["concurrent.futures", "difflib"]
 import difflib
 import os
 import re
+from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from mdlint.config import Configuration, Exclusions, matches_patterns
-from mdlint.document import MARKDOWN_EXTENSIONS, Document
+from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
+from mdlint.rules.mdl005 import MDL005, MDL005Config, UniqueValue, unique_values
 from mdlint.suppression import filter_suppressed, find_unused_directives
 from mdlint.violation import Violation
 
@@ -34,6 +36,7 @@ _PRE_TRAILING_SPACE = re.compile(r"[ \t]+(?=\n|(?:</code>)?</pre>)", re.IGNORECA
 Mode = Literal["lint", "fix", "diff"]
 
 RulesById = dict[str, tuple[Rule, RuleConfig]]
+ExcludePatterns = list[str] | Exclusions
 
 
 def _split_encoding(text: str) -> tuple[str, str, str]:
@@ -103,6 +106,7 @@ class FileResult:
             empty if there are none.
         refused_fixes: IDs of rules whose fix was not applied because it would change how the
             document renders, so their violations remain for the user to fix by hand.
+        unique_values: Front matter values that no other file may have, for _report_duplicates().
     """
 
     path: Path
@@ -112,6 +116,7 @@ class FileResult:
     was_fixed: bool = False
     diff: str = ""
     refused_fixes: list[str] = field(default_factory=list)
+    unique_values: list[UniqueValue] = field(default_factory=list)
 
 
 @dataclass
@@ -174,7 +179,8 @@ class LintResult:
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
-    exclude_patterns: list[str] | Exclusions | None = None,
+    exclude_patterns: ExcludePatterns | None = None,
+    skip_unreadable: bool = False,
 ) -> list[Path]:
     """Discover Markdown files from given paths.
 
@@ -184,11 +190,13 @@ def discover_files(
             for files with an extension in MARKDOWN_EXTENSIONS.
         respect_gitignore: Whether to respect ignore patterns.
         exclude_patterns: Glob patterns to exclude files/directories.
+        skip_unreadable: Whether to pass over directories that cannot be read, instead of raising
+            an error. For files the user did not ask to lint.
 
     Returns:
         List of Markdown file paths.
     """
-    from ignore import WalkBuilder  # noqa: PLC0415
+    from ignore import Error, WalkBuilder  # noqa: PLC0415
 
     files: list[Path] = []
 
@@ -203,7 +211,16 @@ def discover_files(
         walker.ignore(False)
         walker.hidden(False)
 
-    for entry in walker.build():
+    walk = iter(walker.build())
+    while True:
+        try:
+            entry = next(walk)
+        except StopIteration:
+            break
+        except Error:
+            if skip_unreadable:
+                continue
+            raise
         path = Path(entry.path())
         # Depth 0 entries are the paths given by the caller.
         if path.is_file() and (entry.depth() == 0 or path.suffix.lower() in MARKDOWN_EXTENSIONS):
@@ -235,6 +252,26 @@ def _enabled(rule_configs: dict[str, RuleConfig], enabled_rules: set[str]) -> Ru
         for rule_id, rule_class in RULE_REGISTRY.items()
         if rule_id in enabled_rules
     }
+
+
+def _schema(rules: RulesById) -> MDL005Config:
+    """The front matter schema among a file's rules, which is empty if that rule is off."""
+    _, config = rules.get(MDL005.id, (None, None))
+    return config if isinstance(config, MDL005Config) else MDL005Config()
+
+
+def _read_front_matter(path: Path) -> Document:
+    """Read a file as a document that ends after its front matter.
+
+    It is empty if the file has no front matter or cannot be read.
+    """
+    try:
+        content = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return Document(path, "")
+    lines = _split_encoding(content)[2].split("\n")
+    end = front_matter_end(lines)
+    return Document(path, "" if end is None else "\n".join(lines[: end + 1]))
 
 
 class Linter:
@@ -303,7 +340,9 @@ class Linter:
             # Sort violations by line number
             violations.sort(key=lambda v: (v.line, v.column))
 
-            return FileResult(path=path, violations=violations, content=content)
+            result = FileResult(path=path, violations=violations, content=content)
+            result.unique_values = unique_values(document, _schema(rules))
+            return result
 
         except (OSError, UnicodeDecodeError) as e:
             return FileResult(path=path, error=str(e))
@@ -418,6 +457,7 @@ class Linter:
             violations.sort(key=lambda v: (v.line, v.column))
 
             result = FileResult(path=path, violations=violations, content=fixed_content)
+            result.unique_values = unique_values(document, _schema(rules))
             result.was_fixed = was_fixed
             result.refused_fixes = self._refused_fixes(document, fixable, cached_violations)
             written = bom + fixed_content.replace("\n", newline) if was_fixed else content
@@ -550,7 +590,7 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | Exclusions | None = None,
+        exclude_patterns: ExcludePatterns | None = None,
     ) -> LintResult:
         """Fix and lint multiple files or directories.
 
@@ -562,16 +602,13 @@ class Linter:
         Returns:
             Aggregated LintResult.
         """
-        files = discover_files(
-            paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
-        )
-        return self._process_files(files, mode="fix")
+        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="fix")
 
     def diff_paths(
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | Exclusions | None = None,
+        exclude_patterns: ExcludePatterns | None = None,
     ) -> LintResult:
         """Compute fixes for multiple files or directories and report them as diffs.
 
@@ -583,16 +620,13 @@ class Linter:
         Returns:
             Aggregated LintResult; no file is written.
         """
-        files = discover_files(
-            paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
-        )
-        return self._process_files(files, mode="diff")
+        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="diff")
 
     def lint_paths(
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | Exclusions | None = None,
+        exclude_patterns: ExcludePatterns | None = None,
     ) -> LintResult:
         """Lint multiple files or directories.
 
@@ -604,15 +638,75 @@ class Linter:
         Returns:
             Aggregated LintResult.
         """
-        files = discover_files(
-            paths, respect_gitignore=respect_gitignore, exclude_patterns=exclude_patterns
-        )
-        return self._process_files(files, mode="lint")
+        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="lint")
 
     _PARALLEL_THRESHOLD = 64
 
     def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
         return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
+
+    def _process_paths(
+        self,
+        paths: list[Path],
+        respect_gitignore: bool,
+        exclude_patterns: ExcludePatterns | None,
+        *,
+        mode: Mode,
+    ) -> LintResult:
+        files = discover_files(paths, respect_gitignore, exclude_patterns)
+        result = self._process_files(files, mode=mode)
+        self._report_duplicates(result.files, respect_gitignore, exclude_patterns or [])
+        return result
+
+    def _report_duplicates(
+        self, results: list[FileResult], respect_gitignore: bool, exclude_patterns: ExcludePatterns
+    ) -> None:
+        """Add a violation for each front matter value that must be unique but is not.
+
+        This needs every file, so it runs in the parent process once the files are processed.
+        Files that are not being linted are read too: a hook that gets only the changed files
+        would otherwise miss that one of them collides with an unchanged file.
+        """
+        with_values = [result for result in results if result.unique_values]
+        if not with_values:
+            return
+
+        # Setting, keys and values -> the files that have them. Settings are told apart by the list
+        # object that holds them, not by its content: two overrides may both make `number` unique,
+        # each for its own kind of document. Files are told apart by resolved path, because a
+        # symlink to a file is not a duplicate of it.
+        users: defaultdict[tuple[int, Any], dict[Path, Path]] = defaultdict(dict)
+        reports: list[tuple[FileResult, UniqueValue, dict[Path, Path]]] = []
+        for result in with_values:
+            config = _schema(self._rules_for(result.path))
+            for value in result.unique_values:
+                files = users[id(config.unique), value.identity]
+                files[result.path.resolve()] = result.path
+                reports.append((result, value, files))
+
+        base = _schema(self._rules_for(with_values[0].path)).config_dir or Path.cwd()
+        try:
+            base = Path(os.path.relpath(base))  # Messages show paths as users give them
+        except ValueError:
+            pass  # On another Windows drive than the current directory
+        linted = {result.path.resolve() for result in results}
+        for path in discover_files([base], respect_gitignore, skip_unreadable=True):
+            # `exclude` is meant from `base`, which need not be the current directory
+            excluded = matches_patterns(path.relative_to(base), exclude_patterns, base)
+            if excluded or path.resolve() in linted:
+                continue
+            config = _schema(self._rules_for(path))
+            if config.unique:
+                for value in unique_values(_read_front_matter(path), config):
+                    users[id(config.unique), value.identity][path.resolve()] = path
+
+        for result, value, files in reports:
+            own_path = result.path.resolve()
+            others = sorted(path for resolved, path in files.items() if resolved != own_path)
+            if others:
+                result.violations.append(value.shared_with(others))
+        for result in with_values:
+            result.violations.sort(key=lambda v: (v.line, v.column))
 
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)

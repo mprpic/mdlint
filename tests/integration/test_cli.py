@@ -1124,3 +1124,138 @@ class TestOverrides:
 
         assert result.exit_code == 2
         assert "overrides[0].files: Expected at least one" in result.output
+
+
+class TestUniqueFrontMatter:
+    """The `unique` option of MDL005, which compares files with each other."""
+
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """ADRs 1 and 1 collide. The RFC has its own numbers, and notes have no setting."""
+        (tmp_path / ".mdlint.toml").write_text(
+            "select = ['MDL005']\nexclude = ['adr/drafts']\n\n"
+            "[[overrides]]\nfiles = ['adr']\n"
+            "rules.MDL005 = { unique = ['number'], keys.number.type = 'int' }\n\n"
+            "[[overrides]]\nfiles = ['rfc']\nrules.MDL005.unique = ['number']\n"
+        )
+        self.write(tmp_path / "adr" / "a.md", "1")
+        self.write(tmp_path / "adr" / "b.md", "0001")
+        self.write(tmp_path / "adr" / "c.md", "2")
+        self.write(tmp_path / "rfc" / "a.md", "1")
+        self.write(tmp_path / "notes" / "a.md", "1")
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @staticmethod
+    def write(path: Path, number: str) -> None:
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(f"---\nnumber: {number}\n---\n\n# Title\n")
+
+    @staticmethod
+    def check(*args: str) -> dict[str, list[str]]:
+        """The messages for each file that has violations."""
+        result = CliRunner().invoke(cli, ["check", "--format", "json", *args])
+        return {
+            Path(f["path"]).as_posix(): [v["message"].replace("\\", "/") for v in f["violations"]]
+            for f in json.loads(result.output)["files"]
+        }
+
+    @pytest.mark.parametrize("mode", [[], ["--fix"]])
+    def test_every_duplicate_is_reported(self, project: Path, mode: list[str]) -> None:
+        assert self.check(*mode) == {
+            "adr/a.md": ["number `1` is also used by adr/b.md"],
+            "adr/b.md": ["number `0001` is also used by adr/a.md"],
+        }
+
+    def test_collision_with_file_that_is_not_linted(self, project: Path) -> None:
+        assert self.check("adr/a.md", "adr/c.md", "rfc/a.md", "notes/a.md") == {
+            "adr/a.md": ["number `1` is also used by adr/b.md"]
+        }
+
+    def test_from_a_subdirectory(self, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.write(project / "adr" / "sub" / "d.md", "2")
+        monkeypatch.chdir(project / "adr" / "sub")
+
+        assert self.check() == {"d.md": ["number `2` is also used by ../../adr/c.md"]}
+
+    def test_excluded_files_from_a_subdirectory(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`exclude` patterns are relative to the config file, as the compared files are."""
+        self.write(project / "adr" / "drafts" / "a.md", "2")
+        monkeypatch.chdir(project / "adr")
+
+        assert self.check("c.md") == {}
+
+    @pytest.mark.parametrize("option", ["--exclude", "--extend-exclude"])
+    def test_cli_exclusions_in_duplicate_check(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, option: str
+    ) -> None:
+        """A CLI glob is relative to the working directory even for files outside the lint set."""
+        self.write(project / "adr" / "local" / "draft.md", "2")
+        monkeypatch.chdir(project / "adr")
+
+        assert self.check("c.md")
+        assert self.check(option, "local/*.md", "c.md") == {}
+
+    def test_unreadable_directory_is_skipped(self, project: Path) -> None:
+        locked = project / "locked"
+        locked.mkdir(mode=0)
+        try:
+            reported = self.check("adr/a.md")
+        finally:
+            locked.chmod(0o700)
+
+        assert reported == {"adr/a.md": ["number `1` is also used by adr/b.md"]}
+
+    def test_exempt_files(self, project: Path) -> None:
+        """Files that are excluded, ignored by Git, or for which the rule is off."""
+        (project / ".git").mkdir()
+        (project / ".gitignore").write_text("build\n")
+        self.write(project / "adr" / "drafts" / "a.md", "2")
+        self.write(project / "adr" / "build" / "a.md", "2")
+        self.write(project / "adr" / "template.md", "2")
+        with (project / ".mdlint.toml").open("a") as config:
+            config.write("\n[[overrides]]\nfiles = ['adr/template.md']\nignore = ['MDL005']\n")
+
+        assert self.check("adr/c.md") == {}
+        assert self.check("--no-ignore", "adr/c.md") == {
+            "adr/c.md": ["number `2` is also used by adr/build/a.md"]
+        }
+
+    def test_unreadable_files_are_skipped(self, project: Path) -> None:
+        (project / "adr" / "latin1.md").write_bytes(b"---\nnumber: 2\n---\n\xe9\n")
+        (project / "adr" / "invalid.md").write_text("---\nnumber: [\n---\n")
+
+        assert self.check("adr/c.md") == {}
+
+    def test_byte_order_mark_and_line_endings(self, project: Path) -> None:
+        content = b"\xef\xbb\xbf---\r\nnumber: 2\r\n---\r\n"
+        (project / "adr" / "windows.md").write_bytes(content)
+
+        assert self.check("adr/c.md") == {"adr/c.md": ["number `2` is also used by adr/windows.md"]}
+
+    def test_symlink_is_not_a_duplicate(self, project: Path) -> None:
+        (project / "adr" / "link.md").symlink_to(project / "adr" / "c.md")
+
+        assert self.check("adr/c.md") == {}
+        assert self.check("adr/c.md", "adr/link.md") == {}
+
+    def test_worker_processes(self, project: Path) -> None:
+        """Enough files to be checked in parallel, where the settings are pickled."""
+        for i in range(Linter._PARALLEL_THRESHOLD):
+            self.write(project / "adr" / f"{i}.md", str(i + 100))
+
+        assert list(self.check()) == ["adr/a.md", "adr/b.md"]
+
+    def test_top_level_setting(self, project: Path) -> None:
+        reported = self.check("--config", "MDL005.unique=['number']", "--select", "MDL005", "rfc")
+
+        assert reported == {"rfc/a.md": ["number `1` is also used by adr/a.md, notes/a.md"]}
+
+    def test_stdin_is_not_compared(self, project: Path) -> None:
+        args = ["check", "--config", "MDL005.unique=['number']", "--select", "MDL005", "-"]
+
+        result = CliRunner().invoke(cli, args, input="---\nnumber: 1\n---\n")
+
+        assert result.exit_code == 0

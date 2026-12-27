@@ -48,6 +48,8 @@ def _table_class(hint: Any) -> type | None:
 
 def _describe(hint: Any) -> str:
     """Describe a type hint in the words used for config error messages."""
+    if hint == list[str | list[str]]:
+        return "a list of strings or lists of strings"
     origin = get_origin(hint)
     args = get_args(hint)
     if origin is Literal:
@@ -194,8 +196,12 @@ def matches_patterns(path: Path, patterns: Iterable[str] | Exclusions, base: Pat
     """
     if isinstance(patterns, Exclusions):
         path = base / path
-        if patterns.cli_patterns and matches_patterns(path, patterns.cli_patterns):
-            return True
+        if patterns.cli_patterns:
+            # The duplicate check also visits files from the config directory.
+            if matches_patterns(_relative_path(path, Path.cwd()), patterns.cli_patterns):
+                return True
+        if not patterns.config_patterns:
+            return False
         base = patterns.config_dir
         path = _relative_path(path, base)
         patterns = patterns.config_patterns
