@@ -43,6 +43,25 @@ style = "atx"
 Configuration files are discovered in parent directories if not discovered in the directory that the tool is being
 run from.
 
+## Excluding files
+
+`exclude` lists files and directories that are not linted:
+
+```toml
+exclude = ["docs/drafts", "docs/old/*.md", "*.tmp.md"]
+```
+
+Its entries are paths and glob patterns, relative to the directory of the configuration file (or to the current
+directory for inline configuration). They match the same files wherever mdlint is run from:
+
+- The path of an existing directory matches every file below it, and the path of an existing file matches that file.
+- Any other entry is a glob pattern, which has to match the whole path of a file or one part of it: `docs/*-draft.md`,
+  `*.tmp.md` or `generated`. A `*` also matches `/`, so `docs/old/*.md` includes files in subdirectories of `docs/old`.
+
+The `--exclude` option replaces this list, and `--extend-exclude` adds to it. Both take the same kinds of entries, but
+relative to the current directory. Their glob patterns are matched against paths as they are given on the command line:
+`--exclude "docs/*.md"` has an effect on `mdlint check .`, but not on `mdlint check /path/to/project`.
+
 ## Settings for some files only
 
 Each `[[overrides]]` table changes the settings of the files that match its `files` list:
@@ -65,12 +84,7 @@ ignore = ["MD024"]
 
 In `pyproject.toml`, write `[[tool.mdlint.overrides]]`.
 
-`files` lists paths and glob patterns, relative to the directory of the configuration file (or to the current directory
-for inline configuration):
-
-- The path of an existing directory matches every file below it, and the path of an existing file matches that file.
-- Any other entry is a glob pattern, which has to match the whole path of a file or one part of it: `docs/*-draft.md`,
-  `*.tmp.md` or `generated`. A `*` also matches `/`, so `docs/adr/*.md` includes files in subdirectories of `docs/adr`.
+`files` lists paths and glob patterns, which work as in the [`exclude` list](#excluding-files).
 
 An override can hold these settings:
 
@@ -176,6 +190,9 @@ mdlint check --ignore MD041
 
 # Add to existing select/ignore lists
 mdlint check --extend-select MD004 --extend-ignore MD005
+
+# Exclude more files, relative to the current directory
+mdlint check --extend-exclude docs/drafts
 ```
 
 A `--config` value that is not an existing file is treated as inline TOML when it contains `=`, and is reported as a

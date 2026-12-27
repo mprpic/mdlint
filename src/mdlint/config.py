@@ -190,6 +190,16 @@ def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -
     return False
 
 
+def relative_path(path: Path, base: Path) -> Path:
+    """The path of a file as seen from a directory, for patterns that are relative to it."""
+    # Only the parent is resolved, so that globs see a symlink under its own name
+    path = path.parent.resolve() / path.name
+    try:
+        return Path(os.path.relpath(path, base))
+    except ValueError:
+        return path  # On another Windows drive than the directory, so there is no relative path
+
+
 @dataclass
 class Override:
     """Settings for the files that match a list of patterns.
@@ -218,6 +228,7 @@ class Configuration:
         rules: Rule ID -> config mapping.
         select: Rules to enable (baseline). Empty means all rules.
         ignore: Rules to disable (subtracted from select).
+        exclude: Patterns of the files to leave out, relative to the config file's directory.
         overrides: Settings for some files only, which for_file() applies.
         source: Path to config file used, or None for defaults.
     """
@@ -241,6 +252,11 @@ class Configuration:
         return None
 
     @property
+    def _pattern_base(self) -> Path:
+        """Directory that the patterns in `exclude` and `overrides` are relative to."""
+        return self.config_dir or Path.cwd().resolve()
+
+    @property
     def enabled_rules(self) -> set[str]:
         """Compute the set of enabled rule IDs.
 
@@ -256,15 +272,17 @@ class Configuration:
         # Subtract ignored rules
         return baseline - set(self.ignore)
 
+    def excludes(self, path: Path) -> bool:
+        """Whether the `exclude` list matches a file."""
+        if not self.exclude:
+            return False  # Resolving the path of every file would take time for nothing
+        base = self._pattern_base
+        return matches_patterns(relative_path(path, base), self.exclude, base)
+
     def for_file(self, path: Path) -> "Configuration":
         """The configuration for one file, with the overrides that match it applied in order."""
-        base = self.config_dir or Path.cwd().resolve()
-        # Only the parent is resolved, so that globs see a symlink under its own name
-        path = path.parent.resolve() / path.name
-        try:
-            path = Path(os.path.relpath(path, base))
-        except ValueError:
-            pass  # On another Windows drive than the config, so there is no relative path
+        base = self._pattern_base
+        path = relative_path(path, base)
         config = self
         for override in self.overrides:
             if matches_patterns(path, override.files, base):

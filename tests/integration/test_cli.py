@@ -1089,6 +1089,63 @@ class TestOverrides:
         assert "overrides[0].files: Expected at least one" in result.output
 
 
+class TestExcludePaths:
+    """What `exclude` patterns that contain a path are relative to."""
+
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        for name in ("a.md", "docs/a.md", "docs/drafts/b.md", "docs/old/c.md"):
+            (tmp_path / name).parent.mkdir(exist_ok=True)
+            (tmp_path / name).write_text("# Title\n")
+        (tmp_path / ".mdlint.toml").write_text("exclude = ['docs/drafts', 'docs/old/*.md']\n")
+        monkeypatch.chdir(tmp_path / "docs")
+        return tmp_path
+
+    @staticmethod
+    def files(*args: str) -> list[str]:
+        """The files that would be linted."""
+        result = CliRunner().invoke(cli, ["check", "--show-files", *args])
+        assert result.exit_code == 0, result.output
+        return [Path(line).as_posix() for line in result.output.splitlines()]
+
+    def test_config_from_root(self, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(project)
+
+        assert self.files() == ["a.md", "docs/a.md"]
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            (".", ["a.md"]),
+            ("..", ["../a.md", "../docs/a.md"]),
+            ("drafts/b.md", []),
+            ("old/c.md", []),
+        ],
+    )
+    def test_config_from_a_subdirectory(
+        self, project: Path, path: str, expected: list[str]
+    ) -> None:
+        assert self.files(path) == expected
+
+    def test_config_with_absolute_path(self, project: Path) -> None:
+        assert self.files(str(project / "docs")) == [(project / "docs" / "a.md").as_posix()]
+
+    def test_inline_config_is_relative_to_current_directory(self, project: Path) -> None:
+        assert self.files("--config", "exclude=['drafts', 'old/*.md']") == ["a.md"]
+
+    @pytest.mark.parametrize("pattern", ["drafts", "drafts/*.md"])
+    def test_flags_are_relative_to_current_directory(self, project: Path, pattern: str) -> None:
+        assert self.files("--exclude", pattern) == ["a.md", "old/c.md"]
+        assert self.files("--exclude", f"docs/{pattern}") == ["a.md", "drafts/b.md", "old/c.md"]
+
+    def test_extend_exclude_keeps_config_patterns(self, project: Path) -> None:
+        assert self.files("--extend-exclude", "a.md") == []
+        assert self.files("--extend-exclude", "docs/a.md") == ["a.md"]
+
+    def test_both_flags(self, project: Path) -> None:
+        assert self.files("--exclude", "drafts", "--extend-exclude", "a.md") == ["old/c.md"]
+
+
 class TestUniqueFrontMatter:
     """The `unique` option of MDL005, which compares files with each other."""
 
@@ -1149,6 +1206,16 @@ class TestUniqueFrontMatter:
         monkeypatch.chdir(project / "adr")
 
         assert self.check("c.md") == {}
+
+    @pytest.mark.parametrize("pattern", ["new", "new/*.md"])
+    def test_exclude_flag_from_a_subdirectory(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, pattern: str
+    ) -> None:
+        """Patterns of the flag are relative to the current directory for compared files too."""
+        self.write(project / "adr" / "new" / "a.md", "2")
+        monkeypatch.chdir(project / "adr")
+
+        assert self.check("--extend-exclude", pattern, "c.md") == {}
 
     def test_unreadable_directory_is_skipped(self, project: Path) -> None:
         locked = project / "locked"

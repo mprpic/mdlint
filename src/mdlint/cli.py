@@ -22,6 +22,7 @@ from mdlint.config import (
     apply_cli_overrides,
     check_limits,
     load_config,
+    matches_patterns,
     resolve_file_config,
     resolve_rule_names,
 )
@@ -122,12 +123,14 @@ def cli() -> None:
 @click.option(
     "--exclude",
     multiple=True,
-    help="Exclude files/directories from analysis. Replaces config exclude list (repeatable).",
+    help="Files/directories to leave out, relative to the current directory. "
+    "Replaces config exclude list (repeatable).",
 )
 @click.option(
     "--extend-exclude",
     multiple=True,
-    help="Exclude files/directories on top of the config exclude list (repeatable).",
+    help="Files/directories to leave out on top of the config exclude list, relative to the "
+    "current directory (repeatable).",
 )
 @click.option(
     "--no-ignore",
@@ -254,18 +257,17 @@ def check(
                 click.echo(f"Error: no such file or directory: {path}", err=True)
                 sys.exit(2)
 
-        if exclude:
-            exclude_list: list[str] | None = list(exclude)
-        else:
-            exclude_list = config.exclude.copy() or None
-        if extend_exclude:
-            if exclude_list is None:
-                exclude_list = []
-            exclude_list.extend(extend_exclude)
+        # Kept apart from the config's list, which is relative to another directory
+        flag_patterns = exclude + extend_exclude
+
+        def is_excluded(path: Path) -> bool:
+            if not exclude and config.excludes(path):
+                return True
+            return bool(flag_patterns) and matches_patterns(path, flag_patterns)
 
         if show_files:
             files = discover_files(
-                path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
+                path_list, respect_gitignore=not no_ignore, is_excluded=is_excluded
             )
             for file in files:
                 click.echo(file)
@@ -276,15 +278,15 @@ def check(
 
         if diff:
             result = linter.diff_paths(
-                path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
+                path_list, respect_gitignore=not no_ignore, is_excluded=is_excluded
             )
         elif fix:
             result = linter.fix_paths(
-                path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
+                path_list, respect_gitignore=not no_ignore, is_excluded=is_excluded
             )
         else:
             result = linter.lint_paths(
-                path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
+                path_list, respect_gitignore=not no_ignore, is_excluded=is_excluded
             )
 
         if verbose:
