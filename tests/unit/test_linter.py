@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+from mdlint.config import matches_patterns
 from mdlint.linter import FileResult, Linter, LintResult, discover_files
 from mdlint.rules import RULE_REGISTRY
 from mdlint.violation import Violation
@@ -414,7 +415,7 @@ class TestDiscoverFiles:
         (tmp_path / "keep.md").write_text("# Keep")
         (tmp_path / "draft.tmp.md").write_text("# Draft")
 
-        files = discover_files([tmp_path], exclude_patterns=["*.tmp.md"])
+        files = discover_files([tmp_path], is_excluded=lambda f: matches_patterns(f, ["*.tmp.md"]))
 
         filenames = {f.name for f in files}
         assert "keep.md" in filenames
@@ -427,7 +428,7 @@ class TestDiscoverFiles:
         vendor.mkdir()
         (vendor / "lib.md").write_text("# Lib")
 
-        files = discover_files([tmp_path], exclude_patterns=[str(vendor)])
+        files = discover_files([tmp_path], is_excluded=lambda f: matches_patterns(f, [str(vendor)]))
 
         filenames = {f.name for f in files}
         assert "root.md" in filenames
@@ -441,7 +442,8 @@ class TestDiscoverFiles:
         vendor.mkdir()
         (vendor / "lib.md").write_text("# Lib")
 
-        files = discover_files([tmp_path], exclude_patterns=["*.tmp.md", str(vendor)])
+        patterns = ["*.tmp.md", str(vendor)]
+        files = discover_files([tmp_path], is_excluded=lambda f: matches_patterns(f, patterns))
 
         filenames = {f.name for f in files}
         assert filenames == {"keep.md"}

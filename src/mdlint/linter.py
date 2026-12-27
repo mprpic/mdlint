@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from mdlint.config import Configuration, matches_patterns
+from mdlint.config import Configuration, relative_path
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
@@ -178,7 +178,7 @@ class LintResult:
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
-    exclude_patterns: list[str] | None = None,
+    is_excluded: Callable[[Path], bool] | None = None,
     skip_unreadable: bool = False,
 ) -> list[Path]:
     """Discover Markdown files from given paths.
@@ -188,7 +188,7 @@ def discover_files(
             such as pre-commit pass Markdown files of any extension); directories are searched
             for files with an extension in MARKDOWN_EXTENSIONS.
         respect_gitignore: Whether to respect ignore patterns.
-        exclude_patterns: Glob patterns to exclude files/directories.
+        is_excluded: Whether to leave out a file.
         skip_unreadable: Whether to pass over directories that cannot be read, instead of raising
             an error. For files the user did not ask to lint.
 
@@ -225,8 +225,8 @@ def discover_files(
         if path.is_file() and (entry.depth() == 0 or path.suffix.lower() in MARKDOWN_EXTENSIONS):
             files.append(path)
 
-    if exclude_patterns:
-        files = [f for f in files if not matches_patterns(f, exclude_patterns)]
+    if is_excluded:
+        files = [f for f in files if not is_excluded(f)]
 
     return sorted(set(files))
 
@@ -589,55 +589,55 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        is_excluded: Callable[[Path], bool] | None = None,
     ) -> LintResult:
         """Fix and lint multiple files or directories.
 
         Args:
             paths: List of file or directory paths.
             respect_gitignore: Whether to respect .gitignore patterns.
-            exclude_patterns: Glob patterns to exclude files/directories.
+            is_excluded: Whether to leave out a file.
 
         Returns:
             Aggregated LintResult.
         """
-        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="fix")
+        return self._process_paths(paths, respect_gitignore, is_excluded, mode="fix")
 
     def diff_paths(
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        is_excluded: Callable[[Path], bool] | None = None,
     ) -> LintResult:
         """Compute fixes for multiple files or directories and report them as diffs.
 
         Args:
             paths: List of file or directory paths.
             respect_gitignore: Whether to respect .gitignore patterns.
-            exclude_patterns: Glob patterns to exclude files/directories.
+            is_excluded: Whether to leave out a file.
 
         Returns:
             Aggregated LintResult; no file is written.
         """
-        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="diff")
+        return self._process_paths(paths, respect_gitignore, is_excluded, mode="diff")
 
     def lint_paths(
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        is_excluded: Callable[[Path], bool] | None = None,
     ) -> LintResult:
         """Lint multiple files or directories.
 
         Args:
             paths: List of file or directory paths.
             respect_gitignore: Whether to respect .gitignore patterns.
-            exclude_patterns: Glob patterns to exclude files/directories.
+            is_excluded: Whether to leave out a file.
 
         Returns:
             Aggregated LintResult.
         """
-        return self._process_paths(paths, respect_gitignore, exclude_patterns, mode="lint")
+        return self._process_paths(paths, respect_gitignore, is_excluded, mode="lint")
 
     _PARALLEL_THRESHOLD = 64
 
@@ -648,17 +648,20 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool,
-        exclude_patterns: list[str] | None,
+        is_excluded: Callable[[Path], bool] | None,
         *,
         mode: Mode,
     ) -> LintResult:
-        files = discover_files(paths, respect_gitignore, exclude_patterns)
+        files = discover_files(paths, respect_gitignore, is_excluded)
         result = self._process_files(files, mode=mode)
-        self._report_duplicates(result.files, respect_gitignore, exclude_patterns or [])
+        self._report_duplicates(result.files, respect_gitignore, is_excluded)
         return result
 
     def _report_duplicates(
-        self, results: list[FileResult], respect_gitignore: bool, exclude_patterns: list[str]
+        self,
+        results: list[FileResult],
+        respect_gitignore: bool,
+        is_excluded: Callable[[Path], bool] | None,
     ) -> None:
         """Add a violation for each front matter value that must be unique but is not.
 
@@ -690,9 +693,10 @@ class Linter:
             pass  # On another Windows drive than the current directory
         linted = {result.path.resolve() for result in results}
         for path in discover_files([base], respect_gitignore, skip_unreadable=True):
-            # `exclude` is meant from `base`, which need not be the current directory
-            excluded = matches_patterns(path.relative_to(base), exclude_patterns, base)
-            if excluded or path.resolve() in linted:
+            if path.resolve() in linted:
+                continue
+            # From a subdirectory, `path` starts with "..", which `--exclude` globs do not expect
+            if is_excluded and is_excluded(relative_path(path, Path.cwd())):
                 continue
             config = _schema(self._rules_for(path))
             if config.unique:
