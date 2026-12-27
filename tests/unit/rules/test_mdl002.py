@@ -187,6 +187,14 @@ class TestMDL002:
         assert [v.message for v in violations] == ["Link fragment #on-disk not found in a.md"]
         assert len(calls) == 1
 
+    def test_repeated_heading_numbers(self, tmp_path: Path) -> None:
+        """A repeated heading in the target gets the next number that no heading has."""
+        (tmp_path / "guide.md").write_text("# foo-1\n\n# foo\n\n# foo\n")
+
+        assert check_file(tmp_path / "a.md", "[a](guide.md#foo-2) [b](guide.md#foo-3)\n") == [
+            "Link fragment #foo-3 not found in guide.md"
+        ]
+
     def test_wrong_case(self, tmp_path: Path) -> None:
         """Reported on case-insensitive filesystems too, where the file can be opened."""
         (tmp_path / "docs").mkdir()

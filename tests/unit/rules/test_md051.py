@@ -265,6 +265,38 @@ class TestMD051:
 
         assert rule.check(doc, config) == []
 
+    def test_repeated_heading_numbers(self, rule: MD051, config: MD051Config) -> None:
+        """Repeats get the next number that no heading has, and take it for later headings."""
+        content = load_fixture("md051", "repeated_heading_numbers.md")
+        doc = Document(Path("repeated_heading_numbers.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (17, "Link fragment #taken-3 not found in document"),
+            (28, "Link fragment #given-1-2 not found in document"),
+        ]
+
+    def test_repeated_custom_anchor_numbers(self, rule: MD051, config: MD051Config) -> None:
+        """Repeats are numbered as GitHub does and as renderers that support {#anchor} do."""
+        content = load_fixture("md051", "repeated_custom_anchors.md")
+        doc = Document(Path("repeated_custom_anchors.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (14, "Link fragment #setup-3 not found in document"),
+            (27, "Link fragment #linux-2 not found in document"),
+            (35, "Link fragment #usage-api-1 not found in document"),
+            (41, "Link fragment #network-1 not found in document"),
+        ]
+
+    def test_html_anchors_take_no_numbers(self, rule: MD051) -> None:
+        """GitHub numbers only headings, whatever other anchors the document has."""
+        doc = Document(Path("test.md"), '<a id="foo"></a>\n<a id="top-1"></a>\n\n# foo\n\n# top\n')
+
+        assert set(rule.collect_fragments(doc)) == {"#top", "#foo", "#top-1"}
+
     def test_external_link_ignored(self, rule: MD051, config: MD051Config) -> None:
         """External links (not starting with #) are ignored."""
         content = """\
