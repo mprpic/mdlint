@@ -339,6 +339,39 @@ class TestMD060:
             (10, 31),
         ]
 
+    def test_leading_pipe_missing_from_header(self, rule: MD060) -> None:
+        """Aligned rows differ from the header only in the leading pipe that it lacks."""
+        content = """\
+Setting | Default |
+------- | ------- |
+| `a`   | 1       |
+| `b`   | 10     |
+"""
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, MD060Config(style="aligned"))
+
+        assert [(v.line, v.column) for v in violations] == [(3, 1), (4, 1), (4, 18)]
+
+    @pytest.mark.parametrize("style", ["any", "aligned"])
+    def test_blank_first_cell_below_header_pipe(
+        self, rule: MD060, style: MD060Config.TableStyle
+    ) -> None:
+        """A row whose first pipe is below the header's first one is aligned."""
+        content = load_fixture("md060", "blank_first_cell_aligned.md")
+        doc = Document(Path("blank_first_cell_aligned.md"), content)
+
+        assert rule.check(doc, MD060Config(style=style)) == []
+
+    def test_misaligned_pipe_after_blank_first_cell(self, rule: MD060) -> None:
+        """Only the pipe that is off is reported, not the first one below the header's."""
+        content = "Op | Flag  | Use\n-: | :---- | :--\n   | group  |\n"
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, MD060Config(style="aligned"))
+
+        assert [(v.line, v.column) for v in violations] == [(3, 13)]
+
     def test_blockquote_marker_is_not_padding(self, rule: MD060) -> None:
         """The space after a blockquote marker is not cell padding."""
         config = MD060Config(style="tight")
@@ -667,6 +700,115 @@ class TestMD060Fix:
         assert result != content
         assert _table_cells(result) == _table_cells(content)
         assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_mixed_leading_pipes_to_aligned(self, rule: MD060) -> None:
+        """Rows without the header's leading pipe get a wider first cell in its place."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "mixed_leading_pipes.md")
+        expected = """\
+# Header With a Leading Pipe
+
+| Type                | Length |
+--------------------- | ------ |
+| articles            | 31     |
+categories            | 27     |
+total                 |
+notes                 | varies
+a row without pipes
+
+> | A    | 名前 |
+> :----: | ---- |
+> x      | はい |
+
+# Four Columns of Indentation Would End the Table
+
+   | A         | B |
+   ----------- | - |
+   long text   | y |
+   | x         | y |
+"""
+        result = _apply_fix(rule, content, config)
+        assert result == expected
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_leading_pipe_missing_from_header(self, rule: MD060) -> None:
+        """All pipes line up, and only the leading ones that the header lacks stay reported."""
+        config = MD060Config(style="aligned")
+        content = load_fixture("md060", "mixed_leading_pipes_header.md")
+        expected = """\
+# Header Without a Leading Pipe
+
+Setting   | Default | Description
+| ------- | ------- | ----------- |
+| `a`     | 1       | First       |
+b         | 10      | Second item
+
+Setting   | Default |
+--------- | ------- |
+| `long`  | 1       |
+| `b`     | 10      |
+"""
+        result = _apply_fix(rule, content, config)
+        assert result == expected
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [(v.line, v.column) for v in violations] == [(4, 1), (5, 1), (10, 1), (11, 1)]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "Name  | Value\n----- | -----\n| a\n",
+            "Name  | Value\n| --- | -----\na     | b\nc     | d\n",
+        ],
+    )
+    def test_fix_any_with_leading_pipe_missing_from_header(self, rule: MD060, content: str) -> None:
+        """The fix does not choose the aligned style, which would leave a pipe reported."""
+        config = MD060Config()
+
+        result = _apply_fix(rule, content, config)
+
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (
+                "| Name  | Value |\n| ----- | ----- |\na | b     |\n| c     | d     |\n",
+                "| Name | Value |\n| ---- | ----- |\na      | b     |\n| c    | d     |\n",
+            ),
+            (
+                "Name  | Value\n----- | -----\na | b\nc     | d\n",
+                "Name | Value\n---- | -----\na    | b    \nc    | d    \n",
+            ),
+        ],
+    )
+    def test_fix_any_keeps_aligned_style(self, rule: MD060, content: str, expected: str) -> None:
+        """A mostly aligned table stays aligned if the fix can align all its pipes."""
+        assert _apply_fix(rule, content, MD060Config()) == expected
+
+    @pytest.mark.parametrize(
+        ("style", "delimiters"),
+        [
+            ("compact", ("------ | ----- |", "| ----- | ------- |")),
+            ("tight", ("-----|-----|", "|------|-------|")),
+        ],
+    )
+    def test_fix_aligned_delimiter_with_mixed_leading_pipes(
+        self, rule: MD060, style: MD060Config.TableStyle, delimiters: tuple[str, str]
+    ) -> None:
+        """The delimiter row makes up for a leading pipe that only it or the header has."""
+        config = MD060Config(style=style, aligned_delimiter=True)
+        content = load_fixture("md060", "mixed_leading_pipes_delimiter.md")
+        result = _apply_fix(rule, content, config)
+        lines = result.split("\n")
+        assert (lines[3], lines[9]) == delimiters
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [(v.line, v.column) for v in violations] == [(10, 1)]
 
     @pytest.mark.parametrize("style", ["any", "compact"])
     def test_fix_dash_and_colon_cells(self, rule: MD060, style: MD060Config.TableStyle) -> None:
