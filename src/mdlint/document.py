@@ -9,6 +9,7 @@ from typing import NamedTuple
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_core import StateCore, block
 from markdown_it.rules_inline import StateInline, autolink, backtick, html_inline, image, link
 from markdown_it.token import Token
 
@@ -75,6 +76,59 @@ class Parser(MarkdownIt):
     def validateLink(self, url: str) -> bool:  # noqa: N802
         """Accept every address."""
         return True
+
+
+_BlockRule = Callable[[StateBlock, int, int, bool], bool]
+
+
+def _measured_from_container(rule: _BlockRule) -> _BlockRule:
+    """Wrap a block rule so that it does not end a paragraph at a line that is indented code.
+
+    To see whether a line is indented code, markdown-it measures from the text of the list item
+    above even if the line starts left of it. CommonMark measures from the innermost container
+    that the line is in.
+    """
+
+    def wrapped(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+        # The content columns of the containers around the current one, outermost first
+        outer_columns = state.env.setdefault("outer_columns", [])
+        if silent:  # the parser asks whether the rule ends the text above the line
+            indent = state.sCount[start_line]
+            if indent < 0:  # an outer quote already found that the line goes on with its text
+                return False
+            if indent < state.blkIndent:
+                column = next((c for c in reversed(outer_columns) if c <= indent), indent)
+                if indent - column >= 4:
+                    return False
+            return rule(state, start_line, end_line, silent)
+        outer_columns.append(state.blkIndent)
+        matched = rule(state, start_line, end_line, silent)
+        outer_columns.pop()
+        return matched
+
+    return wrapped
+
+
+def _block_rule(corrected: MarkdownIt) -> Callable[[StateCore], None]:
+    """Parse blocks again with another parser if markdown-it ended a paragraph at indented code.
+
+    Indented code cannot follow a paragraph without a blank line, so it shows where that happened.
+    Documents rarely have it, and correcting the rules for all of them would slow parsing down.
+    """
+
+    def parse_blocks(state: StateCore) -> None:
+        block(state)
+        text_end = None
+        for token in state.tokens:
+            if token.type == "paragraph_open" and token.map:
+                text_end = token.map[1]
+            elif token.type == "code_block" and token.map and token.map[0] == text_end:
+                state.tokens = []
+                state.env.clear()
+                corrected.block.parse(state.src, corrected, state.env, state.tokens)
+                return
+
+    return parse_blocks
 
 
 def _footnote_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
@@ -478,29 +532,36 @@ class Document:
     @classmethod
     def _get_parser(cls) -> MarkdownIt:
         if cls._parser is None:
-            # store_labels: links and images by reference get their label in meta["label"].
-            # maxNesting: at the preset's 20 levels, the parser drops the rest of a document that
-            # has ten nested lists. 100 is what markdown-it's other preset has.
-            cls._parser = Parser(options_update={"store_labels": True, "maxNesting": 100}).enable(
-                "table"
-            )
-            cls._parser.block.ruler.before("table", "front_matter", _front_matter_rule)
-            cls._parser.block.ruler.before(
-                "table",
-                "footnote",
-                _footnote_rule,
-                {"alt": ["paragraph", "reference", "blockquote"]},
-            )
-            cls._parser.inline.ruler.after("link", "footnote_reference", _footnote_reference_rule)
-            for name, rule in {
-                "autolink": autolink,
-                "backticks": backtick,
-                "html_inline": html_inline,
-                "image": image,
-                "link": _link_rule,
-            }.items():
-                cls._parser.inline.ruler.at(name, _located(rule))
+            corrected = cls._new_parser()
+            for rule in corrected.block.ruler.__rules__:
+                rule.fn = _measured_from_container(rule.fn)
+            cls._parser = cls._new_parser()
+            cls._parser.core.ruler.at("block", _block_rule(corrected))
         return cls._parser
+
+    @staticmethod
+    def _new_parser() -> MarkdownIt:
+        # store_labels: links and images by reference get their label in meta["label"].
+        # maxNesting: at the preset's 20 levels, the parser drops the rest of a document that
+        # has ten nested lists. 100 is what markdown-it's other preset has.
+        parser = Parser(options_update={"store_labels": True, "maxNesting": 100}).enable("table")
+        parser.block.ruler.before("table", "front_matter", _front_matter_rule)
+        parser.block.ruler.before(
+            "table",
+            "footnote",
+            _footnote_rule,
+            {"alt": ["paragraph", "reference", "blockquote"]},
+        )
+        parser.inline.ruler.after("link", "footnote_reference", _footnote_reference_rule)
+        for name, rule in {
+            "autolink": autolink,
+            "backticks": backtick,
+            "html_inline": html_inline,
+            "image": image,
+            "link": _link_rule,
+        }.items():
+            parser.inline.ruler.at(name, _located(rule))
+        return parser
 
     @classmethod
     def render_html(cls, content: str) -> str:
