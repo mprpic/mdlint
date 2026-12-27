@@ -200,6 +200,22 @@ mdlint rule MD001
 mdlint rule line-length
 ```
 
+You do not need the exact ID or name:
+
+- Case and leading zeros do not matter in an ID: `md1`, `MD01` and `MD001` are the same rule.
+- A number alone, such as `1`, finds the `MD` rule with that number. If there is also an `MDL` rule with the number, the
+  last line of the output points to it. If there is only an `MDL` rule, mdlint shows that one.
+- Any other text is searched for in the rule names. If several names contain it, mdlint lists those rules:
+
+```bash
+mdlint rule table
+```
+
+If nothing matches, mdlint exits with code 2 and suggests similar names, if there are any.
+
+Only `mdlint rule` accepts these short forms. Configuration files, command-line options and inline directives need the
+full [ID or name](configuration.md#rule-names).
+
 Include valid/invalid examples:
 
 ```bash

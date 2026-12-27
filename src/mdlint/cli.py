@@ -1,7 +1,9 @@
 # Lazy on Python 3.15+
-__lazy_modules__ = ["rich.markdown", "rich.syntax"]
+__lazy_modules__ = ["difflib", "rich.markdown", "rich.syntax"]
 
 import dataclasses
+import difflib
+import re
 import sys
 from functools import partial
 from pathlib import Path
@@ -27,6 +29,7 @@ from mdlint.linter import Linter, LintResult, discover_files
 from mdlint.output.json import format_json
 from mdlint.output.terminal import print_results
 from mdlint.rules import RULE_REGISTRY, resolve_rule_id
+from mdlint.rules.base import Rule
 
 # Maximum width of rule documentation and help output; narrower terminals use their own width
 RULE_DOC_WIDTH = 120
@@ -314,8 +317,11 @@ def check(
 def rule(rule_id: str | None, show_examples: bool) -> None:
     """Display rule documentation.
 
-    If RULE_ID is provided, shows detailed documentation for that rule.
-    Otherwise, lists all available rules.
+    RULE_ID is the ID (`MD013`, `md13`), number (`13`) or name (`line-length`) of a rule, or
+    a part of its name (`length`). Shows detailed documentation for that rule, or lists the
+    rules if several names contain RULE_ID.
+
+    Without RULE_ID, lists all available rules.
     """
     console = Console()
     console.width = min(console.width, RULE_DOC_WIDTH)
@@ -323,20 +329,53 @@ def rule(rule_id: str | None, show_examples: bool) -> None:
     if rule_id is None:
         # List all rules
         console.print("[bold]Available rules:[/bold]\n")
-        id_width = max(len(rid) for rid in RULE_REGISTRY)
-        for rid, rule_class in sorted(RULE_REGISTRY.items()):
-            console.print(
-                f"  [yellow]{rid:<{id_width}}[/yellow]  {rule_class.name:20}  {rule_class.summary}"
-            )
+        _print_rule_list(console, sorted(RULE_REGISTRY))
         raise SystemExit(0)  # ty doesn't recognize sys.exit(0) as terminating function
 
-    # Accept numeric input (e.g., "1" -> "MD001"), or a rule ID or name in any case
-    resolved_id = resolve_rule_id(f"MD{int(rule_id):03d}" if rule_id.isdigit() else rule_id)
-    if resolved_id is None:
+    query = rule_id.strip().lower()
+    # Only this command accepts IDs without the exact leading zeros. Configs, flags and
+    # directives are kept and shared, so there an ID has one spelling.
+    if match := re.fullmatch(r"(mdl?)?(\d+)", query):
+        number = int(match[2])
+        # A bare number can mean both an MD and an MDL rule
+        prefixes = [match[1]] if match[1] else ["md", "mdl"]
+        candidates = [resolve_rule_id(f"{prefix}{number:03d}") for prefix in prefixes]
+    else:
+        candidates = [resolve_rule_id(query)]
+    matches = [rid for rid in candidates if rid]
+
+    if query and not matches:
+        matches = sorted(rid for rid, cls in RULE_REGISTRY.items() if query in cls.name.lower())
+        if len(matches) > 1:
+            console.print(f"[bold]Rules matching '{query}':[/bold]\n")
+            _print_rule_list(console, matches)
+            return
+
+    if not matches:
         click.echo(f"Error: Unknown rule '{rule_id}'", err=True)
+        names = [rule_class.name for rule_class in RULE_REGISTRY.values()]
+        if suggestions := difflib.get_close_matches(query, names):
+            click.echo(f"Did you mean: {', '.join(suggestions)}?", err=True)
         sys.exit(2)
 
-    rule_class = RULE_REGISTRY[resolved_id]
+    _print_rule(console, RULE_REGISTRY[matches[0]], show_examples)
+    for other_id in matches[1:]:
+        name = RULE_REGISTRY[other_id].name
+        console.print(f"Also: {other_id} {name} (mdlint rule {other_id.lower()})")
+
+
+def _print_rule_list(console: Console, rule_ids: list[str]) -> None:
+    """Print one line for each rule, with columns that line up across all rules."""
+    id_width = max(len(rid) for rid in RULE_REGISTRY)
+    for rid in rule_ids:
+        rule_class = RULE_REGISTRY[rid]
+        console.print(
+            f"  [yellow]{rid:<{id_width}}[/yellow]  {rule_class.name:20}  {rule_class.summary}"
+        )
+
+
+def _print_rule(console: Console, rule_class: type[Rule], show_examples: bool) -> None:
+    """Print the documentation of one rule."""
     console.print(f"[bold yellow]{rule_class.id}[/bold yellow]: {rule_class.name}\n")
     console.print(f"  {rule_class.summary}\n")
 
