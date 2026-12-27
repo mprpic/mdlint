@@ -1,3 +1,4 @@
+import errno
 import os
 import re
 import tempfile
@@ -118,6 +119,17 @@ class TestFindConfigFile:
         pyproject.write_text("[tool.mdlint]\nignore = ['MD001']\n", encoding="utf-8-sig")
 
         assert find_config_file(tmp_path) == pyproject.resolve()
+
+    @pytest.mark.parametrize("name", [".mdlint.toml", "pyproject.toml"])
+    def test_skips_inaccessible_file(self, tmp_path: Path, name: str) -> None:
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text("select = ['MD001']\n")
+        subdir = tmp_path / "project"
+        subdir.mkdir()
+        # A target name that is too long fails like a directory without permission, also for root
+        (subdir / name).symlink_to("x" * 300)
+
+        assert find_config_file(subdir) == config_file.resolve()
 
     def test_prefers_mdlint_toml_over_pyproject(self) -> None:
         """Prefer .mdlint.toml over pyproject.toml in same directory."""
@@ -584,6 +596,27 @@ class TestLoadConfigErrors:
             ConfigError, match=f"^{re.escape(str(config_file))}: Invalid TOML: 'utf-8' codec"
         ):
             load_config(config_path=str(config_file))
+
+    @pytest.mark.parametrize("name", [".mdlint.toml", "pyproject.toml"])
+    @pytest.mark.parametrize("discovered", [True, False])
+    def test_unreadable_config_file(
+        self, tmp_path: Path, monkeypatch, name: str, discovered: bool
+    ) -> None:
+        config_file = tmp_path / name
+        config_file.write_text("[tool.mdlint]\n")
+
+        # Removing the file's permissions would not stop root from reading it
+        def deny(path: Path) -> dict:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+        monkeypatch.setattr("mdlint.config.parse_toml_file", deny)
+        monkeypatch.chdir(tmp_path)
+        source = config_file.resolve() if discovered else config_file
+
+        with pytest.raises(
+            ConfigError, match=f"^{re.escape(str(source))}: Cannot read file: Permission denied$"
+        ):
+            load_config(config_path=None if discovered else str(config_file))
 
     def test_invalid_toml_discovered_file(self, tmp_path: Path, monkeypatch) -> None:
         (tmp_path / ".mdlint.toml").write_text("[rules.MD013\n")
