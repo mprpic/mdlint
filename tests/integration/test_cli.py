@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -830,6 +831,76 @@ class TestCLIRule:
         assert result.exit_code == 0
         assert "MD013: line-length" in result.output
 
+    @pytest.mark.parametrize(
+        ("rule_id", "expected"),
+        [
+            ("md1", "MD001: heading-increment"),
+            ("MD01", "MD001: heading-increment"),
+            ("mdl1", "MDL001: unused-suppression"),
+            ("MDL0001", "MDL001: unused-suppression"),
+            ("2", "MDL002: relative-links"),  # There is no MD002
+            ("INCREMENT", "MD001: heading-increment"),
+        ],
+    )
+    def test_rule_loose_reference(self, rule_id: str, expected: str) -> None:
+        """Show a rule for a loose ID, a number that only an MDL rule has, or part of a name."""
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["rule", rule_id])
+
+        assert result.exit_code == 0
+        assert result.output.startswith(expected)
+        assert "Also:" not in result.output
+
+    @pytest.mark.parametrize("args", [["1"], ["001"], ["1", "--show-examples"]])
+    def test_rule_number_of_two_rules(self, args: list[str]) -> None:
+        """A number shared by an MD and an MDL rule shows the MD rule and points to the other."""
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["rule", *args])
+
+        assert result.exit_code == 0
+        assert result.output.startswith("MD001: heading-increment")
+        assert result.output.endswith("Also: MDL001 unused-suppression (mdlint rule mdl001)\n")
+        assert ("─ Invalid ─" in result.output) == ("--show-examples" in args)
+
+    def test_rule_partial_name_of_several_rules(self) -> None:
+        """List the rules whose names contain the argument."""
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["rule", "table"])
+
+        assert result.exit_code == 0
+        assert result.output.startswith("Rules matching 'table':\n")
+        assert re.findall(r"^  (MDL?\d+)", result.output, re.MULTILINE) == [
+            "MD055",
+            "MD056",
+            "MD058",
+            "MD060",
+        ]
+        assert "table-pipe-style      Table pipe style should be consistent" in result.output
+
+    def test_rule_suggests_close_names(self) -> None:
+        """An unknown name is still an error, with the closest names as a hint."""
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["rule", "line-lenght"])
+
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert "Unknown rule 'line-lenght'" in result.stderr
+        assert "Did you mean: line-length" in result.stderr
+
+    @pytest.mark.parametrize("rule_id", ["", "  "])
+    def test_rule_empty_reference(self, rule_id: str) -> None:
+        """An empty argument, such as an unset shell variable, does not match every rule."""
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["rule", rule_id])
+
+        assert result.exit_code == 2
+        assert f"Unknown rule '{rule_id}'" in result.stderr
+
     def test_rule_with_parameters(self) -> None:
         """Show rule with configurable parameters."""
         runner = CliRunner()
@@ -906,7 +977,9 @@ class TestCLIOutputWidth:
 class TestCLIStartup:
     """Tests for CLI startup imports."""
 
-    @pytest.mark.parametrize("module", ["rich.markdown", "rich.syntax", "concurrent.futures"])
+    @pytest.mark.parametrize(
+        "module", ["rich.markdown", "rich.syntax", "concurrent.futures", "difflib"]
+    )
     def test_check_single_file_skips_unused_imports(self, module: str) -> None:
         """Checking one file does not load modules it has no use for."""
         path = fixture_path("cli", "clean.md")
