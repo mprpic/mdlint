@@ -11,7 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from mdlint.config import Configuration, matches_patterns
+from mdlint.config import Configuration, Exclusions, matches_patterns
 from mdlint.document import MARKDOWN_EXTENSIONS, Document
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
@@ -174,7 +174,7 @@ class LintResult:
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
-    exclude_patterns: list[str] | None = None,
+    exclude_patterns: list[str] | Exclusions | None = None,
 ) -> list[Path]:
     """Discover Markdown files from given paths.
 
@@ -550,7 +550,7 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | Exclusions | None = None,
     ) -> LintResult:
         """Fix and lint multiple files or directories.
 
@@ -571,7 +571,7 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | Exclusions | None = None,
     ) -> LintResult:
         """Compute fixes for multiple files or directories and report them as diffs.
 
@@ -592,7 +592,7 @@ class Linter:
         self,
         paths: list[Path],
         respect_gitignore: bool = True,
-        exclude_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | Exclusions | None = None,
     ) -> LintResult:
         """Lint multiple files or directories.
 

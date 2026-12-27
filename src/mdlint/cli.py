@@ -19,6 +19,7 @@ from rich.syntax import Syntax
 from mdlint import __version__
 from mdlint.config import (
     ConfigError,
+    Exclusions,
     apply_cli_overrides,
     check_limits,
     load_config,
@@ -254,14 +255,12 @@ def check(
                 click.echo(f"Error: no such file or directory: {path}", err=True)
                 sys.exit(2)
 
-        if exclude:
-            exclude_list: list[str] | None = list(exclude)
+        if config.exclude and not exclude:
+            exclude_list: list[str] | Exclusions = Exclusions(
+                config.config_dir or Path.cwd().resolve(), config.exclude, extend_exclude
+            )
         else:
-            exclude_list = config.exclude.copy() or None
-        if extend_exclude:
-            if exclude_list is None:
-                exclude_list = []
-            exclude_list.extend(extend_exclude)
+            exclude_list = [*exclude, *extend_exclude]
 
         if show_files:
             files = discover_files(

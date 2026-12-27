@@ -94,6 +94,15 @@ replace_selection = true
 If several overrides match a file, they apply in order, so later ones win. Input from stdin has no path, so only the
 top-level settings apply to it.
 
+## Excluding files
+
+`exclude` uses the same path and glob patterns as `files` above. Paths start at the directory containing the
+configuration file, even when you run mdlint from a subdirectory. For example, `exclude = ["docs/drafts", "docs/old/*.md"]`
+in the project root still applies when you run `mdlint check .` from `docs`.
+
+Patterns in inline configuration, `--exclude` and `--extend-exclude` start at the current working directory.
+`--exclude` replaces the configured list. `--extend-exclude` adds patterns to it.
+
 ## Precedence
 
 mdlint reads a single configuration file, and settings from different files are never merged:

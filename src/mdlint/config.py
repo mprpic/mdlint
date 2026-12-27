@@ -162,7 +162,25 @@ def resolve_rule_names(names: Iterable[str]) -> list[str]:
     return resolved
 
 
-def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -> bool:
+def _relative_path(path: Path, base: Path) -> Path:
+    """Keep the file's own name for globs, even when it is a symlink."""
+    path = path.parent.resolve() / path.name
+    try:
+        return Path(os.path.relpath(path, base))
+    except ValueError:
+        return path  # On another Windows drive, so there is no relative path
+
+
+@dataclass(frozen=True)
+class Exclusions:
+    """Keep configuration and command-line patterns relative to their own directories."""
+
+    config_dir: Path
+    config_patterns: list[str]
+    cli_patterns: tuple[str, ...]
+
+
+def matches_patterns(path: Path, patterns: Iterable[str] | Exclusions, base: Path = Path()) -> bool:
     """Whether a file matches any pattern of a list such as `exclude` or an override's `files`.
 
     A pattern that names an existing directory matches every file below it, and one that names an
@@ -171,9 +189,17 @@ def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -
 
     Args:
         path: File path. If relative, it starts at `base`.
-        patterns: Paths and glob patterns.
+        patterns: Paths and glob patterns, or exclusions from the config file and CLI.
         base: Directory that patterns naming a file or directory are relative to.
     """
+    if isinstance(patterns, Exclusions):
+        path = base / path
+        if patterns.cli_patterns and matches_patterns(path, patterns.cli_patterns):
+            return True
+        base = patterns.config_dir
+        path = _relative_path(path, base)
+        patterns = patterns.config_patterns
+
     resolved = (base / path).resolve()
     for pattern in patterns:
         named = base / pattern
@@ -182,6 +208,9 @@ def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -
                 return True
         elif named.is_file():
             if resolved == named.resolve():
+                return True
+        elif Path(pattern).is_absolute():
+            if fnmatch.fnmatch(str(base / path), pattern):
                 return True
         elif any(fnmatch.fnmatch(part, pattern) for part in (str(path), *path.parts)):
             return True
@@ -257,12 +286,7 @@ class Configuration:
     def for_file(self, path: Path) -> "Configuration":
         """The configuration for one file, with the overrides that match it applied in order."""
         base = self.config_dir or Path.cwd().resolve()
-        # Only the parent is resolved, so that globs see a symlink under its own name
-        path = path.parent.resolve() / path.name
-        try:
-            path = Path(os.path.relpath(path, base))
-        except ValueError:
-            pass  # On another Windows drive than the config, so there is no relative path
+        path = _relative_path(path, base)
         config = self
         for override in self.overrides:
             if matches_patterns(path, override.files, base):

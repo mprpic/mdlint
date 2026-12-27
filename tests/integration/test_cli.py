@@ -486,6 +486,43 @@ class TestCLICheckWithConfig:
         assert result.exit_code == 0
         assert "MD001" not in result.output
 
+    def test_excludes_from_a_subdirectory(self, tmp_path, monkeypatch) -> None:
+        """Config paths start at the config file, while CLI paths start at the working directory."""
+        (tmp_path / ".mdlint.toml").write_text('exclude = ["docs/drafts", "docs/old/*.md"]\n')
+        docs = tmp_path / "docs"
+        for folder in ("drafts", "old", "local"):
+            (docs / folder).mkdir(parents=True)
+            (docs / folder / "skip.md").write_text("# A\n\n### B\n")
+        (docs / "keep.md").write_text("# Keep\n")
+        monkeypatch.chdir(docs)
+        runner = CliRunner()
+
+        args = ["check", "--extend-exclude", "local/*.md", "."]
+        result = runner.invoke(cli, [*args, "--show-files"])
+        assert result.exit_code == 0
+        assert result.output.splitlines() == ["keep.md"]
+        assert runner.invoke(cli, args).exit_code == 0
+
+        result = runner.invoke(cli, ["check", "--show-files", "--exclude", "local/*.md", "."])
+        assert result.exit_code == 0
+        assert {Path(line) for line in result.output.splitlines()} == {
+            Path("keep.md"),
+            Path("drafts/skip.md"),
+            Path("old/skip.md"),
+        }
+
+    def test_config_exclude_absolute_glob(self, tmp_path) -> None:
+        """Absolute config globs still match files passed by absolute path."""
+        config = tmp_path / ".mdlint.toml"
+        config.write_text(f"exclude = ['{tmp_path / '*.tmp.md'}']\n")
+        (tmp_path / "skip.tmp.md").touch()
+        (tmp_path / "keep.md").touch()
+
+        args = ["check", "--config", str(config), "--show-files", str(tmp_path)]
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 0
+        assert Path(result.output.strip()) == tmp_path / "keep.md"
+
     def test_cli_exclude_overrides_config_exclude(self, tmp_path) -> None:
         """--exclude replaces config exclude list entirely."""
         runner = CliRunner()
