@@ -313,3 +313,11 @@ class TestMD032Fix:
         ]
         lines = content.split("\n")
         assert rule.fix(doc, config) == "\n".join([*lines[:5], "", *lines[5:]])
+
+    def test_fence_below_item(self, rule: MD032, config: MD032Config) -> None:
+        """A fence that is part of an item's text does not end the list."""
+        content = load_fixture("md032", "fence_below_item.md")
+        doc = Document(Path("fence_below_item.md"), content)
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None

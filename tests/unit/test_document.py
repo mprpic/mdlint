@@ -540,3 +540,55 @@ class TestFenceDelimiterLines:
     )
     def test_closed_only_by_parser(self, content: str, expected: set[int]) -> None:
         assert Document(Path("test.md"), content).fence_delimiter_lines == expected
+
+
+class TestTextBelowContainer:
+    @pytest.mark.parametrize(
+        "block",
+        ["```", "~~~", "# a", "***", "---", "- a", "2. a", "> a", "<div>", "[^1]: a", "a"],
+    )
+    @pytest.mark.parametrize(
+        "above",
+        ["   1. text", "-    text", "   1. > text", "   1. a\n      - text", "- a\n     1. text"],
+    )
+    def test_continues_paragraph(self, above: str, block: str) -> None:
+        """Indented code cannot interrupt a paragraph, whatever block it looks like."""
+        indent = "      " if above.startswith("- a") else "    "
+        doc = Document(Path("test.md"), f"{above}\n{indent}{block}\n")
+        last_text = [token for token in doc.tokens if token.type == "inline"][-1]
+        lines = [line.strip() for line in last_text.content.split("\n")]
+        assert lines == ["text", block]
+
+    @pytest.mark.parametrize("above", ["> > text", "> - > text"])
+    @pytest.mark.parametrize("block", ["```", "# a", "---", "- a", "<div>"])
+    def test_continues_paragraph_in_nested_quote(self, above: str, block: str) -> None:
+        doc = Document(Path("test.md"), f"{above}\n    {block}\n")
+        texts = [token.content for token in doc.tokens if token.type == "inline"]
+        assert [[line.strip() for line in text.split("\n")] for text in texts] == [["text", block]]
+
+    @pytest.mark.parametrize(
+        ("content", "block", "lines"),
+        [
+            ("   1. text\n   ```\n   a\n", "fence", [1, 3]),
+            ("   1. text\n      ```\n      a\n", "fence", [1, 3]),
+            # The line is in the outer item, and not indented enough there to be code
+            ("- a\n     1. text\n    # b\n", "heading_open", [2, 3]),
+            ("   1. text\n\n    ```\n", "code_block", [2, 3]),
+            ("   1. # a\n    ```\n", "code_block", [1, 2]),
+            ("   1.     a\n    b\n", "code_block", [1, 2]),
+        ],
+    )
+    def test_other_blocks(self, content: str, block: str, lines: list[int]) -> None:
+        """Less indented lines still interrupt, and code can follow anything but a paragraph."""
+        tokens = Document(Path("test.md"), content).tokens
+        assert [token.map for token in tokens if token.type == block][-1] == lines
+
+    def test_parsed_again_only_if_needed(self) -> None:
+        """The slower rules are not used for code that follows a blank line."""
+        doc = Document(Path("test.md"), "1. text\n   ```\n   a\n   ```\n\n       code\n")
+        assert "outer_columns" not in doc._parse_env
+
+    def test_definitions_recorded_once(self) -> None:
+        """Nothing is left of the first pass when a document is parsed again."""
+        doc = Document(Path("test.md"), "[r]: u\n\n   1. [r]\n    ```\n")
+        assert len(doc.reference_definition_entries) == 1

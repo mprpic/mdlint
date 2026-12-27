@@ -368,3 +368,12 @@ class TestMD046Fix:
 
         assert [v.line for v in rule.check(doc, MD046Config(style="indented"))] == [14, 20]
         assert rule.fix(doc, MD046Config(style="indented")) is None
+
+    def test_fence_below_item(self, rule: MD046, config: MD046Config) -> None:
+        """A fence that is part of an item's text is not a code block."""
+        content = load_fixture("md046", "fence_below_item.md")
+        doc = Document(Path("fence_below_item.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [26]
+        result = assert_safe_fix(rule, content, config)
+        assert result == content.replace('\n\n    key: "value"', '\n\n```\nkey: "value"\n```')
