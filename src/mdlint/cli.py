@@ -3,6 +3,7 @@ __lazy_modules__ = ["difflib", "rich.markdown", "rich.syntax"]
 
 import dataclasses
 import difflib
+import os
 import re
 import sys
 from functools import partial
@@ -251,7 +252,8 @@ def check(
         path_list = [Path(p) for p in paths]
         for path in path_list:
             if not path.exists():
-                click.echo(f"Error: no such file or directory: {path}", err=True)
+                name = click.format_filename(path)
+                click.echo(f"Error: no such file or directory: {name}", err=True)
                 sys.exit(2)
 
         if exclude:
@@ -267,8 +269,9 @@ def check(
             files = discover_files(
                 path_list, respect_gitignore=not no_ignore, exclude_patterns=exclude_list
             )
+            # A caller piping this list to xargs needs the original file name.
             for file in files:
-                click.echo(file)
+                click.echo(os.fsencode(file))
             sys.exit(0)
 
         if verbose:
@@ -290,11 +293,11 @@ def check(
         if verbose:
             click.secho(f"Found {result.files_checked} file(s)", dim=True, err=True)
 
-    # Diffs are written as bytes, before the report, so that their line endings (CRLF
-    # included, which Rich would strip) reach `patch` unchanged.
+    # Write bytes before the report so that `patch` gets the original file names
+    # and line endings (including CRLF, which Rich would strip).
     for file_result in result.files:
         if file_result.diff:
-            click.echo(file_result.diff.encode("utf-8"), nl=False)
+            click.echo(file_result.diff.encode("utf-8", "surrogateescape"), nl=False)
 
     # Output results
     if output_format == "json":

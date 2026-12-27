@@ -1,6 +1,7 @@
 from rich.console import Console
 from rich.markup import escape
 from rich.text import Text
+from rich_click import format_filename
 
 from mdlint.linter import LintResult
 
@@ -73,10 +74,11 @@ def print_results(
 
     for file_result in result.files:
         # Rich would read brackets in a path as markup and names such as ":x:" as emoji
-        path = escape(str(file_result.path))
+        path = escape(format_filename(file_result.path))
 
         if file_result.error:
-            console.print(f"[red]{path}[/red]: Error: {escape(file_result.error)}", emoji=False)
+            error = escape(format_filename(file_result.error))
+            console.print(f"[red]{path}[/red]: Error: {error}", emoji=False)
             continue
 
         if not file_result.violations:
@@ -91,7 +93,8 @@ def print_results(
             text = Text()
             text.append(f"{line_col:>{max_lc_width}}  ", style="dim")
             text.append(f"{violation.rule_id:<{max_id_width}}  ", style="yellow")
-            text.append(violation.message)
+            # A duplicate front matter value can name another file in the message.
+            text.append(format_filename(violation.message))
             console.print(text)
 
             if show_context and file_result.content is not None:
