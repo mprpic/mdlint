@@ -112,6 +112,13 @@ class TestFindConfigFile:
 
         assert find_config_file(subdir) == config_file.resolve()
 
+    def test_finds_pyproject_with_byte_order_mark(self, tmp_path: Path) -> None:
+        """A byte order mark does not make the search skip a pyproject.toml."""
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text("[tool.mdlint]\nignore = ['MD001']\n", encoding="utf-8-sig")
+
+        assert find_config_file(tmp_path) == pyproject.resolve()
+
     def test_prefers_mdlint_toml_over_pyproject(self) -> None:
         """Prefer .mdlint.toml over pyproject.toml in same directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -146,6 +153,21 @@ class TestParseTomlFile:
 
         assert "select" in result
         assert result["select"] == ["MD001", "MD003", "MD004"]
+
+    def test_parse_file_with_byte_order_mark(self, tmp_path: Path) -> None:
+        """A byte order mark is not read as part of the first statement."""
+        path = tmp_path / ".mdlint.toml"
+        path.write_bytes(b"\xef\xbb\xbfignore = ['MD041']\r\n")
+
+        assert parse_toml_file(path) == {"ignore": ["MD041"]}
+
+    def test_decode_error_position_counts_byte_order_mark(self, tmp_path: Path) -> None:
+        """The position in the error is the offset in the file."""
+        path = tmp_path / ".mdlint.toml"
+        path.write_bytes(b"\xef\xbb\xbf# caf\xe9\n")
+
+        with pytest.raises(UnicodeDecodeError, match="position 8"):
+            parse_toml_file(path)
 
 
 class TestParseInlineConfig:

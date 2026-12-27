@@ -285,6 +285,11 @@ class Configuration:
         return dataclasses.replace(self, rules=rules, select=select, ignore=ignore)
 
 
+def _read_toml(path: Path) -> dict:
+    """Read a TOML file, without the byte order mark that some Windows editors put at its start."""
+    return tomllib.loads(path.read_bytes().decode("utf-8").removeprefix("\ufeff"))
+
+
 def find_config_file(start_dir: Path | None = None) -> Path | None:
     """Search upward for configuration file.
 
@@ -307,8 +312,7 @@ def find_config_file(start_dir: Path | None = None) -> Path | None:
         pyproject = current / "pyproject.toml"
         if pyproject.is_file():
             try:
-                with pyproject.open("rb") as f:
-                    data = tomllib.load(f)
+                data = _read_toml(pyproject)
                 if "tool" in data and "mdlint" in data["tool"]:
                     return pyproject
             except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
@@ -328,8 +332,7 @@ def parse_toml_file(path: Path) -> dict:
     Returns:
         Configuration dictionary.
     """
-    with path.open("rb") as f:
-        data = tomllib.load(f)
+    data = _read_toml(path)
 
     # Handle pyproject.toml format
     if path.name == "pyproject.toml":
