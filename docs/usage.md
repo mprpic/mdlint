@@ -87,6 +87,16 @@ $ mdlint check --format json docs/
 }
 ```
 
+To publish lint results in your CI system's test report, save the JUnit XML output:
+
+```bash
+mdlint check --format junit docs/ > mdlint.xml
+```
+
+The `mdlint` suite has one test case per file, named by its path relative to the current directory. Clean files pass.
+A file with violations has one failure. The message shows the first violation with its path, line, column and rule ID.
+The details list every violation in that file. Files that could not be read appear as errors.
+
 Show the in-file context of the found error:
 
 ```bash
@@ -180,7 +190,7 @@ violations that would remain, as `--fix` does. Their line numbers refer to the f
 you apply the diff. Each diff keeps the line endings of its file. The `---` and `+++`
 headers name the file by its path, so you can apply the output with `patch -p0` or `git apply -p0`.
 
-You cannot use `--diff` together with `--fix` or with `--format json`.
+You cannot use `--diff` together with `--fix`, `--format json` or `--format junit`.
 
 The exit code is `1` if any file would change or any violations would remain. It is `0` if there is nothing to change
 or report. A CI job can run `mdlint check --diff` to fail when files are not fixed.

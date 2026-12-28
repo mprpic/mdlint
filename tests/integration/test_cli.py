@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from click.testing import CliRunner
@@ -103,6 +104,52 @@ class TestCLICheck:
         assert result.exit_code == 0
         output = json.loads(result.output)
         assert output["summary"]["total_violations"] == 0
+
+    def test_junit_reports_one_case_per_file(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        Path("clean.md").write_text("# Title\n")
+        Path("a & b.md").write_text("# One\n\n### Three\n\n##### Five\n")
+        Path("broken.md").write_bytes(b"\xff")
+
+        args = ["check", "--format", "junit", "--select", "MD001", str(tmp_path)]
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        root = ElementTree.fromstring(result.stdout_bytes)
+        assert root.tag == "testsuites"
+        suite = root.find("testsuite")
+        assert suite is not None
+        assert suite.attrib == {"name": "mdlint", "tests": "3", "failures": "1", "errors": "1"}
+        cases = {case.attrib["name"]: case for case in suite.findall("testcase")}
+        assert set(cases) == {"clean.md", "a & b.md", "broken.md"}
+        assert len(cases["clean.md"]) == 0
+        error = cases["broken.md"].find("error")
+        assert error is not None
+        assert "utf-8" in error.attrib["message"]
+        (failure,) = cases["a & b.md"].findall("failure")
+        assert failure.attrib["message"].startswith("a & b.md:3:1 MD001 Heading")
+        assert failure.text is not None
+        assert failure.text.splitlines() == [
+            failure.attrib["message"],
+            "a & b.md:5:1 MD001 Heading level increased from h3 to h5, expected h4",
+        ]
+
+    def test_junit_only_read_errors(self, tmp_path: Path) -> None:
+        path = tmp_path / "invalid.md"
+        path.write_bytes(b"\xff")
+        result = CliRunner().invoke(cli, ["check", "--format", "junit", str(path)])
+
+        assert result.exit_code == 2
+        assert ElementTree.fromstring(result.stdout_bytes).find(".//error") is not None
+
+    def test_junit_clean_stdin(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "-f", "junit", "-"], input="# Title\n")
+
+        assert result.exit_code == 0
+        case = ElementTree.fromstring(result.stdout_bytes).find("testsuite/testcase")
+        assert case is not None
+        assert case.attrib["name"] == "<stdin>"
+        assert len(case) == 0
 
     def test_check_multiple_files(self) -> None:
         """Check multiple files."""

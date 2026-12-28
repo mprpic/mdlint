@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from rich.console import Console
 
 from mdlint.linter import FileResult, LintResult
 from mdlint.output.json import format_json
+from mdlint.output.junit import format_junit
 from mdlint.output.terminal import print_results
 from mdlint.violation import Violation
 
@@ -68,6 +70,22 @@ class TestJSONFormatter:
         parsed = json.loads(format_json(LintResult(files=[file_result])))
 
         assert parsed["files"][0]["refused_fixes"] == ["MD055"]
+
+
+class TestJUnitFormatter:
+    def test_empty_suite(self) -> None:
+        suite = ElementTree.fromstring(format_junit(LintResult())).find("testsuite")
+        assert suite is not None
+        assert suite.attrib == {"name": "mdlint", "tests": "0", "failures": "0", "errors": "0"}
+        assert len(suite) == 0
+
+    def test_characters_forbidden_in_xml(self) -> None:
+        file = FileResult(path=Path("a-\udce9.md"), error="invalid <name> & \x01")
+        root = ElementTree.fromstring(format_junit(LintResult(files=[file])))
+        case = root.find("testsuite/testcase")
+        assert case is not None
+        assert case.attrib["name"] == "a-\ufffd.md"
+        assert case.findtext("error") == "invalid <name> & \ufffd"
 
 
 def _capture_terminal_output(result: LintResult, show_context: bool = False) -> str:
