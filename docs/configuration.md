@@ -62,6 +62,10 @@ The `--exclude` option replaces this list, and `--extend-exclude` adds to it. Bo
 relative to the current directory. Their glob patterns are matched against paths as they are given on the command line:
 `--exclude "docs/*.md"` has an effect on `mdlint check .`, but not on `mdlint check /path/to/project`.
 
+Use `--no-exclude` to skip the configured list for one run. Patterns from `--exclude` and `--extend-exclude` still apply.
+For example, `mdlint check --no-exclude --extend-exclude vendor/` keeps `vendor/` out of the scan. To also disable
+`.gitignore` and `.ignore` matching, add `--no-ignore`.
+
 ## Settings for some files only
 
 Each `[[overrides]]` table changes the settings of the files that match its `files` list:

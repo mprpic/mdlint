@@ -193,6 +193,9 @@ mdlint check --extend-select MD004 --extend-ignore MD005
 # Disable .gitignore and .ignore patterns
 mdlint check --no-ignore
 
+# Check a file excluded by the configuration
+mdlint check --no-exclude tests/fixtures/mdl002/invalid.md
+
 # Verbose output (show files being processed)
 mdlint check --verbose
 ```

@@ -120,6 +120,9 @@ docs/usage.md (2)
 # Disable .gitignore and .ignore patterns
 mdlint check --no-ignore
 
+# Check a file excluded by the configuration
+mdlint check --no-exclude docs/drafts/intro.md
+
 # Show files being processed
 mdlint check --verbose
 
