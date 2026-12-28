@@ -336,6 +336,44 @@ class TestCLICheck:
         assert "skip.tmp.md" not in result.output
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires non-UTF-8 bytes in file names")
+class TestNonUtf8Filenames:
+    @pytest.fixture(autouse=True)
+    def _files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        for name in ("a-\udce9.md", "z.md"):
+            Path(name).write_text("---\nnumber: 1\n---\n\n# Title")
+
+    def test_report_replaces_invalid_bytes_in_paths_and_messages(self) -> None:
+        args = ["check", "-c", "MDL005.unique=['number']", "--select", "MDL005", "."]
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        report = result.output_bytes.decode("utf-8")
+        assert "a-\ufffd.md (1)" in report
+        assert "z.md (1)" in report
+        assert "also used by a-\ufffd.md" in report
+
+    def test_show_files_preserves_bytes(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "--show-files", "."])
+
+        assert result.exit_code == 0
+        assert result.output_bytes == b"a-\xe9.md\nz.md\n"
+
+    def test_diff_preserves_bytes_in_headers(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "--diff", "--select", "MD047", "."])
+
+        assert result.exit_code == 1
+        assert result.output_bytes.startswith(b"--- a-\xe9.md\n+++ a-\xe9.md\n")
+        assert b"--- z.md\n+++ z.md\n" in result.output_bytes
+
+    def test_json_preserves_path(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "--format", "json", "--select", "MD047", "."])
+
+        assert result.exit_code == 1
+        assert json.loads(result.output)["files"][0]["path"] == "a-\udce9.md"
+
+
 class TestCLICheckWithConfig:
     """Integration tests for CLI options interacting with config files."""
 
