@@ -1,8 +1,9 @@
 import bisect
 import re
+import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -19,21 +20,46 @@ _TYPE_DESCRIPTIONS = {
     "int": "an integer",
     "float": "a number",
     "bool": "true or false",
-    "date": "a valid date written as YYYY-MM-DD",
+    "date": "a valid date written as YYYY-MM-DD, with or without a time",
     "list": "a list",
     "map": "a map",
 }
 
 _INT = re.compile(r"[-+]?[0-9]+")
 _FLOAT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
-_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    # Python versions disagree on whether 24:00 is a time
+    r"(?:[Tt ](?:[01][0-9]|2[0-3]):[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
+    r"(?: ?(?:[Zz]|[-+][0-9]{2}:?[0-9]{2}))?)?"
+)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 # Most files that the message about a duplicate value names
 _MAX_NAMED_FILES = 3
 
-# Types of the values that TOML does not keep as text -> the matching `type` of a key
-_TOML_TYPES = {bool: "bool", int: "int", float: "float", date: "date"}
+# Types of the values that TOML does not keep as text -> the matching `type` of a key. A time
+# without a date has none, so `time` only serves to compare it with allowed values.
+_TOML_TYPES = {
+    bool: "bool",
+    int: "int",
+    float: "float",
+    date: "date",
+    datetime: "date",
+    time: "time",
+}
+
+# Starts the tag of a node made from a TOML value. The rest of the tag is the value's type.
+_TOML_TAG = "toml:"
+_TOML_ERROR_POSITION = re.compile(r" \(at (?:line (\d+), column (\d+)|end of document)\)$")
+
+
+class _InvalidFrontMatterError(Exception):
+    """Front matter that has no keys to check, with the index in it where the problem is."""
+
+    def __init__(self, index: int, message: str) -> None:
+        super().__init__(message)
+        self.index = index
 
 
 class _Loader(yaml.SafeLoader):
@@ -148,8 +174,9 @@ class MDL005(Rule[MDL005Config]):
     config_class = MDL005Config
 
     description = (
-        "This rule checks the keys and values of YAML front matter against a schema. It reports "
-        "nothing until it is configured. Schemas usually differ between directories, so set them "
+        "This rule checks the keys and values of YAML front matter (between `---` lines) and TOML "
+        "front matter (between `+++` lines) against a schema. It reports nothing until it is "
+        "configured. Schemas usually differ between directories, so set them "
         "in an [override](../configuration.md#settings-for-some-files-only). For example, for a "
         "directory of decision records:\n\n"
         "```toml\n"
@@ -173,7 +200,8 @@ class MDL005(Rule[MDL005Config]):
         "    - `int`: a whole number, such as `42`\n"
         "    - `float`: a number, such as `42` or `1.5`\n"
         "    - `bool`: `true` or `false`, but not `yes` or `no`\n"
-        "    - `date`: a date that exists, written as `2026-01-31`, without a time\n"
+        "    - `date`: a date that exists, written as `2026-01-31`, with or without a time, such "
+        "as `2026-01-31T10:00:00Z`. To forbid a time, add `pattern = '[0-9-]{10}'`.\n"
         "    - `list`: a list\n"
         "    - `map`: a nested table of keys and values\n"
         "- `values` lists the allowed values. In a list, every item must be one of them.\n"
@@ -181,12 +209,18 @@ class MDL005(Rule[MDL005Config]):
         "no `^` and `$`. In a list, every item must match. Write it in single quotes, so that "
         "TOML keeps its backslashes.\n"
         "- `non_empty = true` reports an empty string, list or map, and a key without a value.\n\n"
-        "Values are read as they are written, quoted or not, and are only interpreted as the "
-        "`type` says: `no` is not turned into `false`, and `0012` is the number 12 for an `int` "
-        "but stays `0012` for a `string`. In `values`, numbers without quotes are compared as "
-        'numbers, so write versions as strings: `"3.10"`, because `3.10` equals `3.1`.\n\n'
+        "Values in YAML are read as they are written, quoted or not, and are only interpreted as "
+        "the `type` says: `no` is not turned into `false`, and `0012` is the number 12 for an "
+        "`int` but stays `0012` for a `string`. In `values`, numbers without quotes are compared "
+        'as numbers, so write versions as strings: `"3.10"`, because `3.10` equals `3.1`.\n\n'
         "A key without a value counts as an empty string, list or map, which is neither a number "
         "nor a date.\n\n"
+        "Values in TOML have a type of their own, which has to be the `type` of the key: "
+        '`draft = "false"` is a string and not a `bool`, and `version = 3` is not a `string`. Only '
+        "a `float` can also be a whole number. In the same way, a string in the front matter never "
+        "equals a number, boolean or date in `values`. A `pattern` sees floats as they are "
+        "written, but numbers without underscores, whole numbers in decimal and dates in the form "
+        "`2026-01-31T10:00:00+00:00`.\n\n"
         "`unique` lists keys whose value no two files may share, such as the number of a decision "
         "record. If only a combination of values has to be unique, list its keys together. For "
         "example, this allows the same title in two spaces:\n\n"
@@ -206,8 +240,7 @@ class MDL005(Rule[MDL005Config]):
         "configuration: if two overrides each set it, files of one are not compared with files of "
         "the other. Input from stdin is not compared.\n\n"
         "Problems are reported at the line of the key, and a missing key or missing front matter "
-        "at line 1. Front matter that is not valid YAML is reported too. TOML front matter "
-        "(between `+++` lines) is not checked.\n\n"
+        "at line 1. Front matter that is not valid YAML or TOML is reported too.\n\n"
         "If a second override matches the same file, its `keys` and `rejected_keys` replace the "
         "earlier tables instead of adding to them. Front matter cannot hold a suppression "
         "comment, so to exempt a file, ignore the rule for it in an override."
@@ -249,12 +282,10 @@ date: 2026-02-31
                 return []
             keys = ", ".join(config.required)
             return [self._violation(document, 1, 1, f"Missing front matter with keys: {keys}")]
-        if document.lines[0].startswith("+++"):
-            return []
 
         return [
             self._violation(document, *position, message)
-            for position, message in self._problems(document.front_matter, config)
+            for position, message in self._problems(document, config)
         ]
 
     def _violation(self, document: Document, line: int, column: int, message: str) -> Violation:
@@ -268,33 +299,18 @@ date: 2026-02-31
         )
 
     @staticmethod
-    def _problems(front_matter: str, config: MDL005Config) -> Iterator[tuple[tuple[int, int], str]]:
+    def _problems(
+        document: Document, config: MDL005Config
+    ) -> Iterator[tuple[tuple[int, int], str]]:
         """Yield the line and column in the document, and the message, of each problem."""
 
-        position = _position_finder(front_matter)
+        position = _position_finder(document.front_matter or "")
         try:
-            # Only composed, not loaded, because YAML 1.1 typing would change the values
-            root = yaml.compose(front_matter, Loader=_Loader)
-        except yaml.MarkedYAMLError as e:
-            index = e.problem_mark.index if e.problem_mark else 0
-            problem = (e.problem or "").removeprefix("but ")
-            yield position(index), f"Invalid YAML in front matter: {problem}"
-            return
-        except ReaderError as e:
-            yield position(e.position), f"Invalid YAML in front matter: {e.reason}"
-            return
-        except (ValueError, OverflowError) as e:  # An escape sequence beyond the Unicode range
-            yield position(0), f"Invalid YAML in front matter: {e}"
-            return
-        except RecursionError:
-            yield position(0), "Invalid YAML in front matter: nested too deeply"
+            entries = _entries(document)
+        except _InvalidFrontMatterError as e:
+            yield position(e.index), str(e)
             return
 
-        if root is not None and not isinstance(root, yaml.MappingNode):
-            yield position(root.start_mark.index), "Front matter must be a map of keys to values"
-            return
-
-        entries = _entries(root)
         present = {name for name, _, _ in entries}
         for name in config.required:
             if name not in present:
@@ -319,17 +335,15 @@ def unique_values(document: Document, config: MDL005Config) -> list[UniqueValue]
 
     A rule sees one document at a time, so the linter collects these and compares them.
     """
-    if not config.unique or document.front_matter is None or document.lines[0].startswith("+++"):
+    if not config.unique or document.front_matter is None:
         return []
     try:
-        root = yaml.compose(document.front_matter, Loader=_Loader)
-    except (yaml.YAMLError, ValueError, OverflowError, RecursionError):
+        entries = _entries(document)
+    except _InvalidFrontMatterError:
         return []  # check() reports it
-    if not isinstance(root, yaml.MappingNode):
-        return []
 
     position = _position_finder(document.front_matter)
-    nodes = {name: (index, value) for name, index, value in _entries(root)}
+    nodes = {name: (index, value) for name, index, value in entries}
     result = []
     for entry in config.unique:
         keys = (entry,) if isinstance(entry, str) else tuple(entry)
@@ -352,6 +366,8 @@ def unique_values(document: Document, config: MDL005Config) -> list[UniqueValue]
 
 def _comparable(node: yaml.Node, value_type: str | None) -> Any:
     """A value in a form that is equal for equal values, or None if it is not to be compared."""
+    if value_type and _has_other_type(node, value_type):
+        return None
     if isinstance(node, yaml.SequenceNode) and value_type in (None, "list"):
         items = tuple((_text(item) or "").strip() for item in node.value)
         # Nested lists and maps have no text
@@ -370,14 +386,120 @@ def _shown(node: yaml.Node) -> str:
     return _printable(node.value)
 
 
-def _entries(root: yaml.MappingNode | None) -> list[tuple[str, int, yaml.Node]]:
-    """The name, index in the front matter and value of each key."""
+def _entries(document: Document) -> list[tuple[str, int, yaml.Node]]:
+    """The name, index in the front matter and value of each key.
+
+    Values in TOML become YAML nodes too, so that every check works for both formats.
+    """
+    is_toml = document.lines[0].startswith("+++")
+    return (_toml_entries if is_toml else _yaml_entries)(document.front_matter or "")
+
+
+def _yaml_entries(front_matter: str) -> list[tuple[str, int, yaml.Node]]:
+    invalid = "Invalid YAML in front matter:"
+    try:
+        # Only composed, not loaded, because YAML 1.1 typing would change the values
+        root = yaml.compose(front_matter, Loader=_Loader)
+    except yaml.MarkedYAMLError as e:
+        index = e.problem_mark.index if e.problem_mark else 0
+        problem = (e.problem or "").removeprefix("but ")
+        raise _InvalidFrontMatterError(index, f"{invalid} {problem}") from e
+    except ReaderError as e:
+        raise _InvalidFrontMatterError(e.position, f"{invalid} {e.reason}") from e
+    except (ValueError, OverflowError) as e:  # An escape sequence beyond the Unicode range
+        raise _InvalidFrontMatterError(0, f"{invalid} {e}") from e
+    except RecursionError as e:
+        raise _InvalidFrontMatterError(0, f"{invalid} nested too deeply") from e
+
+    if root is not None and not isinstance(root, yaml.MappingNode):
+        message = "Front matter must be a map of keys to values"
+        raise _InvalidFrontMatterError(root.start_mark.index, message)
     # A key can itself be a list or map in YAML, which no schema can name
     return [
         (key.value, key.start_mark.index, value)
         for key, value in (root.value if root else [])
         if isinstance(key, yaml.ScalarNode)
     ]
+
+
+def _toml_entries(front_matter: str) -> list[tuple[str, int, yaml.Node]]:
+    invalid = "Invalid TOML in front matter:"
+    try:
+        # With a final line break, an error in the last line is not only "at end of document"
+        data = tomllib.loads(front_matter + "\n", parse_float=_toml_float)
+        nodes = {name: _toml_node(value) for name, value in data.items()}
+        indexes = _toml_key_indexes(front_matter)
+    except tomllib.TOMLDecodeError as e:
+        # The error has attributes for the position only since Python 3.14
+        message = str(e)
+        index = len(front_matter)
+        if match := _TOML_ERROR_POSITION.search(message):
+            message = message[: match.start()]
+            if match[1]:
+                lines_before = front_matter.split("\n")[: int(match[1]) - 1]
+                index = sum(len(line) + 1 for line in lines_before) + int(match[2]) - 1
+        raise _InvalidFrontMatterError(index, f"{invalid} {message}") from e
+    except ValueError as e:  # Python limits the digits of an integer
+        raise _InvalidFrontMatterError(0, f"{invalid} a number has too many digits") from e
+    except RecursionError as e:
+        raise _InvalidFrontMatterError(0, f"{invalid} nested too deeply") from e
+
+    return [(name, indexes[name], node) for name, node in nodes.items()]
+
+
+def _toml_key_indexes(front_matter: str) -> dict[str, int]:
+    """The index of the statement in valid TOML that first names each top-level key.
+
+    tomllib does not tell where a key is. But it accepts each statement on its own, and rejects
+    one that is cut off inside a value on several lines, so it can tell where statements end.
+    """
+    indexes: dict[str, int] = {}
+    start = 0
+    statement = ""
+    in_table = False
+    for line in front_matter.split("\n"):
+        statement += line + "\n"
+        try:
+            keys = tomllib.loads(statement)
+        except tomllib.TOMLDecodeError:
+            continue
+        text = statement.lstrip(" \t")
+        is_header = text.startswith("[")
+        in_table = in_table or is_header
+        if is_header or not in_table:
+            for key in keys:
+                indexes.setdefault(key, start + len(statement) - len(text))
+        start += len(statement)
+        statement = ""
+    return indexes
+
+
+def _toml_float(text: str) -> yaml.Node:
+    """A float as it is written, because `3.10` would become 3.1."""
+    return yaml.ScalarNode(f"{_TOML_TAG}float", text.replace("_", ""))
+
+
+def _toml_node(value: Any) -> yaml.Node:
+    """A value that tomllib returns as a YAML node, with its type in the tag."""
+    if isinstance(value, yaml.Node):  # From _toml_float()
+        return value
+    if isinstance(value, dict):
+        return yaml.MappingNode(f"{_TOML_TAG}map", list(value.items()))
+    if isinstance(value, list):
+        return yaml.SequenceNode(f"{_TOML_TAG}list", [_toml_node(item) for item in value])
+    if isinstance(value, str):
+        # The style tells an empty string from a YAML key without a value
+        return yaml.ScalarNode(f"{_TOML_TAG}string", value, style='"')
+    text = value.isoformat() if isinstance(value, (date, time)) else _toml_text(value)
+    return yaml.ScalarNode(f"{_TOML_TAG}{_TOML_TYPES[type(value)]}", text)
+
+
+def _has_other_type(node: yaml.Node, value_type: str) -> bool:
+    """Whether a value has a type of its own, as all do in TOML, that is not the given one."""
+    if not node.tag.startswith(_TOML_TAG):
+        return False
+    own_type = node.tag.removeprefix(_TOML_TAG)
+    return own_type != value_type and (own_type, value_type) != ("int", "float")
 
 
 def _position_finder(front_matter: str) -> Callable[[int], tuple[int, int]]:
@@ -400,7 +522,9 @@ def _value_problems(node: yaml.Node, schema: KeySchema) -> Iterator[str]:
         return
 
     no_value = isinstance(node, yaml.ScalarNode) and not node.value and node.style is None
-    if schema.type in ("list", "map"):
+    if schema.type and node.tag.startswith(_TOML_TAG):
+        type_matches = not _has_other_type(node, schema.type)
+    elif schema.type in ("list", "map"):
         node_class = yaml.SequenceNode if schema.type == "list" else yaml.MappingNode
         type_matches = no_value or isinstance(node, node_class)
     else:
@@ -419,7 +543,7 @@ def _value_problems(node: yaml.Node, schema: KeySchema) -> Iterator[str]:
     value_type = "string" if schema.type in (None, "list", "map") else schema.type
     for item in items:
         text = _text(item)
-        if schema.values and not any(_equals(text, value, value_type) for value in schema.values):
+        if schema.values and not any(_equals(item, value, value_type) for value in schema.values):
             allowed = ", ".join(_toml_text(value) for value in schema.values)
             yield f"{_quote(item)} must be one of {allowed}"
         if schema.pattern and (text is None or not re.fullmatch(schema.pattern, text)):
@@ -445,9 +569,15 @@ def _printable(text: str) -> str:
 
 
 def _quote(node: yaml.Node) -> str:
-    """A single value as shown after its key in a message; empty if there is none to show."""
+    """A single value as shown after its key in a message; empty if there is none to show.
+
+    Strings in TOML keep their quotes, which can be all that is wrong with them: `"false"`.
+    """
     text = _text(node)
-    return f" `{_printable(text)}`" if text else ""
+    if not text:
+        return ""
+    quote = '"' if node.tag == f"{_TOML_TAG}string" else ""
+    return f" `{quote}{_printable(text)}{quote}`"
 
 
 def _toml_text(value: Any) -> str:
@@ -455,7 +585,7 @@ def _toml_text(value: Any) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def _equals(text: str | None, allowed: Any, value_type: str) -> bool:
+def _equals(node: yaml.Node, allowed: Any, value_type: str) -> bool:
     """Whether a value is an allowed one.
 
     An allowed number, boolean or date is compared as such whatever the key's type, because TOML
@@ -463,14 +593,16 @@ def _equals(text: str | None, allowed: Any, value_type: str) -> bool:
     """
     if not isinstance(allowed, str):
         value_type = _TOML_TYPES.get(type(allowed), "string")
+        if _has_other_type(node, value_type):
+            return False
         allowed = _toml_text(allowed)
-    value = _convert(text, value_type)
+    value = _convert(_text(node), value_type)
     return value is not None and value == _convert(allowed, value_type)
 
 
 def _convert(text: str | None, value_type: str) -> Any:
     """Convert a single value to a type, or None if it is not one."""
-    if text is None or value_type == "string":
+    if text is None or value_type in ("string", "time"):
         return text
     if value_type == "int":
         # Unlike int(), Decimal has no limit on the number of digits
@@ -479,7 +611,12 @@ def _convert(text: str | None, value_type: str) -> Any:
         return float(text) if _FLOAT.fullmatch(text) else None
     if value_type == "bool":
         return {"true": True, "false": False}.get(text.lower())
+    if not _DATE.fullmatch(text):
+        return None
+    day, time_of_day = text[:10], text[11:]
     try:
-        return date.fromisoformat(text) if _DATE.fullmatch(text) else None
+        if not time_of_day:
+            return date.fromisoformat(day)
+        return datetime.fromisoformat(f"{day}T{time_of_day.replace(' ', '').upper()}")
     except ValueError:
         return None

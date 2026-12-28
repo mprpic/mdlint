@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +10,8 @@ from mdlint.linter import Linter
 from mdlint.rules.mdl005 import MDL005, KeySchema, MDL005Config, unique_values
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
+
+DATE = "a valid date written as YYYY-MM-DD, with or without a time"
 
 
 def check(content: str, config: MDL005Config) -> list[Violation]:
@@ -47,7 +49,7 @@ class TestMDL005:
         assert [(v.line, v.column, v.message) for v in violations] == [
             (2, 1, "title must not be empty"),
             (3, 1, "status `draft` must be one of proposed, accepted"),
-            (4, 1, "date `2026-02-31` must be a valid date written as YYYY-MM-DD"),
+            (4, 1, f"date `2026-02-31` must be {DATE}"),
         ]
         assert violations[1].rule_id == "MDL005"
         assert violations[1].rule_name == "front-matter-schema"
@@ -100,10 +102,32 @@ class TestKeys:
 
         assert check(load_fixture("mdl005", "keys.md"), config) == []
 
-    def test_toml_front_matter_is_not_checked(self) -> None:
-        config = MDL005Config(required=["title", "date"])
+    @pytest.mark.parametrize("content", ["+++\n+++\n", "+++\n# Comment\n+++\n"])
+    def test_toml_without_keys(self, content: str) -> None:
+        assert problems(content, MDL005Config(required=["title"])) == [
+            (1, "Missing required key title")
+        ]
 
-        assert check(load_fixture("mdl005", "toml.md"), config) == []
+    def test_toml_missing_unknown_and_rejected_keys(self) -> None:
+        """Text that only looks like a key, and the keys of tables, are not keys."""
+        config = MDL005Config(
+            required=["title", "decoy"],
+            allow_unknown_keys=False,
+            rejected_keys={"table": "remove it"},
+        )
+
+        violations = check(load_fixture("mdl005", "toml_keys.md"), config)
+
+        expected = "expected one of title, decoy"
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (1, 1, "Missing required key decoy"),
+            (7, 1, f"Unknown key quoted key, {expected}"),
+            (8, 3, f"Unknown key indented, {expected}"),
+            (12, 1, f"Unknown key dotted, {expected}"),
+            (16, 1, "Key table is not allowed: remove it"),
+            (20, 1, f"Unknown key parent, {expected}"),
+            (23, 1, f"Unknown key array, {expected}"),
+        ]
 
 
 class TestValues:
@@ -123,6 +147,10 @@ class TestValues:
             ("bool", "False"),
             ("date", "2026-02-28"),
             ("date", "'2026-02-28'"),
+            ("date", "2026-02-28T10:00:00-08:00"),
+            ("date", "2026-02-28t10:00:00.123z"),
+            ("date", "2026-02-28 10:00"),
+            ("date", "2026-02-28 10:00:00 +0900"),
             ("list", "[]"),
             ("list", ""),
             ("list", "[a]"),
@@ -142,8 +170,11 @@ class TestValues:
             ("int", "", "key must be an integer"),
             ("float", "one", "key `one` must be a number"),
             ("bool", "no", "key `no` must be true or false"),
-            ("date", "20260228", "key `20260228` must be a valid date written as YYYY-MM-DD"),
-            ("date", "", "key must be a valid date written as YYYY-MM-DD"),
+            ("date", "20260228", f"key `20260228` must be {DATE}"),
+            ("date", "2026-02-28T24:00:00", f"key `2026-02-28T24:00:00` must be {DATE}"),
+            ("date", "2026-02-28T25:00", f"key `2026-02-28T25:00` must be {DATE}"),
+            ("date", "2026-02-28x10:00", f"key `2026-02-28x10:00` must be {DATE}"),
+            ("date", "", f"key must be {DATE}"),
             ("list", "a", "key `a` must be a list"),
             ("list", "''", "key must be a list"),
             ("map", "[a]", "key must be a map"),
@@ -171,6 +202,9 @@ class TestValues:
             ({"values": [1.0], "type": "int"}, "1", True),
             ({"values": ["12"], "type": "int"}, "0012", True),
             ({"values": [date(2026, 1, 31)]}, "2026-01-31", True),
+            ({"values": [date(2026, 1, 31)]}, "2026-01-31T00:00:00", False),
+            ({"values": [datetime(2026, 1, 31, tzinfo=UTC)]}, "2026-01-31T00:00:00Z", True),
+            ({"type": "date", "pattern": "[0-9-]{10}"}, "2026-01-31T00:00:00Z", False),
             ({"values": [12]}, "[[12]]", False),
             ({"values": [12], "type": "int"}, "0012", True),
             ({"values": [1.5], "type": "float"}, "1.50", True),
@@ -218,6 +252,156 @@ class TestValues:
         content = "|\n  one\n  two"
 
         assert value_problems(content, type="int") == ["key `one two` must be an integer"]
+
+
+class TestTomlValues:
+    """Values in TOML have their own types, which are not converted."""
+
+    @staticmethod
+    def value_problems(value: str, **schema: Any) -> list[str]:
+        config = MDL005Config(keys={"key": KeySchema(**schema)})
+        return [v.message for v in check(f"+++\nkey = {value}\n+++\n", config)]
+
+    def test_fixture(self) -> None:
+        config = MDL005Config(
+            keys={
+                "title": KeySchema(non_empty=True),
+                "draft": KeySchema(type="bool"),
+                "date": KeySchema(type="date"),
+                "weight": KeySchema(type="int"),
+                "version": KeySchema(pattern=r"3\.1"),
+                "tags": KeySchema(type="list", values=["a", 12]),
+                "number": KeySchema(values=[12]),
+                "time": KeySchema(type="date"),
+                "params": KeySchema(type="list"),
+            }
+        )
+
+        assert problems(load_fixture("mdl005", "toml_values.md"), config) == [
+            (2, "title must not be empty"),
+            (3, 'draft `"false"` must be true or false'),
+            (4, f'date `"2026-01-31"` must be {DATE}'),
+            (5, "weight `1.0` must be an integer"),
+            (6, r"version `3.10` must match the pattern '3\.1'"),
+            (7, 'tags `"c"` must be one of a, 12'),
+            (7, "tags must be one of a, 12"),
+            (8, 'number `"12"` must be one of 12'),
+            (9, f"time `10:00:00` must be {DATE}"),
+            (10, "params must be a list"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("value_type", "value", "matches"),
+        [
+            ("string", "'a'", True),
+            ("string", "''", True),
+            ("string", "12", False),
+            ("string", "true", False),
+            ("int", "0x1F", True),
+            ("int", "1_000", True),
+            ("int", "'12'", False),
+            ("float", "1_000.5", True),
+            ("float", "5e+22", True),
+            ("float", "3", True),
+            ("float", "-inf", True),
+            ("float", "nan", True),
+            ("float", "'1.5'", False),
+            ("bool", "true", True),
+            ("date", "2026-01-31", True),
+            ("date", "2026-01-31T10:00:00-08:00", True),
+            ("date", "2026-01-31 10:00:00.123456", True),
+            ("list", "[]", True),
+            ("list", "''", False),
+            ("map", "{}", True),
+            ("map", "[]", False),
+        ],
+    )
+    def test_types(self, value_type: str, value: str, matches: bool) -> None:
+        assert (self.value_problems(value, type=value_type) == []) is matches
+
+    @pytest.mark.parametrize("value", ["''", "[]", "{}"])
+    def test_non_empty(self, value: str) -> None:
+        assert self.value_problems(value, non_empty=True) == ["key must not be empty"]
+
+    @pytest.mark.parametrize(
+        ("allowed", "value", "matches"),
+        [
+            (3.1, "3.10", True),
+            ("3.10", "3.10", True),
+            (1.0, "1", True),
+            (False, "false", True),
+            (False, "'false'", False),
+            (date(2026, 1, 31), "2026-01-31", True),
+            (date(2026, 1, 31), "'2026-01-31'", False),
+            (datetime(2026, 1, 31, 18, tzinfo=UTC), "2026-01-31T10:00:00-08:00", True),
+            (time(10), "10:00:00", True),
+            (time(10), "11:00:00", False),
+            (time(10), "'10:00:00'", False),
+        ],
+    )
+    def test_allowed_values(self, allowed: Any, value: str, matches: bool) -> None:
+        assert (self.value_problems(value, values=[allowed]) == []) is matches
+
+
+class TestInvalidToml:
+    @pytest.fixture
+    def config(self) -> MDL005Config:
+        return MDL005Config(required=["title"])
+
+    def test_syntax_error(self, config: MDL005Config) -> None:
+        violations = check(load_fixture("mdl005", "invalid_toml.md"), config)
+
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (
+                3,
+                7,
+                "Invalid TOML in front matter: Expected '=' after a key in a key/value pair",
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("toml_text", "line"),
+        [
+            ("title = 'a'\ntitle = 'b'", 3),
+            ("title = 'a'\ndate = 2026-02-31", 3),
+            ("title = 'a'\nb =", 3),
+            ("title = 'a'\nb = [\n1,", 4),  # Not closed, which only shows at the end
+            ("title = " + "9" * 5000, 2),  # More digits than Python converts
+            ("title = " + "[" * 3000, 2),  # Nested deeper than Python can recurse
+        ],
+    )
+    def test_other_errors(self, config: MDL005Config, toml_text: str, line: int) -> None:
+        violations = check(f"+++\n{toml_text}\n+++\n", config)
+
+        assert [v.line for v in violations] == [line]
+        assert violations[0].message.startswith("Invalid TOML in front matter: ")
+        assert "(at " not in violations[0].message
+
+    def test_nesting_at_the_recursion_limit(self) -> None:
+        """Values are parsed twice, and the limit may only be hit the second time.
+
+        A level of nesting takes several stack frames, so whether that happens at any depth also
+        depends on how many frames the caller uses.
+        """
+        config = MDL005Config(rejected_keys={"a": "remove it"})
+
+        def messages(depth: int, frames: int) -> list[str]:
+            if frames:
+                return messages(depth, frames - 1)
+            content = f"+++\na = {'[' * depth}{']' * depth}\n+++\n"
+            return [v.message for v in check(content, config)]
+
+        found = {
+            message
+            for depth in range(300, 520)
+            for frames in range(4)
+            for message in messages(depth, frames)
+        }
+
+        assert found == {
+            "Key a is not allowed: remove it",
+            "Invalid TOML in front matter: nested too deeply",
+        }
 
 
 class TestInvalidYaml:
@@ -400,7 +584,29 @@ class TestUniqueValues:
     def test_value_of_the_wrong_type_is_not_compared(self) -> None:
         assert self.values("---\nid: a\n---\n", "id", id="int") == []
 
-    @pytest.mark.parametrize("fixture", ["toml.md", "invalid_yaml.md"])
+    @pytest.mark.parametrize(
+        ("value_type", "yaml_value", "toml_value"),
+        [
+            (None, "a", "'a'"),
+            ("int", "0012", "12"),
+            ("float", "3.10", "3.1"),
+            ("date", "2026-01-31T10:00:00-0800", "2026-01-31 18:00:00Z"),
+            ("list", "[a, 1]", "['a', 1]"),
+        ],
+    )
+    def test_equal_in_yaml_and_toml(
+        self, value_type: str, yaml_value: str, toml_value: str
+    ) -> None:
+        in_yaml = self.values(f"---\nkey: {yaml_value}\n---\n", "key", key=value_type)
+        in_toml = self.values(f"+++\nkey = {toml_value}\n+++\n", "key", key=value_type)
+
+        assert in_yaml
+        assert in_yaml == in_toml
+
+    def test_toml_string_is_not_compared_as_a_number(self) -> None:
+        assert self.values("+++\nid = '12'\n+++\n", "id", id="int") == []
+
+    @pytest.mark.parametrize("fixture", ["invalid_toml.md", "invalid_yaml.md"])
     def test_front_matter_that_is_not_read(self, fixture: str) -> None:
         assert self.values(load_fixture("mdl005", fixture), "title") == []
 
