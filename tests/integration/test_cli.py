@@ -1,8 +1,10 @@
 import io
 import json
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -589,6 +591,74 @@ class TestCLICheckWithConfig:
 
         assert result.exit_code == 0
         assert "MD001" not in result.output
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="Requires enforced directory permissions"
+)
+class TestUnreadableDirectories:
+    @pytest.fixture(autouse=True)
+    def locked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+        monkeypatch.chdir(tmp_path)
+        Path("a.md").write_text("# A\n")
+        Path("z.md").write_text("# Z\n")
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        (locked / "b.md").write_text("# B\n")
+        locked.chmod(0)
+        yield locked
+        locked.chmod(0o700)
+
+    def check(self, *args: str) -> tuple[int, dict[str, str | None]]:
+        """The exit code and the error of each reported file."""
+        result = CliRunner().invoke(cli, ["check", "--format", "json", *args])
+        files = json.loads(result.stdout)["files"]
+        return result.exit_code, {file["path"]: file["error"] for file in files}
+
+    @pytest.mark.parametrize("flags", [[], ["--fix"]])
+    def test_reported_as_error(self, flags: list[str]) -> None:
+        exit_code, errors = self.check(*flags, ".")
+
+        assert exit_code == 2
+        assert list(errors) == ["locked"]
+        assert "Permission denied" in (errors["locked"] or "")
+
+    def test_other_files_are_linted(self) -> None:
+        Path("z.md").write_text("# Z\n# Z\n")
+
+        exit_code, errors = self.check(".")
+
+        assert exit_code == 1
+        assert list(errors) == ["locked", "z.md"]
+
+    def test_reported_once_for_overlapping_paths(self) -> None:
+        result = CliRunner().invoke(cli, ["check", ".", "."])
+
+        assert result.exit_code == 2
+        assert "errors in 1 file (3 files checked)" in result.stdout
+
+    @pytest.mark.parametrize("pattern", ["locked", "lock*"])
+    def test_excluded(self, pattern: str) -> None:
+        assert self.check("--exclude", pattern, ".") == (0, {})
+
+    def test_show_files(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "--show-files", "."])
+
+        assert result.exit_code == 2
+        assert result.stdout == "a.md\nz.md\n"
+        assert "Permission denied" in result.stderr
+
+    def test_directory_that_can_only_be_listed(self, locked: Path) -> None:
+        """Its files are found, but nothing about them can be read, not even their type."""
+        locked.chmod(0o700)
+        (locked / "notes.txt").touch()
+        locked.chmod(0o400)
+
+        exit_code, errors = self.check(".")
+
+        assert exit_code == 2
+        assert list(errors) == ["locked/b.md"]
+        assert "Permission denied" in (errors["locked/b.md"] or "")
 
 
 class TestCLIConfigErrors:

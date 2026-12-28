@@ -4,6 +4,7 @@ __lazy_modules__ = ["concurrent.futures", "difflib"]
 import difflib
 import os
 import re
+import stat
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
@@ -175,11 +176,25 @@ class LintResult:
         return 0
 
 
+def _is_file(path: Path) -> bool:
+    """Whether a path is a file, or may be one that cannot be accessed.
+
+    Reading the latter fails, which reports it. Path.is_file() raises an error or returns False,
+    depending on the Python version.
+    """
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
     is_excluded: Callable[[Path], bool] | None = None,
-    skip_unreadable: bool = False,
+    unreadable: dict[Path, str] | None = None,
 ) -> list[Path]:
     """Discover Markdown files from given paths.
 
@@ -188,9 +203,9 @@ def discover_files(
             such as pre-commit pass Markdown files of any extension); directories are searched
             for files with an extension in MARKDOWN_EXTENSIONS.
         respect_gitignore: Whether to respect ignore patterns.
-        is_excluded: Whether to leave out a file.
-        skip_unreadable: Whether to pass over directories that cannot be read, instead of raising
-            an error. For files the user did not ask to lint.
+        is_excluded: Whether to leave out a file or an unreadable directory.
+        unreadable: Filled with the directories that could not be read and the reason. Pass it to
+            tell the user that files may be missing.
 
     Returns:
         List of Markdown file paths.
@@ -211,18 +226,20 @@ def discover_files(
         walker.hidden(False)
 
     walk = iter(walker.build())
+    path = paths[0]
     while True:
         try:
             entry = next(walk)
         except StopIteration:
             break
-        except Error:
-            if skip_unreadable:
-                continue
-            raise
+        except Error as e:
+            # The error has no path attribute, but it directly follows the directory's own entry
+            if unreadable is not None and not (is_excluded and is_excluded(path)):
+                unreadable[path] = str(e)
+            continue
         path = Path(entry.path())
         # Depth 0 entries are the paths given by the caller.
-        if path.is_file() and (entry.depth() == 0 or path.suffix.lower() in MARKDOWN_EXTENSIONS):
+        if (entry.depth() == 0 or path.suffix.lower() in MARKDOWN_EXTENSIONS) and _is_file(path):
             files.append(path)
 
     if is_excluded:
@@ -652,8 +669,12 @@ class Linter:
         *,
         mode: Mode,
     ) -> LintResult:
-        files = discover_files(paths, respect_gitignore, is_excluded)
+        unreadable: dict[Path, str] = {}
+        files = discover_files(paths, respect_gitignore, is_excluded, unreadable)
         result = self._process_files(files, mode=mode)
+        if unreadable:
+            result.files += [FileResult(path, error=error) for path, error in unreadable.items()]
+            result.files.sort(key=lambda file_result: file_result.path)
         self._report_duplicates(result.files, respect_gitignore, is_excluded)
         return result
 
@@ -692,7 +713,7 @@ class Linter:
         except ValueError:
             pass  # On another Windows drive than the current directory
         linted = {result.path.resolve() for result in results}
-        for path in discover_files([base], respect_gitignore, skip_unreadable=True):
+        for path in discover_files([base], respect_gitignore):
             if path.resolve() in linted:
                 continue
             # From a subdirectory, `path` starts with "..", which `--exclude` globs do not expect
