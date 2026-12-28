@@ -268,13 +268,19 @@ def check(
             return bool(flag_patterns) and matches_patterns(path, flag_patterns)
 
         if show_files:
+            unreadable: dict[Path, str] = {}
             files = discover_files(
-                path_list, respect_gitignore=not no_ignore, is_excluded=is_excluded
+                path_list,
+                respect_gitignore=not no_ignore,
+                is_excluded=is_excluded,
+                unreadable=unreadable,
             )
             # A caller piping this list to xargs needs the original file name.
             for file in files:
                 click.echo(os.fsencode(file))
-            sys.exit(0)
+            for error in unreadable.values():
+                click.echo(f"Error: {error}", err=True)
+            sys.exit(2 if unreadable else 0)
 
         if verbose:
             click.secho(f"Scanning {len(path_list)} path(s)...", dim=True, err=True)

@@ -301,5 +301,5 @@ is an ordinary HTML comment: it suppresses nothing and is not reported.
 | Code | Meaning                                                                                                      |
 |------|--------------------------------------------------------------------------------------------------------------|
 | 0    | No violations and no errors                                                                                  |
-| 1    | Violations found, even if some files could not be read; with `--diff`, also when any file would change       |
-| 2    | Invalid configuration, unknown rule or missing path; or files could not be read and no violations were found |
+| 1    | Violations found, even if some paths could not be read; with `--diff`, also when any file would change       |
+| 2    | Invalid configuration, unknown rule or missing path; or paths could not be read and no violations were found |
