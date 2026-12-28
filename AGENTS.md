@@ -17,7 +17,7 @@ uv run mkdocs build --strict; rm -rf site/          # build the docs, then delet
 ## Test corpus
 
 `make corpus` clones the public repositories listed in `scripts/corpora.toml` into a gitignored directory. They hold
-about 32,000 Markdown files to try rules on. If you run it again, it updates the clones and undoes any local changes in
+about 33,000 Markdown files to try rules on. If you run it again, it updates the clones and undoes any local changes in
 them, such as those of `--fix`. When you compare results before and after a change, do not sync in between.
 
 ```bash

@@ -76,3 +76,9 @@ globs = ["*.md"]
 name = "obsidian-help"
 url = "https://github.com/obsidianmd/obsidian-help.git"
 globs = ["/en/**/*.md"]
+
+# The only source with TOML front matter
+[[source]]
+name = "rust-blog"
+url = "https://github.com/rust-lang/blog.rust-lang.org.git"
+globs = ["/content/**/*.md"]
