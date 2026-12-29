@@ -1362,6 +1362,14 @@ class TestUniqueFrontMatter:
 
         assert self.check("adr/c.md") == {"adr/c.md": ["number `2` is also used by adr/windows.md"]}
 
+    def test_yaml_and_toml(self, project: Path) -> None:
+        (project / "adr" / "toml.md").write_text("+++\ntitle = 'A'\nnumber = 2\n+++\n")
+
+        assert self.check("adr/c.md", "adr/toml.md") == {
+            "adr/c.md": ["number `2` is also used by adr/toml.md"],
+            "adr/toml.md": ["number `2` is also used by adr/c.md"],
+        }
+
     def test_symlink_is_not_a_duplicate(self, project: Path) -> None:
         (project / "adr" / "link.md").symlink_to(project / "adr" / "c.md")
 
