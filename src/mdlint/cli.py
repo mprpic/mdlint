@@ -21,9 +21,8 @@ from mdlint import __version__
 from mdlint.config import (
     ConfigError,
     apply_cli_overrides,
-    check_limits,
+    check_needed_options,
     load_config,
-    matches_patterns,
     resolve_file_config,
     resolve_rule_names,
 )
@@ -31,6 +30,7 @@ from mdlint.linter import Linter, LintResult, discover_files
 from mdlint.output.json import format_json
 from mdlint.output.junit import format_junit
 from mdlint.output.terminal import print_results
+from mdlint.paths import matches_patterns
 from mdlint.rules import RULE_REGISTRY, resolve_rule_id
 from mdlint.rules.base import Rule
 
@@ -209,7 +209,7 @@ def check(
             "extend_ignore": tuple(resolve_rule_names(extend_ignore)),
         }
         selected = cli_flags["select"] + cli_flags["extend_select"]
-        check_limits(apply_cli_overrides(config, **cli_flags), selected)
+        check_needed_options(apply_cli_overrides(config, **cli_flags), selected)
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(2)

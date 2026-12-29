@@ -140,8 +140,8 @@ config source, rule and option when it finds:
   `allowed_elements = "br, img"`)
 - a value that is not one of the option's allowed choices (each rule's page lists them)
 - an invalid regular expression in an option that takes one
-- a rule that needs a limit, such as [MDL006](rules/mdl006.md), turned on in a rule section or in `select` without any
-  limit set
+- a rule that checks nothing until an option is set, such as a limit of [MDL006](rules/mdl006.md) or the `index` of
+  [MDL007](rules/mdl007.md), turned on in a rule section or in `select` without any such option
 
 ## Rule selection
 
