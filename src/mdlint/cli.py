@@ -29,6 +29,7 @@ from mdlint.config import (
 )
 from mdlint.linter import Linter, LintResult, discover_files
 from mdlint.output.json import format_json
+from mdlint.output.junit import format_junit
 from mdlint.output.terminal import print_results
 from mdlint.rules import RULE_REGISTRY, resolve_rule_id
 from mdlint.rules.base import Rule
@@ -86,7 +87,7 @@ def cli() -> None:
     "--format",
     "-f",
     "output_format",
-    type=click.Choice(["terminal", "json"]),
+    type=click.Choice(["terminal", "json", "junit"]),
     default="terminal",
     help="Output format.",
 )
@@ -194,8 +195,8 @@ def check(
     """
     if diff and fix:
         raise click.UsageError("--diff cannot be used with --fix.")
-    if diff and output_format == "json":
-        raise click.UsageError("--diff cannot be used with --format json.")
+    if diff and output_format != "terminal":
+        raise click.UsageError(f"--diff cannot be used with --format {output_format}.")
 
     try:
         # Validate every rule flag at once so all unknown names are reported together
@@ -310,6 +311,8 @@ def check(
     # Output results
     if output_format == "json":
         click.echo(format_json(result))
+    elif output_format == "junit":
+        click.echo(format_junit(result))
     else:
         print_results(result, show_context=show_context)
 

@@ -174,11 +174,12 @@ class TestCLIDiff:
         assert result.output.startswith("--- <stdin>\n+++ <stdin>\n")
         assert "-Text   \n+Text\n" in result.output
 
-    def test_diff_rejects_json(self) -> None:
-        """--diff with --format json is a usage error."""
+    @pytest.mark.parametrize("output_format", ["json", "junit"])
+    def test_diff_rejects_structured_output(self, output_format: str) -> None:
+        """A diff and a machine-readable report cannot share stdout."""
         path = fixture_path("cli", "clean.md")
 
-        result = CliRunner().invoke(cli, ["check", "--diff", "--format", "json", str(path)])
+        result = CliRunner().invoke(cli, ["check", "--diff", "--format", output_format, str(path)])
 
         assert result.exit_code == 2
-        assert "--diff cannot be used with --format json" in result.output
+        assert f"--diff cannot be used with --format {output_format}" in result.output
