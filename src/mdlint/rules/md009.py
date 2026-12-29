@@ -16,7 +16,8 @@ class MD009Config(RuleConfig):
                 "Number of trailing spaces to allow for hard line breaks. When set "
                 "to 2 or higher, lines ending with exactly this many spaces (preceded "
                 "by a non-whitespace character) are allowed as they create <br> "
-                "elements. Setting to 0 or 1 disables this exception."
+                "elements. Setting to 0 or 1 disables this exception: hard line breaks "
+                "are reported, but `--fix` leaves them in place."
             ),
         },
     )
@@ -128,33 +129,41 @@ class MD009(Rule[MD009Config]):
     def _hard_break_lines(document: Document) -> set[int]:
         """1-indexed lines whose trailing spaces would render a hard line break.
 
-        That is every line of a paragraph but its last, unless the spaces are inside a code
-        span that continues on the next line.
+        That is every line of a paragraph but its last, unless the line ends inside a code span,
+        an HTML tag, or the destination or title of a link. Lines that end inside the alt text of
+        an image count too, although no break shows there.
         """
         lines: set[int] = set()
-        for token in document.tokens:
-            if token.type == "inline" and token.map:
-                for line_num in range(token.map[0] + 1, token.map[1]):
-                    line = document.get_line(line_num) or ""
-                    end = len(line.rstrip()) + 1
-                    if end not in document.code_span_positions.get(line_num, set()):
-                        lines.add(line_num)
+        for text in document.inline_texts:
+            first_line = text.position(0)[0]
+            lines.update(range(first_line, first_line + text.content.count("\n")))
+            for element in text.elements:
+                start = element.start if element.text_end is None else element.text_end
+                lines.difference_update(
+                    range(text.position(start)[0], text.position(element.end)[0])
+                )
         return lines
 
     def fix(self, document: Document, config: MD009Config) -> str | None:
         """Fix trailing spaces by removing them.
 
         Two or more trailing spaces after text render as a hard line break, so there the
-        whitespace is trimmed to exactly `br_spaces` spaces instead, keeping the break.
+        whitespace is trimmed to exactly `br_spaces` spaces instead, keeping the break. When
+        `br_spaces` allows no break, the line is left alone and stays reported: removing the
+        break would change how the document renders.
         """
         violating_lines = self._get_violating_lines(document, config)
         if not violating_lines:
             return None
 
-        break_lines = self._hard_break_lines(document) if config.br_spaces >= 2 else set()
+        break_lines = self._hard_break_lines(document)
         lines = document.content.split("\n")
         for line_num, stripped, _ in violating_lines:
-            hard_break = line_num in break_lines and lines[line_num - 1].endswith("  ")
-            lines[line_num - 1] = stripped + " " * config.br_spaces if hard_break else stripped
+            if line_num in break_lines and lines[line_num - 1].endswith("  "):
+                if config.br_spaces >= 2:
+                    lines[line_num - 1] = stripped + " " * config.br_spaces
+            else:
+                lines[line_num - 1] = stripped
 
-        return "\n".join(lines)
+        fixed = "\n".join(lines)
+        return fixed if fixed != document.content else None

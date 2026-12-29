@@ -378,3 +378,39 @@ class TestMD009Fix:
         assert result == "# Hard Breaks\n\nLine one  \nline two\n\nEnd of a paragraph\n"
         assert Document.render_html(result) == Document.render_html(content)
         assert rule.check(Document(Path("test.md"), result), config) == []
+
+    @pytest.mark.parametrize("br_spaces", [0, 1])
+    def test_fix_leaves_hard_breaks_when_br_spaces_disabled(
+        self, rule: MD009, br_spaces: int
+    ) -> None:
+        """Hard breaks stay and are still reported, but every other trailing space goes."""
+        config = MD009Config(br_spaces=br_spaces)
+        content = load_fixture("md009", "br_spaces_disabled.md")
+
+        result = _fix_twice(rule, config, content)
+
+        assert Document.render_html(result) == Document.render_html(content)
+        violations = rule.check(Document(Path("test.md"), result), config)
+        breaks = [3, 7, 10, 14, 17]
+        assert [v.line for v in violations] == breaks
+        original_lines = content.split("\n")
+        for line_num, line in enumerate(result.split("\n"), start=1):
+            original = original_lines[line_num - 1]
+            in_code = line_num == 22
+            assert line == (original if line_num in breaks or in_code else original.rstrip())
+
+    @pytest.mark.parametrize(("br_spaces", "kept"), [(0, "   "), (2, "  ")])
+    def test_fix_strips_spaces_inside_wrapped_elements(
+        self, rule: MD009, br_spaces: int, kept: str
+    ) -> None:
+        """A line that ends inside a tag or a link's destination has no hard break to keep."""
+        content = load_fixture("md009", "wrapped_inline.md")
+        doc = Document(Path("test.md"), content)
+
+        result = rule.fix(doc, MD009Config(br_spaces=br_spaces))
+
+        assert result == (
+            content.replace("<img   ", "<img")
+            .replace("example.com   ", "example.com")
+            .replace("[link   ", f"[link{kept}")
+        )
