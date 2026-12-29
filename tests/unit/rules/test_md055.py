@@ -287,20 +287,16 @@ Cell 3    | Cell 4
         ]
 
     @pytest.mark.parametrize(
-        ("style", "remaining"),
+        "style",
         [
-            ("consistent", []),
-            ("leading_and_trailing", []),
-            ("leading_only", []),
-            # Without its leading pipe, a row that starts a list item would be parsed as a
-            # table outside the list, so fix() leaves that pipe in place.
-            ("trailing_only", [3, 7]),
-            ("no_leading_or_trailing", [3, 7]),
+            "consistent",
+            "leading_and_trailing",
+            "leading_only",
+            "trailing_only",
+            "no_leading_or_trailing",
         ],
     )
-    def test_fix_container_prefix_table(
-        self, rule: MD055, style: MD055Config.PipeStyle, remaining: list[int]
-    ) -> None:
+    def test_fix_container_prefix_table(self, rule: MD055, style: MD055Config.PipeStyle) -> None:
         """Fixing rows in list items and blockquotes keeps their prefixes and the rendering."""
         config = MD055Config(style=style)
         content = load_fixture("md055", "container_prefix.md")
@@ -308,10 +304,7 @@ Cell 3    | Cell 4
         result = rule.fix(doc, config)
         assert result is not None
         assert Document.render_html(result) == Document.render_html(content)
-        violations = rule.check(Document(Path("test.md"), result), config)
-        assert [(v.line, v.message) for v in violations] == [
-            (line, "Unexpected leading pipe") for line in remaining
-        ]
+        assert rule.check(Document(Path("test.md"), result), config) == []
 
     @pytest.mark.parametrize(
         ("style", "remaining"),
@@ -343,6 +336,39 @@ Cell 3    | Cell 4
         ]
         # A second pass must not strip what the first one kept
         assert rule.fix(fixed_doc, config) is None
+
+    @pytest.mark.parametrize(
+        ("style", "remaining"),
+        [
+            ("trailing_only", [3, 4, 5, 7, 8, 9, 11, 12, 13, 17, 18, 19, 21, 22, 23]),
+            # With no pipe left, "<br>" alone would end its table and "---" underline a heading
+            (
+                "no_leading_or_trailing",
+                [3, 4, 5, 7, 8, 9, 11, 12, 13, 17, 18, 19, 21, 22, 23, 25, 26, 27, 28, 32, 33, 34],
+            ),
+        ],
+    )
+    def test_fix_keeps_pipe_before_block_start(
+        self, rule: MD055, style: MD055Config.PipeStyle, remaining: list[int]
+    ) -> None:
+        """A table stays as it is if a row would become a heading, list, quote or HTML block."""
+        config = MD055Config(style=style)
+        content = load_fixture("md055", "block_start_cells.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result is not None
+        assert Document.render_html(result) == Document.render_html(content)
+        lines, fixed_lines = content.split("\n"), result.split("\n")
+        assert [fixed_lines[n - 1] for n in remaining] == [lines[n - 1] for n in remaining]
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [v.line for v in violations if "leading" in v.message] == remaining
+
+    def test_fix_consistent_with_block_start_cell(self, rule: MD055, config: MD055Config) -> None:
+        """The style of the first table is not forced on a table that needs its leading pipes."""
+        table = "| # | Step |\n| --- | --- |\n| 1 | Build |\n"
+        doc = Document(Path("test.md"), f"a | b\n--- | ---\n1 | 2\n\n{table}")
+
+        assert len(rule.check(doc, config)) == 6
+        assert rule.fix(doc, config) is None
 
     @pytest.mark.parametrize("style", ["leading_and_trailing", "no_leading_or_trailing"])
     def test_fix_indented_rows(self, rule: MD055, style: MD055Config.PipeStyle) -> None:

@@ -370,3 +370,11 @@ class TestMD058:
         ]
         lines = content.split("\n")
         assert rule.fix(doc, config) == "\n".join([*lines[:6], "", *lines[6:]])
+
+    def test_tag_below_table(self, rule: MD058, config: MD058Config) -> None:
+        """A tag alone on the line below a table is not a row of it."""
+        content = '| a | b |\n| --- | --- |\n| 1 | 2 |\n<img src="x.png">\n'
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [3]
+        assert rule.fix(doc, config) == content.replace("<img", "\n<img")
