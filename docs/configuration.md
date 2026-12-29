@@ -121,8 +121,8 @@ mdlint reads a single configuration file, and settings from different files are 
    checked before `pyproject.toml` (which is only used if it has a `[tool.mdlint]` section)
 3. Options not set in that file keep their defaults
 
-The `--select`, `--ignore`, `--exclude` options and their `--extend-*` variants are applied on top of that file,
-including its overrides.
+The `--select`, `--ignore` and `--exclude` options, their `--extend-*` variants and `--no-exclude` are applied on top of
+that file, including its overrides.
 
 ## Rule names
 

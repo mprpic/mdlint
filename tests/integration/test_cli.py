@@ -1370,6 +1370,9 @@ class TestUniqueFrontMatter:
         assert self.check("--no-ignore", "adr/c.md") == {
             "adr/c.md": ["number `2` is also used by adr/build/a.md"]
         }
+        assert self.check("--no-exclude", "adr/c.md") == {
+            "adr/c.md": ["number `2` is also used by adr/drafts/a.md"]
+        }
 
     def test_unreadable_files_are_skipped(self, project: Path) -> None:
         (project / "adr" / "latin1.md").write_bytes(b"---\nnumber: 2\n---\n\xe9\n")

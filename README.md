@@ -194,7 +194,7 @@ mdlint check --extend-select MD004 --extend-ignore MD005
 mdlint check --no-ignore
 
 # Check a file excluded by the configuration
-mdlint check --no-exclude tests/fixtures/mdl002/invalid.md
+mdlint check --no-exclude docs/drafts/intro.md
 
 # Verbose output (show files being processed)
 mdlint check --verbose
