@@ -401,8 +401,9 @@ class TestMD049Fix:
                     ("*plain*", "_plain_"),
                     ("*_nested_ first*", "__nested_ first_"),
                     ("*See [this][_ref]*", "_See [this][_ref]_"),
+                    ("****x***, y*", "*_**x**_, y*"),
                 ],
-                [(3, 1), (9, 1), (9, 2)],
+                [(3, 1), (9, 1)],
             ),
         ],
     )
@@ -425,6 +426,27 @@ class TestMD049Fix:
         assert result == expected
         violations = rule.check(Document(Path("test.md"), result), config)
         assert [(v.line, v.column) for v in violations] == left
+
+    @pytest.mark.parametrize(
+        ("fixture", "old", "new"),
+        [
+            ("blocked_asterisk.md", "_", "*"),
+            ("blocked_underscore.md", "*", "_"),
+        ],
+    )
+    def test_fix_converts_around_blocked_pairs(
+        self, rule: MD049, config: MD049Config, fixture: str, old: str, new: str
+    ) -> None:
+        """A pair with the other marker in its text does not keep the rest from being fixed."""
+        content = load_fixture("md049", fixture)
+        expected = content
+        for word in ["first", "last", "one", "four", "a", "d", "g"]:
+            expected = expected.replace(f"{old}{word}{old}", f"{new}{word}{new}")
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == expected
+        assert Document.render_html(expected) == Document.render_html(content)
 
     def test_fix_skips_reference_labels(self, rule: MD049, config: MD049Config) -> None:
         """Fix leaves emphasis text that is also a reference label and converts the rest."""
