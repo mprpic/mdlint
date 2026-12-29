@@ -9,7 +9,7 @@ from mdlint.rules.mdl003 import MDL003, ForbiddenPattern, MDL003Config
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
-TODO = ForbiddenPattern(r"\bTODO\b", message="resolve TODOs")
+TODO = ForbiddenPattern(r"\bTODO\b", hint="resolve TODOs")
 
 
 def check(content: str, config: MDL003Config) -> list[Violation]:
@@ -27,7 +27,7 @@ class TestMDL003:
             patterns=[
                 TODO,
                 ForbiddenPattern(r"https?://wiki\.internal\b"),
-                ForbiddenPattern("acme cloud", message="now Acme Platform", ignore_case=True),
+                ForbiddenPattern("acme cloud", hint="now Acme Platform", ignore_case=True),
             ]
         )
 
@@ -37,10 +37,11 @@ class TestMDL003:
     def test_invalid_document(self, config: MDL003Config) -> None:
         violations = check(load_fixture("mdl003", "invalid.md"), config)
 
-        assert [(v.line, v.column, v.message) for v in violations] == [
-            (3, 43, r"Text matches the forbidden pattern 'https?://wiki\.internal\b'"),
-            (3, 9, "now Acme Platform"),
-            (5, 1, "resolve TODOs"),
+        matches = "Text matches the forbidden pattern"
+        assert [(v.line, v.column, v.message, v.hint) for v in violations] == [
+            (3, 43, rf"{matches} 'https?://wiki\.internal\b'", None),
+            (3, 9, f"{matches} 'acme cloud'", "now Acme Platform"),
+            (5, 1, rf"{matches} '\bTODO\b'", "resolve TODOs"),
         ]
         assert violations[0].rule_id == "MDL003"
         assert violations[0].rule_name == "forbidden-text"

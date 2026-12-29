@@ -21,10 +21,10 @@ class MDL004Config(RuleConfig):
             ),
         },
     )
-    message: str = field(
+    hint: str = field(
         default="",
         metadata={
-            "description": "Text to report. If empty, the message names the file and the pattern.",
+            "description": "Says how to name the file. It is shown below the violation.",
         },
     )
 
@@ -48,7 +48,7 @@ class MDL004(Rule[MDL004Config]):
         "[[overrides]]\n"
         'files = ["docs/adr"]\n'
         "rules.MDL004.pattern = 'README\\.md|\\d{4}-[a-z0-9-]+\\.md'\n"
-        'rules.MDL004.message = "decision records are named NNNN-short-title.md"\n'
+        'rules.MDL004.hint = "decision records are named NNNN-short-title.md"\n'
         "```\n\n"
         "Write the pattern in single quotes, so that TOML keeps its backslashes.\n\n"
         "Only the name is checked, not the directories in the file's path. The pattern must "
@@ -94,8 +94,8 @@ class MDL004(Rule[MDL004Config]):
                 column=1,
                 rule_id=self.id,
                 rule_name=self.name,
-                message=config.message
-                or f"File name '{name}' does not match the pattern '{config.pattern}'",
+                message=f"File name '{name}' does not match the pattern '{config.pattern}'",
                 context=document.get_line(1),
+                hint=config.hint or None,
             )
         ]

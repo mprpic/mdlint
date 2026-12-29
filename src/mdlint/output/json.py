@@ -23,6 +23,7 @@ def format_json(result: LintResult) -> str:
                         "rule_id": v.rule_id,
                         "rule_name": v.rule_name,
                         "message": v.message,
+                        "hint": v.hint,
                         "context": v.context,
                     }
                     for v in file_result.violations

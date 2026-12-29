@@ -91,11 +91,20 @@ class TestKeys:
             keys={"extra": KeySchema()},
         )
 
-        assert problems(load_fixture("mdl005", "keys.md"), config) == [
-            (1, "Missing required key status"),
-            (4, "Key parent is not allowed: use `parents`"),
-            (7, "Unknown key quoted, expected one of title, status, extra"),
+        violations = check(load_fixture("mdl005", "keys.md"), config)
+
+        assert [(v.line, v.message, v.hint) for v in violations] == [
+            (1, "Missing required key status", None),
+            (4, "Key parent is not allowed", "use `parents`"),
+            (7, "Unknown key quoted, expected one of title, status, extra", None),
         ]
+
+    def test_rejected_key_without_text_has_no_hint(self) -> None:
+        config = MDL005Config(rejected_keys={"parent": ""})
+
+        (violation,) = check("---\nparent: A\n---\n", config)
+        assert violation.message == "Key parent is not allowed"
+        assert violation.hint is None
 
     def test_unknown_keys_are_allowed_by_default(self) -> None:
         config = MDL005Config(required=["title"])
@@ -124,7 +133,7 @@ class TestKeys:
             (7, 1, f"Unknown key quoted key, {expected}"),
             (8, 3, f"Unknown key indented, {expected}"),
             (12, 1, f"Unknown key dotted, {expected}"),
-            (16, 1, "Key table is not allowed: remove it"),
+            (16, 1, "Key table is not allowed"),
             (20, 1, f"Unknown key parent, {expected}"),
             (23, 1, f"Unknown key array, {expected}"),
         ]
@@ -399,7 +408,7 @@ class TestInvalidToml:
         }
 
         assert found == {
-            "Key a is not allowed: remove it",
+            "Key a is not allowed",
             "Invalid TOML in front matter: nested too deeply",
         }
 

@@ -399,7 +399,7 @@ class TestTableListOptions:
             ("TODO", ': Expected a list of tables, got "TODO"'),
             ({"pattern": "a"}, ': Expected a list of tables, got {"pattern": "a"}'),
             (["TODO"], '[0]: Expected a table of options, got "TODO"'),
-            ([{"pattern": "a"}, {"message": "b"}], "[1]: Missing option pattern"),
+            ([{"pattern": "a"}, {"hint": "b"}], "[1]: Missing option pattern"),
             ([{"pattern": 1}], "[0].pattern: Expected a string, got 1"),
             (
                 [{"pattern": "a", "ignore-case": True}],

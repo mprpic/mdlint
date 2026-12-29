@@ -3,6 +3,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from mdlint.linter import LintResult
+from mdlint.output.text import one_line
 from mdlint.paths import relative_path
 
 # ElementTree escapes markup, but XML 1.0 forbids these characters even in text.
@@ -28,10 +29,12 @@ def format_junit(result: LintResult) -> str:
         if file.error:
             ElementTree.SubElement(case, "error", message=file.error).text = file.error
         elif file.violations:
-            messages = [
-                f"{path}:{v.line}:{v.column} {v.rule_id} {v.message}" for v in file.violations
-            ]
-            ElementTree.SubElement(case, "failure", message=messages[0]).text = "\n".join(messages)
+            lines = []
+            for v in file.violations:
+                lines.append(f"{path}:{v.line}:{v.column} {v.rule_id} {one_line(v.message)}")
+                if hint := one_line(v.hint or ""):
+                    lines.append(f"    {hint}")
+            ElementTree.SubElement(case, "failure", message=lines[0]).text = "\n".join(lines)
 
     ElementTree.indent(root)
     # Keep paths intact when a shell decodes and re-encodes redirected output.
