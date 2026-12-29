@@ -5,16 +5,19 @@ import difflib
 import os
 import re
 import stat
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
+from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
+from mdlint.edits import safe_edits
 from mdlint.paths import relative_path
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
@@ -80,6 +83,7 @@ def _unified_diff(path: Path, before: str, after: str) -> str:
     )
 
 
+@cache
 def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     """The HTML a document renders to, ignoring whitespace a browser would collapse.
 
@@ -87,6 +91,9 @@ def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     must keep every element, so runs of whitespace and whitespace around tags are dropped
     before comparing. A browser shows the whitespace in a <pre> as written, so it is kept,
     except at the end of a line, unless `keep_code_whitespace` is off.
+
+    Results are cached because every pass over a file looks again for the safe part of a fix.
+    Linter._fix() clears them for each file.
     """
     # The newline ending a code block shows as nothing. MD047 adds it to a fence left open
     # at the end of the file.
@@ -102,6 +109,118 @@ def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     return "".join(parts)
 
 
+class _LineEdit(NamedTuple):
+    """Replacement of the lines from `start` up to `end` (0-indexed), as part of a fix."""
+
+    start: int
+    end: int
+    lines: list[str]
+
+
+def _apply_edits(
+    lines: list[str], edits: list[_LineEdit], start: int = 0, end: int | None = None
+) -> str:
+    """The text of the lines from `start` up to `end`, with the edits that fall inside made."""
+    end = len(lines) if end is None else end
+    result: list[str] = []
+    for edit in edits:
+        if start <= edit.start and edit.end <= end:
+            result += lines[start : edit.start] + edit.lines
+            start = edit.end
+    return "\n".join(result + lines[start:end])
+
+
+def _changed_lines(lines: list[str], fixed: list[str]) -> Iterator[tuple[int, int, int, int]]:
+    """Ranges of lines that differ, as (start, end, start in `fixed`, end in `fixed`).
+
+    difflib takes minutes to compare tens of thousands of lines with thousands of changes, so
+    this gives it a few hundred lines at a time.
+    """
+    start = fixed_start = 0
+    size = 200
+    while start < len(lines) or fixed_start < len(fixed):
+        end, fixed_end = start + size, fixed_start + size
+        chunk = difflib.SequenceMatcher(
+            None, lines[start:end], fixed[fixed_start:fixed_end], autojunk=False
+        ).get_opcodes()
+        if end < len(lines) or fixed_end < len(fixed):
+            # The last lines may match ones after the chunk
+            while chunk and chunk[-1][0] != "equal":
+                chunk.pop()
+            if not chunk:
+                size *= 2
+                continue
+        for tag, a, b, c, d in chunk:
+            if tag != "equal":
+                yield start + a, start + b, fixed_start + c, fixed_start + d
+        start, fixed_start = start + chunk[-1][2], fixed_start + chunk[-1][4]
+        size = 200
+
+
+def _split_fix(lines: list[str], fixed: list[str], blocks: list[int]) -> list[list[_LineEdit]]:
+    """Divide a fix into parts that can be made without each other.
+
+    Changes in one top-level block belong together: the items of a list, for example, must all
+    move for it to stay one list.
+
+    Args:
+        lines: The lines of the document.
+        fixed: The lines of the document after the fix.
+        blocks: First line of each top-level block, 0-indexed.
+    """
+    edits: list[_LineEdit] = []
+    for start, end, fixed_start, fixed_end in _changed_lines(lines, fixed):
+        if end - start == fixed_end - fixed_start:
+            # Adjacent changed lines may be in different blocks
+            edits += [
+                _LineEdit(start + i, start + i + 1, [fixed[fixed_start + i]])
+                for i in range(end - start)
+            ]
+        else:
+            edits.append(_LineEdit(start, end, fixed[fixed_start:fixed_end]))
+    return [list(part) for _, part in groupby(edits, lambda e: bisect_right(blocks, e.start))]
+
+
+def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) -> str:
+    """Make only those changes of a fix that keep what the document renders to.
+
+    Rendering the whole document for every attempt would take minutes on a large file. Each
+    attempt therefore renders only the blocks around the changes it adds. The caller must still
+    compare the whole document, since a change can have an effect further away.
+    """
+    lines = document.content.split("\n")
+    blocks = [
+        token.map[0]
+        for token in document.tokens
+        if token.level == 0 and token.nesting >= 0 and token.map
+    ]
+    accepted: list[list[_LineEdit]] = []
+
+    def is_safe(parts: list[list[_LineEdit]]) -> bool:
+        nonlocal accepted
+        added = parts[len(accepted) :]  # safe_edits() only adds to what it has accepted
+        # From the block before the first change to the end of the block after the last one
+        first = bisect_right(blocks, added[0][0].start - 1) - 2
+        last = bisect_right(blocks, added[-1][-1].end) + 1
+        start = blocks[first] if first > 0 else 0
+        end = blocks[last] if last < len(blocks) else len(lines)
+        # Below the first line of the document, "---" does not open front matter
+        prefix = "\n" if start else ""
+        before, after = (
+            prefix + _apply_edits(lines, edits, start, end)
+            for edits in ([], [edit for part in parts for edit in part])
+        )
+        if _rendering(before, keep_code_whitespace=keep_code_whitespace) != _rendering(
+            after, keep_code_whitespace=keep_code_whitespace
+        ):
+            return False
+        accepted = parts
+        return True
+
+    chosen = safe_edits(_split_fix(lines, fixed.split("\n"), blocks), is_safe)
+    return _apply_edits(lines, [edit for part in chosen for edit in part])
+
+
 @dataclass
 class FileResult:
     """Aggregates violations for a single file.
@@ -114,8 +233,8 @@ class FileResult:
         was_fixed: Whether fixes were written to the file.
         diff: Unified diff of the changes fixes would make, when previewing them with --diff;
             empty if there are none.
-        refused_fixes: IDs of rules whose fix was not applied because it would change how the
-            document renders, so their violations remain for the user to fix by hand.
+        refused_fixes: IDs of rules with violations that were not fixed because that would change
+            how the document renders, so they remain for the user to fix by hand.
         unique_values: Front matter values that no other file may have, for _report_duplicates().
         links: Identities of the pages it links to, for _report_orphans(); None if not collected.
         orphan: What _report_orphans() reports if no other page links to this one.
@@ -466,6 +585,7 @@ class Linter:
             read, fixed content as it would be written). Both contents keep the input's BOM
             and line endings; they are "" if the file could not be read.
         """
+        _rendering.cache_clear()
         try:
             if content is None:
                 content = path.read_bytes().decode("utf-8")
@@ -585,20 +705,41 @@ class Linter:
             fixed = rule.fix(document, config)
             if fixed is None or fixed == document.content:
                 continue
+            fixed_document = None
+            rechecked: dict[str, list[Violation]] = {}
             if Linter._changes_rendering(rule, config, document, fixed):
-                continue
-            document = Document(document.path, fixed)
+                fixed = _safe_part(
+                    document, fixed, keep_code_whitespace=Linter._keeps_code_whitespace(config)
+                )
+                if fixed == document.content or Linter._changes_rendering(
+                    rule, config, document, fixed
+                ):
+                    continue
+                # Some changes are of no use without the ones that were left out
+                fixed_document = Document(document.path, fixed)
+                rechecked[rule.id] = rule.check(fixed_document, config)
+                if len(rechecked[rule.id]) >= len(violations):
+                    continue
+            document = fixed_document or Document(document.path, fixed)
             cached_violations.clear()
+            cached_violations.update(rechecked)
 
         return document
+
+    @staticmethod
+    def _keeps_code_whitespace(config: RuleConfig) -> bool:
+        """Whether a rule's fix must keep whitespace in code.
+
+        MD009 and MD010 change it on purpose when `code_blocks` is enabled.
+        """
+        return not getattr(config, "code_blocks", False)
 
     @staticmethod
     def _changes_rendering(rule: Rule, config: RuleConfig, document: Document, fixed: str) -> bool:
         """Whether a formatting rule's fix would change what the document shows, not its style."""
         if not rule.preserves_rendering:
             return False
-        # MD009 and MD010 change whitespace in code on purpose when `code_blocks` is enabled
-        keep = not getattr(config, "code_blocks", False)
+        keep = Linter._keeps_code_whitespace(config)
         return _rendering(fixed, keep_code_whitespace=keep) != _rendering(
             document.content, keep_code_whitespace=keep
         )

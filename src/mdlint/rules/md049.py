@@ -172,7 +172,7 @@ def convertible_markers(
     to the same character merges into a longer delimiter run (``**_a_**`` is not ``___a___``), one
     in the text may pair up with the new ones (``*a/_b*``), and emphasis in brackets may be the
     label of a reference (``[__a__]``) that would no longer match its definition. Those pairs are
-    left alone, which keeps the fix engine from discarding the fixes in the rest of the file.
+    left alone, because the fix engine would leave out every change in the same top-level block.
     """
     if not pairs or not token.map:
         return []

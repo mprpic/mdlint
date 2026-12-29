@@ -183,8 +183,8 @@ Another table with the same style:
             rows[line_num] = (prefix, original, content)
 
         # Without its outer pipes a row can turn into another block ("- | -" is a list item and
-        # "# | Step" a heading) and a one-column table into a paragraph. Leaving such a table alone
-        # keeps the fix engine from discarding the fixes in the rest of the file.
+        # "# | Step" a heading) and a one-column table into a paragraph. Such a table is left alone,
+        # because the fix engine would leave out every change in the same top-level block.
         for token in document.tokens:
             if token.type != "table_open" or not token.map:
                 continue

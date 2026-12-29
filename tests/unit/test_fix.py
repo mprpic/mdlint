@@ -262,7 +262,7 @@ class TestFixSuppression:
 
 
 class TestFixPreservesRendering:
-    """Formatting fixes that would change the rendered document are discarded."""
+    """Formatting fixes with no part that keeps the rendered document are discarded."""
 
     @pytest.mark.parametrize(
         ("rule_id", "options", "fixture"),
@@ -365,6 +365,153 @@ class TestFixPreservesRendering:
 
         assert "<https://example.com>" in fixed
         assert result.refused_fixes == ["MD003"]
+
+
+class _UselessPart(Rule):
+    """Its fix also removes the trailing space, which does not resolve any violation."""
+
+    id = "TEST5"
+    name = "test-useless-part"
+    summary = "Flags '*' and replaces it with '-'"
+    preserves_rendering = True
+
+    def check(self, document: Document, config: RuleConfig) -> list[Violation]:
+        return _char_violations(self, document, "*")
+
+    def fix(self, document: Document, config: RuleConfig) -> str | None:
+        return document.content.replace("*", "-").replace(" \n", "\n")
+
+
+class _RemoveDefinitions(Rule):
+    """Its fix changes the link that uses the definition, however far away that is."""
+
+    id = "TEST6"
+    name = "test-remove-definitions"
+    summary = "Flags ':' and removes reference definitions"
+    preserves_rendering = True
+
+    def check(self, document: Document, config: RuleConfig) -> list[Violation]:
+        return _char_violations(self, document, ":")
+
+    def fix(self, document: Document, config: RuleConfig) -> str | None:
+        return document.content.replace("[a]: /url\n", "")
+
+
+class TestPartialFix:
+    """Only the parts of a formatting fix that would change the rendering are left out."""
+
+    @pytest.mark.parametrize(
+        ("rule_id", "options", "fixture", "changes", "remaining"),
+        [
+            (
+                "MD022",
+                {},
+                "partial_md022_tight_list.md",
+                [("notes\n##", "notes\n\n##"), ("Added\n", "Added\n\n")],
+                [7, 9, 9],
+            ),
+            (
+                "MD031",
+                {},
+                "partial_md031_tight_list.md",
+                [("server:\n", "server:\n\n"), ("```\nIt", "```\n\nIt")],
+                [4, 6, 8],
+            ),
+            (
+                "MD004",
+                {},
+                "partial_md004_adjacent_lists.md",
+                [("- Install", "* Install"), ("- Start", "* Start"), ("- Stop", "* Stop")],
+                [5],
+            ),
+            # Either of the first two lists can get the marker, but both would then be one list
+            (
+                "MD004",
+                {"style": "plus"},
+                "partial_md004_merging_lists.md",
+                [("- Read", "+ Read"), ("- Merge", "+ Merge"), ("- Tag", "+ Tag")],
+                [2],
+            ),
+            (
+                "MD007",
+                {},
+                "partial_md007_list_paragraph.md",
+                [("    - Python", "  - Python"), ("    - Node", "  - Node")],
+                [9, 10],
+            ),
+            (
+                "MD010",
+                {"code_blocks": True},
+                "partial_md010_link.md",
+                [("\tbuild", "    build")],
+                [1],
+            ),
+            # The lines around the first list are not front matter, although "---" encloses them
+            (
+                "MD007",
+                {},
+                "partial_md007_thematic_breaks.md",
+                [("    - Three", "  - Three")],
+                [7],
+            ),
+        ],
+    )
+    def test_safe_parts_are_applied(
+        self,
+        rule_id: str,
+        options: dict,
+        fixture: str,
+        changes: list[tuple[str, str]],
+        remaining: list[int],
+    ) -> None:
+        configs = build_rule_configs({"rules": {rule_id: options}})
+        linter = Linter(rule_configs=configs, enabled_rules={rule_id})
+        content = expected = load_fixture("linter", fixture)
+        for before, after in changes:
+            assert expected.count(before) == 1
+            expected = expected.replace(before, after)
+
+        result, fixed = linter.fix_stdin(content)
+
+        assert fixed == expected
+        assert [v.line for v in result.violations] == remaining
+        assert result.refused_fixes == [rule_id]
+        assert linter.fix_stdin(fixed)[1] == fixed
+
+    @pytest.mark.parametrize(
+        ("rule_class", "content"),
+        [
+            (_UselessPart, "- One\n* Two\n\n## Heading \n"),
+            (_RemoveDefinitions, "[a]\n\nOne\n\nTwo\n\nThree\n\n[a]: /url\n"),
+        ],
+    )
+    def test_nothing_is_applied(self, monkeypatch, rule_class: type[Rule], content: str) -> None:
+        """A part is not applied if it resolves nothing or changes the rendering elsewhere."""
+        monkeypatch.setitem(RULE_REGISTRY, rule_class.id, rule_class)
+
+        result, fixed = Linter(enabled_rules={rule_class.id}).fix_stdin(content)
+
+        assert fixed == content
+        assert len(result.violations) == 1
+        assert result.refused_fixes == [rule_class.id]
+
+    def test_long_document(self) -> None:
+        """Changes are found in documents longer than what is compared at a time."""
+        fence = "Run:\n```sh\nstart\n```\nThen wait.\n\n"
+        content = "- One\n  ```sh\n  start\n  ```\n- Two\n\n" + fence * 100
+        fixed_fence = "Run:\n\n```sh\nstart\n```\n\nThen wait.\n\n"
+
+        _, fixed = Linter(enabled_rules={"MD031"}).fix_stdin(content)
+
+        assert fixed == content.replace(fence, fixed_fence)
+
+    def test_long_run_of_changed_lines(self) -> None:
+        """Changes are found if no line is the same in all that is compared at a time."""
+        content = "[Guide](<my\tguide.md>)\n\n" + "Some\ttext\n" * 300
+
+        _, fixed = Linter(enabled_rules={"MD010"}).fix_stdin(content)
+
+        assert fixed == content.replace("Some\t", "Some    ")
 
 
 def _char_violations(rule: Rule, document: Document, char: str) -> list[Violation]:

@@ -39,7 +39,7 @@ that file, so the rules run with their defaults. To set options, add more `-c` v
   markdownlint rule.
 - Never reuse an ID, even after its rule is removed.
 - Some fixes only change how the Markdown is written (indentation, markers, blank lines). A rule with such a fix sets
-  `preserves_rendering = True`. The fix engine then discards any of its fixes that change the rendered HTML.
+  `preserves_rendering = True`. The fix engine then leaves out the parts of a fix that change the rendered HTML.
 - mdlint reads one configuration source and never merges settings from different files. CLI rule and file selection
   flags apply on top. `docs/configuration.md` gives the search order.
 - `build_configuration()` validates settings for config files and for the docs playground (`docs/assets/playground.js`).
