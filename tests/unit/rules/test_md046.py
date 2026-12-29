@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -333,6 +334,21 @@ class TestMD046Fix:
         content = load_fixture("md046", "fenced_blank_edges.md")
         doc = Document(Path("test.md"), content)
         assert rule.fix(doc, config) is None
+
+    @pytest.mark.parametrize("style", ["indented", "consistent"])
+    def test_fix_leaves_only_fences_with_language(
+        self, rule: MD046, style: Literal["indented", "consistent"]
+    ) -> None:
+        """Indented code cannot carry a language, but the other fences are still converted."""
+        config = MD046Config(style=style)
+        content = load_fixture("md046", "fenced_with_language.md")
+        result = assert_safe_fix(rule, content, config)
+        assert "\n\n    make install\n\n" in result
+        assert "\n```\n\n    run tool\n\n" in result  # does not merge with the fence above
+        assert "\n>\n>     make test\n" in result
+        violations = rule.check(Document(Path("test.md"), result), config)
+        assert [v.context for v in violations] == ["```python", "  ~~~ text"]
+        assert Document.render_html(result) == Document.render_html(content)
 
     def test_fix_declines_tab_in_container_prefix(self, rule: MD046, config: MD046Config) -> None:
         """A tab after a quote marker is partly consumed by the marker, so columns shift."""

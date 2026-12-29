@@ -35,7 +35,7 @@ before indented code
 
 Two fences in a row:
 
-```
+``` 
 first of two
 ```
 
