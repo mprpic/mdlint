@@ -90,6 +90,8 @@
             "    for v in result.violations:",
             '        lc = f"{v.line}:{v.column}"',
             '        lines.append(f"{lc:>6}  {v.rule_id}/{v.rule_name}  {v.message}")',
+            "        if v.hint:",
+            '            lines.append(f"        {v.hint}")',
             "    if lines:",
             "        total = len(result.violations)",
             '        vword = "violation" if total == 1 else "violations"',

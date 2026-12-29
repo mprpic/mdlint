@@ -12,6 +12,7 @@ class Violation:
         rule_name: Rule name/alias (e.g., "heading-increment").
         message: Human-readable description of the violation.
         context: Optional: the offending line content.
+        hint: Optional: one short sentence on how to fix this violation.
     """
 
     line: int
@@ -20,6 +21,7 @@ class Violation:
     rule_name: str
     message: str
     context: str | None = None
+    hint: str | None = None
 
     def __post_init__(self) -> None:
         """Validate violation fields."""

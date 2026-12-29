@@ -47,6 +47,20 @@ docs/usage.md (2)
 ✘ Found 2 violations in 1 file (5 files checked)
 ```
 
+Some violations come with a hint on how to fix them, on a line of its own. For example, with this configuration for
+[MDL003](rules/mdl003.md):
+
+```toml
+[rules.MDL003]
+patterns = [{ pattern = '\bTODO\b', message = "resolve TODOs before publishing" }]
+```
+
+```text
+docs/guide.md (1)
+8:1  MDL003  Text matches the forbidden pattern '\bTODO\b'
+             resolve TODOs before publishing
+```
+
 JSON output for programmatic use:
 
 ```bash
@@ -62,6 +76,7 @@ $ mdlint check --format json docs/
           "rule_id": "MD041",
           "rule_name": "first-line-heading",
           "message": "First heading should be h1, found h2",
+          "hint": null,
           "context": "## Usage"
         },
         {
@@ -70,6 +85,7 @@ $ mdlint check --format json docs/
           "rule_id": "MD040",
           "rule_name": "fenced-code-language",
           "message": "Fenced code block without language specified",
+          "hint": null,
           "context": "```"
         }
       ],
@@ -98,7 +114,8 @@ when the check fails. For example, in GitLab CI, set `when: always` under `artif
 
 The `mdlint` suite has one test case per file, named by its path relative to the current directory. Clean files pass.
 A file with violations has one failure. The message shows the first violation with its path, line, column and rule ID.
-The details list every violation in that file. Files that could not be read appear as errors.
+The details list every violation in that file, with any hint on the line below. Files that could not be read appear as
+errors.
 
 Show the in-file context of the found error:
 

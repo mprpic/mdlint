@@ -120,8 +120,8 @@ class MDL005Config(RuleConfig):
         default_factory=dict,
         metadata={
             "description": (
-                "Table of keys that must not be used, each with a message that tells the author "
-                "what to do instead."
+                "Table of keys that must not be used, each with a hint that tells the author what "
+                "to do instead. It is shown below the violation."
             ),
         },
     )
@@ -284,11 +284,13 @@ date: 2026-02-31
             return [self._violation(document, 1, 1, f"Missing front matter with keys: {keys}")]
 
         return [
-            self._violation(document, *position, message)
-            for position, message in self._problems(document, config)
+            self._violation(document, *position, message, hint)
+            for position, message, hint in self._problems(document, config)
         ]
 
-    def _violation(self, document: Document, line: int, column: int, message: str) -> Violation:
+    def _violation(
+        self, document: Document, line: int, column: int, message: str, hint: str | None = None
+    ) -> Violation:
         return Violation(
             line=line,
             column=column,
@@ -296,38 +298,40 @@ date: 2026-02-31
             rule_name=self.name,
             message=message,
             context=document.get_line(line),
+            hint=hint,
         )
 
     @staticmethod
     def _problems(
         document: Document, config: MDL005Config
-    ) -> Iterator[tuple[tuple[int, int], str]]:
-        """Yield the line and column in the document, and the message, of each problem."""
+    ) -> Iterator[tuple[tuple[int, int], str, str | None]]:
+        """Yield the line and column in the document, the message and any hint of each problem."""
 
         position = _position_finder(document.front_matter or "")
         try:
             entries = _entries(document)
         except _InvalidFrontMatterError as e:
-            yield position(e.index), str(e)
+            yield position(e.index), str(e), None
             return
 
         present = {name for name, _, _ in entries}
         for name in config.required:
             if name not in present:
-                yield (1, 1), f"Missing required key {name}"
+                yield (1, 1), f"Missing required key {name}", None
 
         known = list(dict.fromkeys([*config.required, *config.keys]))
         for name, index, value in entries:
             if name in config.rejected_keys:
-                yield position(index), f"Key {name} is not allowed: {config.rejected_keys[name]}"
+                hint = config.rejected_keys[name] or None
+                yield position(index), f"Key {name} is not allowed", hint
             elif name in config.keys:
                 for problem in _value_problems(value, config.keys[name]):
-                    yield position(index), f"{name}{problem}"
+                    yield position(index), f"{name}{problem}", None
             elif not config.allow_unknown_keys and name not in known:
                 message = f"Unknown key {_printable(name)}"
                 if known:
                     message += f", expected one of {', '.join(known)}"
-                yield position(index), message
+                yield position(index), message, None
 
 
 def unique_values(document: Document, config: MDL005Config) -> list[UniqueValue]:

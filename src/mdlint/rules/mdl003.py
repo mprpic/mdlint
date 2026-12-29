@@ -24,9 +24,9 @@ class MDL003Config(RuleConfig):
         metadata={
             "description": (
                 "List of tables, one for each forbidden text. `pattern` is a Python regular "
-                "expression that is searched for in each line. `message` is the text to report "
-                "(by default, one that names the pattern). `ignore_case = true` makes the "
-                "pattern match upper and lower case alike."
+                "expression that is searched for in each line. `message` is a hint for the author, "
+                "shown below the violation. `ignore_case = true` makes the pattern match upper "
+                "and lower case alike."
             ),
         },
     )
@@ -104,7 +104,8 @@ TODO: describe the settings.
         patterns = [
             (
                 re.compile(entry.pattern, re.IGNORECASE if entry.ignore_case else 0),
-                entry.message or f"Text matches the forbidden pattern '{entry.pattern}'",
+                f"Text matches the forbidden pattern '{entry.pattern}'",
+                entry.message or None,
             )
             for entry in config.patterns
         ]
@@ -123,7 +124,7 @@ TODO: describe the settings.
             if line_num in skipped_lines:
                 continue
             skipped = set().union(*(columns.get(line_num, ()) for columns in skipped_columns))
-            for regex, message in patterns:
+            for regex, message, hint in patterns:
                 violations.extend(
                     Violation(
                         line=line_num,
@@ -132,6 +133,7 @@ TODO: describe the settings.
                         rule_name=self.name,
                         message=message,
                         context=line,
+                        hint=hint,
                     )
                     for column in self._match_columns(regex, line, skipped)
                 )

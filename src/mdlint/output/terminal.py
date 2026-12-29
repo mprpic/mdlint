@@ -4,6 +4,7 @@ from rich.text import Text
 from rich_click import format_filename
 
 from mdlint.linter import LintResult
+from mdlint.output import one_line
 
 
 def _pluralize(count: int, word: str) -> str:
@@ -94,8 +95,12 @@ def print_results(
             text.append(f"{line_col:>{max_lc_width}}  ", style="dim")
             text.append(f"{violation.rule_id:<{max_id_width}}  ", style="yellow")
             # A duplicate front matter value can name another file in the message.
-            text.append(format_filename(violation.message))
+            text.append(format_filename(one_line(violation.message)))
             console.print(text)
+            if hint := one_line(violation.hint or ""):
+                # On its own line, so that the line above stays one record to grep
+                indent = " " * (max_lc_width + max_id_width + 4)
+                console.print(Text(indent + format_filename(hint), style="dim"))
 
             if show_context and file_result.content is not None:
                 console.print()

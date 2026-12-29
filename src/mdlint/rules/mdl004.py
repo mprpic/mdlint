@@ -24,7 +24,7 @@ class MDL004Config(RuleConfig):
     message: str = field(
         default="",
         metadata={
-            "description": "Text to report. If empty, the message names the file and the pattern.",
+            "description": "Hint for the author, shown below the violation.",
         },
     )
 
@@ -94,8 +94,8 @@ class MDL004(Rule[MDL004Config]):
                 column=1,
                 rule_id=self.id,
                 rule_name=self.name,
-                message=config.message
-                or f"File name '{name}' does not match the pattern '{config.pattern}'",
+                message=f"File name '{name}' does not match the pattern '{config.pattern}'",
                 context=document.get_line(1),
+                hint=config.message or None,
             )
         ]

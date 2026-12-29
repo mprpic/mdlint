@@ -11,6 +11,25 @@ from mdlint.output.junit import format_junit
 from mdlint.output.terminal import print_results
 from mdlint.violation import Violation
 
+HINT_FILE = FileResult(
+    path=Path("test.md"),
+    violations=[
+        Violation(3, 1, "MDL005", "test", "Bad key", hint="use `parents`"),
+        Violation(12, 1, "MD001", "test", "Bad level"),
+    ],
+    content="---\ntitle: A\nparent: B\n---\n",
+)
+
+
+# As patterns and hints in multi-line strings of the configuration can be
+MULTILINE_FILE = FileResult(
+    path=Path("test.md"),
+    violations=[
+        Violation(1, 1, "MDL003", "test", "Matches '(?x)\n  a  b\n'", hint="\nFirst\n  second.\n"),
+        Violation(2, 1, "MDL003", "test", "Bad", hint=" \n"),
+    ],
+)
+
 
 class TestJSONFormatter:
     """Tests for JSON output formatter."""
@@ -71,8 +90,38 @@ class TestJSONFormatter:
 
         assert parsed["files"][0]["refused_fixes"] == ["MD055"]
 
+    def test_hint(self) -> None:
+        """A violation without a hint has null, so that consumers can rely on the field."""
+        parsed = json.loads(format_json(LintResult(files=[HINT_FILE])))
+
+        hints = [v["hint"] for v in parsed["files"][0]["violations"]]
+        assert hints == ["use `parents`", None]
+
 
 class TestJUnitFormatter:
+    def test_hint(self) -> None:
+        """The hint is only in the details, below its violation."""
+        root = ElementTree.fromstring(format_junit(LintResult(files=[HINT_FILE])))
+
+        failure = root.find("testsuite/testcase/failure")
+        assert failure is not None
+        assert failure.attrib["message"] == "test.md:3:1 MDL005 Bad key"
+        assert failure.text is not None
+        assert failure.text.splitlines() == [
+            "test.md:3:1 MDL005 Bad key",
+            "    use `parents`",
+            "test.md:12:1 MD001 Bad level",
+        ]
+
+    def test_line_breaks_in_message_and_hint(self) -> None:
+        root = ElementTree.fromstring(format_junit(LintResult(files=[MULTILINE_FILE])))
+
+        assert (root.findtext("testsuite/testcase/failure") or "").split("\n") == [
+            "test.md:1:1 MDL003 Matches '(?x) a  b '",
+            "    First second.",
+            "test.md:2:1 MDL003 Bad",
+        ]
+
     def test_empty_suite(self) -> None:
         suite = ElementTree.fromstring(format_junit(LintResult())).find("testsuite")
         assert suite is not None
@@ -151,11 +200,63 @@ class TestTerminalViolations:
         assert "3:1  MDL001  First" in output
         assert "7:7  MD033   Second" in output
 
+    def test_hint_is_on_the_next_line(self) -> None:
+        """The violation stays on one line, and the hint lines up with its message."""
+        lines = _capture_terminal_output(LintResult(files=[HINT_FILE])).splitlines()
+
+        assert lines[1:5] == [
+            " 3:1  MDL005  Bad key",
+            "              use `parents`",
+            "12:1  MD001   Bad level",
+            "",
+        ]
+
+    def test_line_breaks_in_message_and_hint(self) -> None:
+        lines = _capture_terminal_output(LintResult(files=[MULTILINE_FILE])).splitlines()
+
+        assert lines[1:5] == [
+            "1:1  MDL003  Matches '(?x) a  b '",
+            "             First second.",
+            "2:1  MDL003  Bad",
+            "",
+        ]
+
+    def test_hint_is_dimmed(self) -> None:
+        console = Console(force_terminal=True, color_system="standard", width=120)
+        with console.capture() as capture:
+            print_results(LintResult(files=[HINT_FILE]), console=console)
+
+        assert "\x1b[2m              use `parents`\x1b[0m" in capture.get().splitlines()
+
+    def test_hint_is_not_markup(self) -> None:
+        violation = Violation(1, 1, "MD001", "test", "Bad", hint="use [red] or :x:")
+        result = LintResult(files=[FileResult(path=Path("test.md"), violations=[violation])])
+
+        assert "use [red] or :x:" in _capture_terminal_output(result)
+
 
 class TestTerminalContext:
     """Tests for terminal output with --show-context."""
 
     SAMPLE_CONTENT = "# Heading\n\nSome text here.\n\nAnother paragraph.\n\nFinal line.\n"
+
+    def test_hint_comes_before_context(self) -> None:
+        violation = HINT_FILE.violations[0]
+        file_result = FileResult(
+            path=Path("test.md"), violations=[violation], content=HINT_FILE.content
+        )
+
+        output = _capture_terminal_output(LintResult(files=[file_result]), show_context=True)
+
+        assert output.splitlines()[1:8] == [
+            "3:1  MDL005  Bad key",
+            "             use `parents`",
+            "",
+            "    1: ---",
+            "    2: title: A",
+            "    3: parent: B",
+            "       ^",
+        ]
 
     def test_context_shows_surrounding_lines(self) -> None:
         """Context shows ±2 surrounding lines with line numbers."""

@@ -40,10 +40,12 @@ class TestMDL004:
             )
         ]
 
-    def test_custom_message(self) -> None:
+    def test_configured_message_is_the_hint(self) -> None:
         config = MDL004Config(pattern=PATTERN, message="use NNNN-short-title.md")
 
-        assert [v.message for v in check("notes.md", config)] == ["use NNNN-short-title.md"]
+        (violation,) = check("notes.md", config)
+        assert violation.message == f"File name 'notes.md' does not match the pattern '{PATTERN}'"
+        assert violation.hint == "use NNNN-short-title.md"
 
     def test_nothing_reported_without_pattern(self) -> None:
         assert check("Any Name.md", MDL004Config()) == []
