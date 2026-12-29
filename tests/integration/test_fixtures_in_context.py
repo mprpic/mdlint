@@ -99,8 +99,9 @@ SETTINGS: dict[str, RuleConfig] = {
     "MDL003": MDL003Config(patterns=[ForbiddenPattern(pattern="Acme|TODO|wiki")]),
 }
 # Rules that check something else than the Markdown itself: MDL001 what other rules report, MDL004
-# the name of the file, MDL005 the front matter, and MDL006 the length, which a context changes
-NOT_ABOUT_CONTENT = {"MDL001", "MDL004", "MDL005", "MDL006"}
+# the name of the file, MDL005 the front matter, MDL006 the length, which a context changes, and
+# MDL007 the links in other files
+NOT_ABOUT_CONTENT = {"MDL001", "MDL004", "MDL005", "MDL006", "MDL007"}
 RULES = sorted(RULE_REGISTRY.keys() - NOT_ABOUT_CONTENT)
 
 BLOCK_CONTEXTS = [in_quote, in_list_item, after_front_matter]

@@ -6,19 +6,27 @@ import os
 import re
 import stat
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from mdlint.config import Configuration, relative_path
+from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
+from mdlint.paths import relative_path
 from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.mdl005 import MDL005, MDL005Config, UniqueValue, unique_values
+from mdlint.rules.mdl007 import (
+    MDL007,
+    MDL007Config,
+    linked_pages,
+    page_identity,
+    read_linked_pages,
+)
 from mdlint.suppression import filter_suppressed, find_unused_directives
 from mdlint.violation import Violation
 
@@ -32,6 +40,8 @@ _LINE_ENDING = re.compile(r"\r\n?|\n")
 _LINE = re.compile(r"[^\n]*\n|[^\n]+")
 _PRE = re.compile(r"(<pre(?=[\s>]).*?</pre>)", re.DOTALL | re.IGNORECASE)
 _PRE_TRAILING_SPACE = re.compile(r"[ \t]+(?=\n|(?:</code>)?</pre>)", re.IGNORECASE)
+
+_STDIN = Path("<stdin>")
 
 # How Linter._process_files() handles each file
 Mode = Literal["lint", "fix", "diff"]
@@ -107,6 +117,8 @@ class FileResult:
         refused_fixes: IDs of rules whose fix was not applied because it would change how the
             document renders, so their violations remain for the user to fix by hand.
         unique_values: Front matter values that no other file may have, for _report_duplicates().
+        links: Identities of the pages it links to, for _report_orphans(); None if not collected.
+        orphan: What _report_orphans() reports if no other page links to this one.
     """
 
     path: Path
@@ -117,6 +129,8 @@ class FileResult:
     diff: str = ""
     refused_fixes: list[str] = field(default_factory=list)
     unique_values: list[UniqueValue] = field(default_factory=list)
+    links: frozenset[str] | None = None
+    orphan: list[Violation] = field(default_factory=list)
 
 
 @dataclass
@@ -276,6 +290,28 @@ def _schema(rules: RulesById) -> MDL005Config:
     return config if isinstance(config, MDL005Config) else MDL005Config()
 
 
+def _compares_links(config: RuleConfig) -> bool:
+    """Whether a rule's config makes _report_orphans() look for links to a file."""
+    return isinstance(config, MDL007Config) and config.compares_files
+
+
+def _collect_for_comparison(result: FileResult, document: Document, rules: RulesById) -> None:
+    """Add what the checks that compare files with each other need to know about a file."""
+    result.unique_values = unique_values(document, _schema(rules))
+    _, config = rules.get(MDL007.id, (None, None))
+    if isinstance(config, MDL007Config) and config.compares_files and document.path != _STDIN:
+        result.links = linked_pages(document, config.root, config.config_dir)
+        result.orphan = filter_suppressed(document, MDL007().unlinked(document, config))
+
+
+def _read_links(path: Path, config: MDL007Config) -> frozenset[str]:
+    """Identities of the pages a file links to. Must be top-level for pickling."""
+    try:
+        return read_linked_pages(path, config.root, config.config_dir)
+    except (OSError, UnicodeDecodeError):
+        return frozenset()
+
+
 def _read_front_matter(path: Path) -> Document:
     """Read a file as a document that ends after its front matter.
 
@@ -357,7 +393,7 @@ class Linter:
             violations.sort(key=lambda v: (v.line, v.column))
 
             result = FileResult(path=path, violations=violations, content=content)
-            result.unique_values = unique_values(document, _schema(rules))
+            _collect_for_comparison(result, document, rules)
             return result
 
         except (OSError, UnicodeDecodeError) as e:
@@ -473,7 +509,7 @@ class Linter:
             violations.sort(key=lambda v: (v.line, v.column))
 
             result = FileResult(path=path, violations=violations, content=fixed_content)
-            result.unique_values = unique_values(document, _schema(rules))
+            _collect_for_comparison(result, document, rules)
             result.was_fixed = was_fixed
             result.refused_fixes = self._refused_fixes(document, fixable, cached_violations)
             written = bom + fixed_content.replace("\n", newline) if was_fixed else content
@@ -496,6 +532,8 @@ class Linter:
                 rule_id: (rule, config)
                 for rule_id, (rule, config) in rules.items()
                 if not (rule.needs_path and document.path == Path("<stdin>"))
+                # Whether its violation is suppressed is only known once all files are processed
+                and not _compares_links(config)
             }
             unused = find_unused_directives(document, violations, checked)
             violations = violations + unused
@@ -676,7 +714,25 @@ class Linter:
             result.files += [FileResult(path, error=error) for path, error in unreadable.items()]
             result.files.sort(key=lambda file_result: file_result.path)
         self._report_duplicates(result.files, respect_gitignore, is_excluded)
+        self._report_orphans(result.files, respect_gitignore, is_excluded)
         return result
+
+    @staticmethod
+    def _project_files(
+        directories: list[Path],
+        respect_gitignore: bool,
+        is_excluded: Callable[[Path], bool] | None,
+    ) -> Iterator[Path]:
+        """Files that a run for these directories lints, to compare the linted files with."""
+        for i, directory in enumerate(directories):
+            try:
+                directories[i] = Path(os.path.relpath(directory))  # Shown as users give paths
+            except ValueError:
+                pass  # On another Windows drive than the current directory
+        for path in discover_files(directories, respect_gitignore):
+            # From a subdirectory, `path` starts with "..", which `--exclude` globs do not expect
+            if not (is_excluded and is_excluded(relative_path(path, Path.cwd()))):
+                yield path
 
     def _report_duplicates(
         self,
@@ -708,16 +764,9 @@ class Linter:
                 reports.append((result, value, files))
 
         base = _schema(self._rules_for(with_values[0].path)).config_dir or Path.cwd()
-        try:
-            base = Path(os.path.relpath(base))  # Messages show paths as users give them
-        except ValueError:
-            pass  # On another Windows drive than the current directory
         linted = {result.path.resolve() for result in results}
-        for path in discover_files([base], respect_gitignore):
+        for path in self._project_files([base], respect_gitignore, is_excluded):
             if path.resolve() in linted:
-                continue
-            # From a subdirectory, `path` starts with "..", which `--exclude` globs do not expect
-            if is_excluded and is_excluded(relative_path(path, Path.cwd())):
                 continue
             config = _schema(self._rules_for(path))
             if config.unique:
@@ -731,6 +780,67 @@ class Linter:
                 result.violations.append(value.shared_with(others))
         for result in with_values:
             result.violations.sort(key=lambda v: (v.line, v.column))
+
+    def _report_orphans(
+        self,
+        results: list[FileResult],
+        respect_gitignore: bool,
+        is_excluded: Callable[[Path], bool] | None,
+    ) -> None:
+        """Add a violation for each page that needs a link from any other page but has none.
+
+        Files that are not being linted are read too, like in _report_duplicates(), but only if a
+        page is not linked from the linted ones, and only until links to all pages are found.
+        """
+        orphans: defaultdict[str, list[FileResult]] = defaultdict(list)
+        for result in results:
+            if result.orphan:
+                orphans[page_identity(result.path)].append(result)
+        for result in results:
+            for page in result.links or ():
+                orphans.pop(page, None)
+        if not orphans:
+            return
+
+        # The rule can be off, or need an index, for some of the linted files
+        unread = [r.path for r in results if r.links is None and r.error is None]
+        # The project is not always below the config file, which can be in a directory of its own
+        cwd = Path.cwd().resolve()
+        config_dir = self._link_config(results[0].path).config_dir or cwd
+        directories = [config_dir] if cwd.is_relative_to(config_dir) else [config_dir, cwd]
+        # Not resolved, because the links in a symlink start from its own directory
+        linted = {os.path.abspath(result.path) for result in results}
+        unread += [
+            path
+            for path in self._project_files(directories, respect_gitignore, is_excluded)
+            if os.path.abspath(path) not in linted
+        ]
+        for links in self._map(_read_links, unread, [self._link_config(path) for path in unread]):
+            for page in links:
+                orphans.pop(page, None)
+            if not orphans:
+                return
+
+        for result in (result for same_page in orphans.values() for result in same_page):
+            result.violations += result.orphan
+            result.violations.sort(key=lambda v: (v.line, v.column))
+
+    def _link_config(self, path: Path) -> MDL007Config:
+        """How to resolve the links of a file, for which MDL007 may be off."""
+        configs = self.rule_configs
+        if self._config_for_file is not None:
+            configs = self._config_for_file(path).rules
+        config = configs.get(MDL007.id)
+        return config if isinstance(config, MDL007Config) else MDL007Config()
+
+    def _map(self, function: Callable[..., Any], *arguments: list[Any]) -> Iterator[Any]:
+        """Like map(), but in worker processes if there are many calls to make."""
+        workers = min(os.cpu_count() or 1, len(arguments[0]))
+        if workers < 2 or len(arguments[0]) < self._PARALLEL_THRESHOLD:
+            yield from map(function, *arguments)
+            return
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            yield from executor.map(function, *arguments)
 
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)

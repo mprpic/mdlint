@@ -28,6 +28,12 @@ _MD051 = MD051()
 # Sources, by extension, that site generators build a page from
 _PAGE_SOURCES = (*sorted(MARKDOWN_EXTENSIONS), ".mdx", ".rst", ".ipynb")
 
+# Names, without extension, of files that site generators and GitHub show for their directory
+_INDEX_STEMS = ("index", "_index", "README")
+
+# The same in lowercase, because GitHub shows a README in any case
+_DIRECTORY_PAGES = frozenset(stem.lower() for stem in _INDEX_STEMS)
+
 # The opening of a template tag, whose value is not known here
 _TEMPLATE_PATTERN = re.compile(r"\{[{%]")
 
@@ -36,6 +42,14 @@ class _Fragments(NamedTuple):
     known: dict[str, int]  # as MD051 collects them
     lowercase: dict[str, str]  # lowercase forms mapped to the known ones
     complete: bool  # False if a heading holds a template tag, so its fragment is not known
+
+
+class _Target(NamedTuple):
+    """What a relative link leads to."""
+
+    path: Path | None  # the existing file or directory, or None if there is none
+    is_page: bool = False  # True if the link is the address of a page built from that file
+    suggestion: str = ""  # the path with its case corrected, if only that is wrong
 
 
 # The caches below last as long as the process, because each file checked in a worker process
@@ -245,41 +259,27 @@ See also the [setup notes][setup].
         own_fragments: Callable[[], _Fragments],
     ) -> str | None:
         """Describe what is wrong with a relative destination, or return None if it is valid."""
-        url, _, fragment = destination.partition("#")
-        path = unquote(url.partition("?")[0])
+        path = self._url_path(destination)
         if not path:
             return None  # a link within the document
 
-        base: Path | None = Path(os.path.abspath(document.path.parent))
-        if path.startswith("/"):
-            base = self._root(base, config)
-            if base is None:
-                return None
-        relative = path.lstrip("/")
-
-        target, suggestion = _find(base, relative)
-        if target is None or (path.endswith("/") and not target.is_dir()):
-            if self._is_built_page(base, relative):
-                return None
+        base = self._base(document.path, path, config.root, config.config_dir)
+        if base is None:
+            return None
+        target, is_page, suggestion = self._resolve(base, path, document.path.stem)
+        if target is None:
             if path.startswith("/") and not config.root:
-                top, nested, _ = relative.partition("/")
+                top, nested, _ = path.lstrip("/").partition("/")
                 if nested and _find(base, top) == (None, ""):
                     # An address on the published site, or a file it serves from elsewhere
                     return None
-            if path.endswith("/") or posixpath.splitext(path)[1] in ("", ".html"):
-                # This can be the address of a page on the published site
-                if path.startswith("/"):
-                    if not config.root and not suggestion:
-                        return None
-                elif document.path.stem not in ("index", "_index", "README"):
-                    # guide.md can be published as guide/, which its links are then relative to
-                    page = base / document.path.stem
-                    if _find(page, relative)[0] or self._is_built_page(page, relative):
-                        return None
+                if self._may_be_page(path) and not suggestion:
+                    return None
             hint = f" (did you mean {suggestion}?)" if suggestion else ""
             return f"Linked file not found: {path}{hint}"
 
-        if not fragment or target.suffix.lower() not in MARKDOWN_EXTENSIONS:
+        fragment = destination.partition("#")[2]
+        if is_page or not fragment or target.suffix.lower() not in MARKDOWN_EXTENSIONS:
             return None
         if target == Path(os.path.abspath(document.path)):
             fragments = own_fragments()
@@ -296,29 +296,99 @@ See also the [setup notes][setup].
         hint = f" (did you mean {match}?)" if match else ""
         return f"Link fragment #{fragment} not found in {path}{hint}"
 
+    def linked_files(
+        self, document: Document, root: str, config_dir: Path | None
+    ) -> Iterator[Path]:
+        """Yield the files that the relative links in the document lead to.
+
+        For rules that need to know what is linked, so that they agree with this one on it. A
+        link to a directory leads to the files that can be the page at its address.
+
+        Args:
+            document: The document with the links, which must have a path.
+            root: Value of the `root` option.
+            config_dir: Directory of the config file in use, if any.
+        """
+        for _, _, destination in self._links(document):
+            path = self._url_path(destination)
+            base = self._base(document.path, path, root, config_dir)
+            if not path or base is None:
+                continue
+            target = self._resolve(base, path, document.path.stem).path
+            if target is None:
+                continue
+            if not os.path.isdir(target):  # Path.is_dir() can raise an error before Python 3.14
+                yield target
+                continue
+            for name in _names_in(target):
+                if posixpath.splitext(name)[0].lower() in _DIRECTORY_PAGES:
+                    yield target / name
+            source = self._page_source(target.parent, target.name)
+            if source is not None:
+                yield source
+
     @staticmethod
-    def _root(directory: Path, config: MDL002Config) -> Path | None:
-        """Directory that a leading "/" stands for, or None if there is nothing to tell."""
-        if config.root:
-            return Path(os.path.abspath((config.config_dir or Path.cwd()) / config.root))
+    def _url_path(destination: str) -> str:
+        """The decoded path of a relative destination; empty for a link within the document."""
+        return unquote(destination.partition("#")[0].partition("?")[0])
+
+    @staticmethod
+    def _base(document_path: Path, path: str, root: str, config_dir: Path | None) -> Path | None:
+        """Directory that a link's path starts from, or None if there is nothing to tell."""
+        directory = Path(os.path.abspath(document_path.parent))
+        if not path.startswith("/"):
+            return directory
+        if root:
+            return Path(os.path.abspath((config_dir or Path.cwd()) / root))
         for parent in (directory, *directory.parents):
             # A file instead of a directory in worktrees and submodules
             if (parent / ".git").exists():
                 return parent
-        return config.config_dir
+        return config_dir
+
+    @classmethod
+    def _resolve(cls, base: Path, path: str, stem: str) -> _Target:
+        """Find what the path of a link leads to.
+
+        Args:
+            base: Directory that the path starts from.
+            path: Decoded path, which may start with a slash.
+            stem: Name of the document with the link, without its extension.
+        """
+        relative = path.lstrip("/")
+        target, suggestion = _find(base, relative)
+        if target is not None and (not path.endswith("/") or target.is_dir()):
+            return _Target(target)
+        source = cls._page_source(base, relative)
+        if (
+            source is None
+            and not path.startswith("/")
+            and cls._may_be_page(path)
+            and stem not in _INDEX_STEMS
+        ):
+            # guide.md can be published as guide/, which its links are then relative to
+            page = base / stem
+            source = _find(page, relative)[0] or cls._page_source(page, relative)
+        return _Target(source, is_page=source is not None, suggestion=suggestion)
 
     @staticmethod
-    def _is_built_page(base: Path, path: str) -> bool:
-        """Whether a site generator would build the page at this path from an existing file."""
+    def _may_be_page(path: str) -> bool:
+        """Whether a path can be the address of a page on the published site."""
+        return path.endswith("/") or posixpath.splitext(path)[1] in ("", ".html")
+
+    @staticmethod
+    def _page_source(base: Path, path: str) -> Path | None:
+        """The file, or directory, that a site generator would build the page at a path from."""
         directory, _, name = path.rpartition("/")
         if name == "index.html":
             # The same page as the directory, which needs no index file to be a valid target
             target, _ = _find(base, directory)
             if target is not None and target.is_dir():
-                return True
+                return target
             path = directory
         page = path.rstrip("/").removesuffix(".html")
-        return any(_find(base, page + extension)[0] for extension in _PAGE_SOURCES)
+        sources = (_find(base, page + extension)[0] for extension in _PAGE_SOURCES)
+        return next((source for source in sources if source), None)
 
     def _links(self, document: Document) -> Iterator[tuple[int, int, str]]:
         """Yield (line, column, destination) of each link that is not an external URL."""

@@ -14,9 +14,9 @@ class RuleConfig:
     # because an annotation would make it a dataclass field, and every field is a user option.
     config_dir = None
 
-    # Integer options that are limits, where 0 means no limit, if the rule checks nothing without
-    # one. A configuration that names the rule must then set at least one of them.
-    limits: ClassVar[tuple[str, ...]] = ()
+    # Options of which at least one must be set for the rule to check anything. A configuration that
+    # names the rule must then set one of them: a limit above 0, or a value that is not empty.
+    needs_one_of: ClassVar[tuple[str, ...]] = ()
 
 
 ConfigT = TypeVar("ConfigT", bound=RuleConfig)

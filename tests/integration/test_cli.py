@@ -822,7 +822,7 @@ class TestCLILimits:
         result = CliRunner().invoke(cli, args, input="# Title\n\nText\n")
 
         assert result.exit_code == 2
-        assert result.stderr.startswith("Error: MDL006 (max-length): Set at least one of its")
+        assert result.stderr.startswith("Error: MDL006 (max-length): Set at least one of")
 
     def test_ignored_rule_needs_no_limit(self) -> None:
         args = ["check", "--config", "exclude=[]", "--select", "MDL006", "--ignore", "MDL006", "-"]
@@ -1454,3 +1454,178 @@ class TestUniqueFrontMatter:
         result = CliRunner().invoke(cli, args, input="---\nnumber: 1\n---\n")
 
         assert result.exit_code == 0
+
+
+class TestOrphanPages:
+    """MDL007, which looks for links to a file in other files."""
+
+    UNLINKED = "Page is not linked from any other page"
+    NOT_IN_INDEX = "Page is not linked from docs/adr/README.md"
+
+    @pytest.fixture
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Nothing links to docs/orphan.md but itself, and the index lacks ADR 2."""
+        (tmp_path / ".mdlint.toml").write_text(
+            "select = ['MDL001', 'MDL007']\nexclude = ['drafts']\n"
+            "rules.orphan-pages.exclude = ['README.md']\n\n"
+            "[[overrides]]\nfiles = ['docs/adr']\n"
+            "rules.orphan-pages.index = 'docs/adr/README.md'\n\n"
+            "[[overrides]]\nfiles = ['CHANGELOG.md']\nignore = ['orphan-pages']\n"
+        )
+        self.write(tmp_path / "README.md", "[a](docs/a.md)")
+        self.write(tmp_path / "CHANGELOG.md", "[c](docs/c.md)")
+        self.write(tmp_path / "docs" / "a.md", "[b](b.md#title)")
+        self.write(tmp_path / "docs" / "b.md", "Text")
+        self.write(tmp_path / "docs" / "c.md", "Text")
+        self.write(tmp_path / "docs" / "d.md", "Text")
+        self.write(tmp_path / "docs" / "orphan.md", "[Up](orphan.md)")
+        self.write(tmp_path / "docs" / "adr" / "README.md", "[1](1.md)")
+        self.write(tmp_path / "docs" / "adr" / "1.md", "[2](2.md)")
+        self.write(tmp_path / "docs" / "adr" / "2.md", "[d](../d.md)")
+        self.write(tmp_path / "drafts" / "a.md", "[orphan](../docs/orphan.md)")
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @staticmethod
+    def write(path: Path, text: str) -> None:
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(f"# Title\n\n{text}\n")
+
+    @staticmethod
+    def check(*args: str) -> dict[str, list[str]]:
+        """The messages for each file that has violations."""
+        result = CliRunner().invoke(cli, ["check", "--format", "json", *args])
+        return {
+            Path(f["path"]).as_posix(): [v["message"] for v in f["violations"]]
+            for f in json.loads(result.output)["files"]
+        }
+
+    @pytest.mark.parametrize("mode", [[], ["--fix"]])
+    def test_all_files(self, project: Path, mode: list[str]) -> None:
+        """Links count from pages that need an index, or for which the rule is off."""
+        assert self.check(*mode) == {
+            "docs/adr/2.md": [self.NOT_IN_INDEX],
+            "docs/orphan.md": [self.UNLINKED],
+        }
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("README.md", []),
+            ("docs/a.md", []),
+            ("docs/b.md", []),
+            ("docs/c.md", []),
+            ("docs/d.md", []),
+            ("docs/orphan.md", [UNLINKED]),
+            ("docs/adr/README.md", []),
+            ("docs/adr/1.md", []),
+            ("docs/adr/2.md", [NOT_IN_INDEX]),
+        ],
+    )
+    def test_single_file(self, project: Path, name: str, expected: list[str]) -> None:
+        """The result is the same as if all files were linted."""
+        assert self.check(name) == ({name: expected} if expected else {})
+
+    def test_from_a_subdirectory(self, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(project / "docs" / "adr")
+
+        assert self.check() == {"2.md": [self.NOT_IN_INDEX]}
+        assert self.check("..") == {
+            "../adr/2.md": [self.NOT_IN_INDEX],
+            "../orphan.md": [self.UNLINKED],
+        }
+
+    def test_links_from_ignored_files(self, project: Path) -> None:
+        (project / ".git").mkdir()
+        (project / ".gitignore").write_text("build\n")
+        self.write(project / "build" / "index.md", "[orphan](../docs/orphan.md)")
+
+        assert self.check("docs/orphan.md") == {"docs/orphan.md": [self.UNLINKED]}
+        assert self.check("--no-ignore", "docs/orphan.md") == {}
+
+    def test_excluded_index(self, project: Path) -> None:
+        reported = self.check("--extend-exclude", "docs/adr/README.md", "docs/adr")
+
+        assert reported == {"docs/adr/2.md": [self.NOT_IN_INDEX]}
+
+    def test_unreadable_files(self, project: Path) -> None:
+        (project / "docs" / "latin1.md").write_bytes(b"[orphan](orphan.md) \xe9\n")
+
+        assert self.check("docs/orphan.md") == {"docs/orphan.md": [self.UNLINKED]}
+        assert self.check("docs/orphan.md", "docs/latin1.md") == {
+            "docs/latin1.md": [],
+            "docs/orphan.md": [self.UNLINKED],
+        }
+
+    def test_symlink(self, project: Path) -> None:
+        """A link to a symlink is a link to the page."""
+        (project / "docs" / "link.md").symlink_to("orphan.md")
+        self.write(project / "docs" / "b.md", "[link](link.md)")
+
+        assert self.check("docs") == {"docs/adr/2.md": [self.NOT_IN_INDEX]}
+
+    def test_links_from_a_symlink(self, project: Path) -> None:
+        """Its links start from its own directory, so they differ from those of its target."""
+        self.write(project / "docs" / "home.md", "[orphan](docs/orphan.md)")
+        (project / "README.md").unlink()
+        (project / "README.md").symlink_to("docs/home.md")
+
+        assert self.check("docs/home.md", "docs/orphan.md") == {}
+
+    def test_config_in_a_directory_of_its_own(self, project: Path) -> None:
+        (project / "ci").mkdir()
+        config = project / "ci" / "mdlint.toml"
+        config.write_text("rules.orphan-pages.exclude = ['../README.md']\n")
+        args = ("--config", str(config), "--select", "orphan-pages")
+
+        assert self.check(*args, "docs/a.md") == {}
+        assert self.check(*args, "docs/orphan.md", "--extend-exclude", "drafts") == {
+            "docs/orphan.md": [self.UNLINKED]
+        }
+
+    def test_links_that_cannot_be_followed(self, project: Path) -> None:
+        """A symlink to itself, and a file in a directory that can be listed but not entered."""
+        (project / "loop.md").symlink_to("loop.md")
+        locked = project / "locked"
+        self.write(locked / "a.md", "Text")
+        self.write(project / "README.md", "[l](loop.md) [s](locked/a.md) [a](docs/a.md)")
+        locked.chmod(0o444)
+        try:
+            reported = self.check("README.md", "docs/a.md")
+        finally:
+            locked.chmod(0o700)
+
+        assert reported == {}
+
+    @pytest.mark.parametrize("name", ["docs/orphan.md", "docs/adr/2.md"])
+    def test_suppressed(self, project: Path, name: str) -> None:
+        path = project / name
+        path.write_text(f"<!-- mdlint: disable orphan-pages -->\n\n{path.read_text()}")
+
+        assert self.check(name) == {}
+
+    def test_unused_suppression(self, project: Path) -> None:
+        """It is only known to be unused if one index decides."""
+        for name in ("docs/b.md", "docs/adr/1.md"):
+            path = project / name
+            path.write_text(f"<!-- mdlint: disable orphan-pages -->\n\n{path.read_text()}")
+
+        assert self.check("docs/b.md", "docs/adr/1.md") == {
+            "docs/adr/1.md": ["Unused suppression: MDL007"]
+        }
+
+    def test_worker_processes(self, project: Path) -> None:
+        """Enough files to be read in parallel, both linted ones and others."""
+        for i in range(Linter._PARALLEL_THRESHOLD):
+            self.write(project / "docs" / f"{i}.md", f"[next]({i + 1}.md)")
+
+        assert self.check("docs/orphan.md") == {"docs/orphan.md": [self.UNLINKED]}
+        assert list(self.check()) == ["docs/0.md", "docs/adr/2.md", "docs/orphan.md"]
+
+    def test_stdin(self, project: Path) -> None:
+        for option in ("exclude=['a.md']", "index='README.md'"):
+            args = ["check", "-c", f"MDL007.{option}", "--select", "MDL007", "-"]
+
+            result = CliRunner().invoke(cli, args, input="# Title\n")
+
+            assert result.exit_code == 0, result.output
