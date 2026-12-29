@@ -93,6 +93,9 @@ To publish lint results in your CI system's test report, save the JUnit XML outp
 mdlint check --format junit docs/ > mdlint.xml
 ```
 
+mdlint exits with a non-zero status when it finds violations. Configure your CI job to upload the report even
+when the check fails. For example, in GitLab CI, set `when: always` under `artifacts` in the job that runs mdlint.
+
 The `mdlint` suite has one test case per file, named by its path relative to the current directory. Clean files pass.
 A file with violations has one failure. The message shows the first violation with its path, line, column and rule ID.
 The details list every violation in that file. Files that could not be read appear as errors.

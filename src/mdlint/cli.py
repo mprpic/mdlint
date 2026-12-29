@@ -312,7 +312,7 @@ def check(
     if output_format == "json":
         click.echo(format_json(result))
     elif output_format == "junit":
-        click.echo(format_junit(result).encode("utf-8"))
+        click.echo(format_junit(result))
     else:
         print_results(result, show_context=show_context)
 

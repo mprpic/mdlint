@@ -79,9 +79,14 @@ class TestJUnitFormatter:
         assert suite.attrib == {"name": "mdlint", "tests": "0", "failures": "0", "errors": "0"}
         assert len(suite) == 0
 
-    def test_characters_forbidden_in_xml(self) -> None:
-        file = FileResult(path=Path("a-\udce9.md"), error="invalid <name> & \x01")
-        root = ElementTree.fromstring(format_junit(LintResult(files=[file])))
+    @pytest.mark.parametrize(
+        "char", ["\x00", "\x08", "\x0b", "\x0c", "\x0e", "\x1f", "\ufffe", "\uffff"]
+    )
+    def test_characters_forbidden_in_xml(self, char: str) -> None:
+        file = FileResult(path=Path("a-\udce9.md"), error=f"invalid <name> & {char}")
+        xml = format_junit(LintResult(files=[file]))
+        assert xml.isascii()
+        root = ElementTree.fromstring(xml)
         case = root.find("testsuite/testcase")
         assert case is not None
         assert case.attrib["name"] == "a-\ufffd.md"

@@ -109,19 +109,24 @@ class TestCLICheck:
         monkeypatch.chdir(tmp_path)
         Path("clean.md").write_text("# Title\n")
         Path("a & b.md").write_text("# One\n\n### Three\n\n##### Five\n")
+        Path("東京.md").write_text("# One\n\n### Three\n")
         Path("broken.md").write_bytes(b"\xff")
 
         args = ["check", "--format", "junit", "--select", "MD001", str(tmp_path)]
         result = CliRunner().invoke(cli, args)
 
         assert result.exit_code == 1
+        assert result.stdout_bytes.isascii()
         root = ElementTree.fromstring(result.stdout_bytes)
         assert root.tag == "testsuites"
         suite = root.find("testsuite")
         assert suite is not None
-        assert suite.attrib == {"name": "mdlint", "tests": "3", "failures": "1", "errors": "1"}
+        assert suite.attrib == {"name": "mdlint", "tests": "4", "failures": "2", "errors": "1"}
         cases = {case.attrib["name"]: case for case in suite.findall("testcase")}
-        assert set(cases) == {"clean.md", "a & b.md", "broken.md"}
+        assert set(cases) == {"clean.md", "a & b.md", "broken.md", "東京.md"}
+        for name, case in cases.items():
+            assert case.attrib["file"] == name
+        assert cases["東京.md"].find("failure") is not None
         assert len(cases["clean.md"]) == 0
         error = cases["broken.md"].find("error")
         assert error is not None
@@ -133,6 +138,14 @@ class TestCLICheck:
             failure.attrib["message"],
             "a & b.md:5:1 MD001 Heading level increased from h3 to h5, expected h4",
         ]
+
+    def test_junit_respects_stdout_encoding(self, tmp_path: Path) -> None:
+        path = tmp_path / "clean.md"
+        path.write_text("# Title\n")
+        result = CliRunner(charset="utf-16").invoke(cli, ["check", "--format", "junit", str(path)])
+
+        assert result.exit_code == 0
+        assert ElementTree.fromstring(result.stdout_bytes.decode("utf-16")).tag == "testsuites"
 
     def test_junit_only_read_errors(self, tmp_path: Path) -> None:
         path = tmp_path / "invalid.md"

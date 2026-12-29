@@ -34,4 +34,6 @@ def format_junit(result: LintResult) -> str:
             ElementTree.SubElement(case, "failure", message=messages[0]).text = "\n".join(messages)
 
     ElementTree.indent(root)
-    return _INVALID_XML.sub("\ufffd", ElementTree.tostring(root, encoding="unicode"))
+    # Keep paths intact when a shell decodes and re-encodes redirected output.
+    xml = _INVALID_XML.sub("\ufffd", ElementTree.tostring(root, encoding="unicode"))
+    return xml.encode("ascii", "xmlcharrefreplace").decode("ascii")

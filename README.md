@@ -11,7 +11,7 @@ A Python Markdown linter that checks files for style and formatting violations.
 
 - **50+ built-in rules** covering headings, lists, whitespace, links, code blocks, and more
 - **Configurable** via `.mdlint.toml` or `pyproject.toml` with per-rule settings
-- **Multiple output formats** including human-readable terminal output and JSON
+- **Multiple output formats** including human-readable terminal output, JSON and JUnit XML
 - **Gitignore-aware** file discovery that respects `.gitignore` patterns
 - **Auto-fix support** via `--fix` to automatically correct fixable violations
 - **stdin support** for integration with editors and CI pipelines
@@ -59,6 +59,9 @@ mdlint check docs/
 
 # JSON output
 mdlint check --format json docs/
+
+# JUnit XML for CI test reports
+mdlint check --format junit docs/ > mdlint.xml
 ```
 
 ### Auto-fix violations
