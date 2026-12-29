@@ -4,7 +4,7 @@ from xml.etree import ElementTree
 
 from mdlint.config import relative_path
 from mdlint.linter import LintResult
-from mdlint.output import one_line
+from mdlint.output.text import one_line
 
 # ElementTree escapes markup, but XML 1.0 forbids these characters even in text.
 # A filename may contain control characters or surrogate-escaped bytes.

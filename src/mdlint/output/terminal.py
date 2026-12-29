@@ -4,7 +4,7 @@ from rich.text import Text
 from rich_click import format_filename
 
 from mdlint.linter import LintResult
-from mdlint.output import one_line
+from mdlint.output.text import one_line
 
 
 def _pluralize(count: int, word: str) -> str:
