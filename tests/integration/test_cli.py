@@ -1568,7 +1568,8 @@ class TestOrphanPages:
         """Its links start from its own directory, so they differ from those of its target."""
         self.write(project / "docs" / "home.md", "[orphan](docs/orphan.md)")
         (project / "README.md").unlink()
-        (project / "README.md").symlink_to("docs/home.md")
+        # Windows does not follow a target with forward slashes, which a Path avoids
+        (project / "README.md").symlink_to(Path("docs/home.md"))
 
         assert self.check("docs/home.md", "docs/orphan.md") == {}
 
