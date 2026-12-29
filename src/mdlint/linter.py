@@ -16,7 +16,6 @@ from typing import Any, Literal
 from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
 from mdlint.paths import relative_path
-from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.mdl005 import MDL005, MDL005Config, UniqueValue, unique_values
@@ -27,6 +26,7 @@ from mdlint.rules.mdl007 import (
     page_identity,
     read_linked_pages,
 )
+from mdlint.rules.registry import RULE_REGISTRY
 from mdlint.suppression import filter_suppressed, find_unused_directives
 from mdlint.violation import Violation
 

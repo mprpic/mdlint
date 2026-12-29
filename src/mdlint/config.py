@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from mdlint.paths import matches_patterns, relative_path
-from mdlint.rules import RULE_REGISTRY, resolve_rule_id
 from mdlint.rules.base import RuleConfig
+from mdlint.rules.registry import RULE_REGISTRY, resolve_rule_id
 
 _TYPE_NAMES: dict[Any, str] = {bool: "boolean", int: "integer", str: "string"}
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from mdlint.rules import RULE_REGISTRY
+from mdlint.rules.registry import RULE_REGISTRY
 from tests.conftest import load_fixture
 
 

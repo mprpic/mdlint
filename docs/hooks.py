@@ -9,7 +9,7 @@ from typing import Literal, get_args, get_origin
 
 from mkdocs.utils import get_relative_url
 
-from mdlint.rules import RULE_REGISTRY
+from mdlint.rules.registry import RULE_REGISTRY
 
 _RULE_PAGE_RE = re.compile(r"^rules/(mdl?\d+)\.md$")
 
@@ -18,13 +18,13 @@ _nav = None
 
 def on_config(config):
     """Reload rule modules so that live-reload picks up source changes."""
-    # Reload individual rule modules first, then the package itself
+    # Reload individual rule modules first, then the registry,
     # so RULE_REGISTRY is rebuilt from fresh module state.
     global RULE_REGISTRY
     for name in sorted(k for k in sys.modules if k.startswith("mdlint.rules.md")):
         importlib.reload(sys.modules[name])
-    importlib.reload(sys.modules["mdlint.rules"])
-    from mdlint.rules import RULE_REGISTRY  # noqa: PLC0415
+    importlib.reload(sys.modules["mdlint.rules.registry"])
+    from mdlint.rules.registry import RULE_REGISTRY  # noqa: PLC0415
 
 
 def _build_rule_doc(rule_id: str) -> str:

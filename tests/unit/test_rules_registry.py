@@ -1,6 +1,6 @@
 import pytest
 
-from mdlint.rules import resolve_rule_id
+from mdlint.rules.registry import resolve_rule_id
 
 
 class TestResolveRuleId:

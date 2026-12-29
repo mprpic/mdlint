@@ -21,7 +21,6 @@ from mdlint.config import (
     resolve_file_config,
     resolve_rule_names,
 )
-from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import RuleConfig
 from mdlint.rules.md003 import MD003Config
 from mdlint.rules.md007 import MD007Config
@@ -32,6 +31,7 @@ from mdlint.rules.md044 import MD044Config
 from mdlint.rules.mdl002 import MDL002Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
 from mdlint.rules.mdl005 import KeySchema, MDL005Config
+from mdlint.rules.registry import RULE_REGISTRY
 from tests.conftest import fixture_path
 
 

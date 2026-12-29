@@ -16,12 +16,12 @@ import pytest
 
 from mdlint.document import Document
 from mdlint.linter import Linter
-from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import RuleConfig
 from mdlint.rules.md043 import MD043Config
 from mdlint.rules.md044 import MD044Config
 from mdlint.rules.md054 import MD054Config
 from mdlint.rules.mdl003 import ForbiddenPattern, MDL003Config
+from mdlint.rules.registry import RULE_REGISTRY
 from tests.conftest import FIXTURES_DIR
 
 # A changed document, and where each 1-indexed line of the original starts in it: its line number

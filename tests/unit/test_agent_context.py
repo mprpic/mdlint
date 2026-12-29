@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mdlint.rules import RULE_REGISTRY
+from mdlint.rules.registry import RULE_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RULE_IDS = sorted(rule_id.lower() for rule_id in RULE_REGISTRY)

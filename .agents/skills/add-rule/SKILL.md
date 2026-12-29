@@ -40,7 +40,7 @@ is written.
 
 ## 2. Register it
 
-Import the class and add it to `RULE_REGISTRY` in `src/mdlint/rules/__init__.py`.
+Import the class and add it to `RULE_REGISTRY` in `src/mdlint/rules/registry.py`.
 
 ## 3. Add fixtures and tests
 

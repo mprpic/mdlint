@@ -2,8 +2,8 @@ from pathlib import Path
 
 from mdlint.document import Document
 from mdlint.linter import Linter
-from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.mdl001 import MDL001, MDL001Config
+from mdlint.rules.registry import RULE_REGISTRY
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
