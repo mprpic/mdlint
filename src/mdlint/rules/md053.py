@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from itertools import chain
 
 from mdlint.document import (
     Document,
@@ -6,6 +7,7 @@ from mdlint.document import (
     is_blank_line,
     normalize_reference_label,
 )
+from mdlint.edits import safe_edits
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -140,17 +142,20 @@ Here is a [used link][example].
         definitions, unused = self._unused_labels(document, config)
         rendered = Document.render_html(document.content)
 
-        lines_to_remove: set[int] = set()
-        for label, label_definitions in definitions.items():
-            removable = label_definitions if label in unused else label_definitions[1:]
-            for definition in removable:
-                prefix = document.container_prefix(definition.start_line)
-                if prefix.replace(">", "").strip():
-                    continue
-                trial = lines_to_remove | set(range(definition.start_line, definition.end_line + 1))
-                if Document.render_html(self._remove_lines(document, trial)) == rendered:
-                    lines_to_remove = trial
+        # If one of several definitions in a row has to stay, it is the last one tried. Going by
+        # label tries a duplicate before a definition first seen next to it, so it is removed.
+        removable = [
+            range(definition.start_line, definition.end_line + 1)
+            for label, label_definitions in definitions.items()
+            for definition in (label_definitions if label in unused else label_definitions[1:])
+            if not document.container_prefix(definition.start_line).replace(">", "").strip()
+        ]
 
+        def keeps_rendering(removed: list[range]) -> bool:
+            without = self._remove_lines(document, set(chain.from_iterable(removed)))
+            return Document.render_html(without) == rendered
+
+        lines_to_remove = set(chain.from_iterable(safe_edits(removable, keeps_rendering)))
         if not lines_to_remove:
             return None
         return self._remove_lines(document, lines_to_remove)

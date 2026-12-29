@@ -528,3 +528,47 @@ More text.
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_fix_keeps_one_definition_of_separating_run(
+        self, rule: MD053, config: MD053Config
+    ) -> None:
+        """One definition is enough to separate two lists, and it is not a duplicate."""
+        content = load_fixture("md053", "separating_definition_run.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [5, 16, 10, 11, 15, 22]
+
+        fixed = rule.fix(doc, config)
+
+        assert fixed is not None
+        remaining = Document(Path("test.md"), fixed).reference_definition_entries
+        assert [definition.label for definition in remaining] == ["used", "second", "third"]
+        assert Document.render_html(fixed) == Document.render_html(content)
+
+    @pytest.mark.parametrize(("separating", "most_renderings"), [(0, 2), (1, 20)])
+    def test_fix_renderings_do_not_grow_with_definitions(
+        self,
+        rule: MD053,
+        config: MD053Config,
+        monkeypatch: pytest.MonkeyPatch,
+        separating: int,
+        most_renderings: int,
+    ) -> None:
+        """Rendering a long document once per definition took many times as long as linting it."""
+        unused = "".join(f"[unused{n}]: https://example.com/{n}\n" for n in range(200))
+        separated = "- a\n\n[separator]: https://example.com\n\n- b\n\n" * separating
+        doc = Document(Path("test.md"), f"# Test\n\n{separated}Text.\n\n{unused}")
+        renderings: list[str] = []
+        render_html = Document.render_html
+
+        def counting_render_html(content: str) -> str:
+            renderings.append(content)
+            return render_html(content)
+
+        monkeypatch.setattr(Document, "render_html", counting_render_html)
+
+        fixed = rule.fix(doc, config)
+
+        assert fixed is not None
+        assert fixed.count("]: ") == separating
+        assert len(renderings) <= most_renderings
