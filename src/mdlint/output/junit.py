@@ -2,9 +2,9 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree
 
-from mdlint.config import relative_path
 from mdlint.linter import LintResult
 from mdlint.output.text import one_line
+from mdlint.paths import relative_path
 
 # ElementTree escapes markup, but XML 1.0 forbids these characters even in text.
 # A filename may contain control characters or surrogate-escaped bytes.

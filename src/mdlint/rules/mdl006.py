@@ -12,7 +12,7 @@ _WORD = re.compile(r"\S+")
 class MDL006Config(RuleConfig):
     """Configuration for MDL006 rule."""
 
-    limits = ("max_lines", "max_words")
+    needs_one_of = ("max_lines", "max_words")
 
     max_lines: int = field(
         default=0,

@@ -1,6 +1,5 @@
 import copy
 import dataclasses
-import fnmatch
 import json
 import os
 import re
@@ -11,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
+from mdlint.paths import matches_patterns, relative_path
 from mdlint.rules import RULE_REGISTRY, resolve_rule_id
 from mdlint.rules.base import RuleConfig
 
@@ -162,42 +162,6 @@ def resolve_rule_names(names: Iterable[str]) -> list[str]:
     if unknown:
         raise ConfigError(f"Unknown rule(s): {', '.join(unknown)}")
     return resolved
-
-
-def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -> bool:
-    """Whether a file matches any pattern of a list such as `exclude` or an override's `files`.
-
-    A pattern that names an existing directory matches every file below it, and one that names an
-    existing file matches that file. Any other pattern is a glob, matched against the path as
-    given and against each of its parts.
-
-    Args:
-        path: File path. If relative, it starts at `base`.
-        patterns: Paths and glob patterns.
-        base: Directory that patterns naming a file or directory are relative to.
-    """
-    resolved = (base / path).resolve()
-    for pattern in patterns:
-        named = base / pattern
-        if named.is_dir():
-            if resolved.is_relative_to(named.resolve()):
-                return True
-        elif named.is_file():
-            if resolved == named.resolve():
-                return True
-        elif any(fnmatch.fnmatch(part, pattern) for part in (str(path), *path.parts)):
-            return True
-    return False
-
-
-def relative_path(path: Path, base: Path) -> Path:
-    """The path of a file as seen from a directory, for patterns that are relative to it."""
-    # Only the parent is resolved, so that globs see a symlink under its own name
-    path = path.parent.resolve() / path.name
-    try:
-        return Path(os.path.relpath(path, base))
-    except ValueError:
-        return path  # On another Windows drive than the directory, so there is no relative path
 
 
 @dataclass
@@ -585,11 +549,11 @@ def load_config(config_path: str | tuple[str, ...] | None = None) -> Configurati
         raise ConfigError(f"{source}: {e}") from None
 
 
-def check_limits(config: Configuration, rule_ids: Iterable[str]) -> None:
-    """Reject rules that are turned on by name but lack a limit they need to check anything.
+def check_needed_options(config: Configuration, rule_ids: Iterable[str]) -> None:
+    """Reject rules that are turned on by name but lack an option they need to check anything.
 
     Without this, a rule that someone turned on would silently pass every file. All rules run by
-    default, so rules that no setting names are not a mistake. One limit anywhere is enough,
+    default, so rules that no setting names are not a mistake. One option anywhere is enough,
     because an override may add it to options that are set elsewhere.
 
     Args:
@@ -597,7 +561,7 @@ def check_limits(config: Configuration, rule_ids: Iterable[str]) -> None:
         rule_ids: IDs of the rules that settings or command-line flags name.
 
     Raises:
-        ConfigError: If neither the top-level settings nor an override set a limit for a rule.
+        ConfigError: If neither the top-level settings nor an override set such an option.
     """
     enabled = config.enabled_rules.union(*(override.select for override in config.overrides))
     for rule_id in rule_ids:
@@ -605,10 +569,12 @@ def check_limits(config: Configuration, rule_ids: Iterable[str]) -> None:
             continue
         rule_config = config.rules[rule_id]
         tables = [vars(rule_config), *(o.rules.get(rule_id, {}) for o in config.overrides)]
-        names = rule_config.limits
-        if names and not any(table.get(name, 0) > 0 for table in tables for name in names):
+        names = rule_config.needs_one_of
+        values = [table.get(name) for table in tables for name in names]
+        # A limit of 0 or less is no limit
+        if names and not any(v > 0 if isinstance(v, int) else v for v in values):
             raise ConfigError(
-                f"{rule_id} ({RULE_REGISTRY[rule_id].name}): Set at least one of its limits: "
+                f"{rule_id} ({RULE_REGISTRY[rule_id].name}): Set at least one of these options: "
                 f"{', '.join(names)}"
             )
 
@@ -624,11 +590,12 @@ def build_configuration(
     Args:
         config_data: Parsed settings, in the shape of a .mdlint.toml file.
         source: Where the settings came from, recorded on the Configuration.
-        partial: Whether other settings will be merged with these, so that a limit that a rule
+        partial: Whether other settings will be merged with these, so that an option that a rule
             needs may still be missing.
 
     Raises:
-        ConfigError: If a key, rule name or option value is invalid, or a rule lacks a limit.
+        ConfigError: If a key, rule name or option value is invalid, or a rule lacks an
+            option that it needs.
     """
     _check_keys(config_data, _TOP_LEVEL_KEYS)
 
@@ -647,7 +614,7 @@ def build_configuration(
         named = resolve_rule_names(config_data.get("rules", {})) + config.select
         for override in config.overrides:
             named += [*override.rules, *override.select]
-        check_limits(config, named)
+        check_needed_options(config, named)
     return config
 
 

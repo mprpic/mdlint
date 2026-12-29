@@ -558,8 +558,8 @@ class TestLimits:
         ],
     )
     def test_missing(self, data: dict) -> None:
-        message = r"^MDL006 \(max-length\): Set at least one of its limits: max_lines, max_words$"
-        with pytest.raises(ConfigError, match=message):
+        message = "MDL006 (max-length): Set at least one of these options: max_lines, max_words"
+        with pytest.raises(ConfigError, match=f"^{re.escape(message)}$"):
             build_configuration(data)
 
     @pytest.mark.parametrize(
@@ -578,6 +578,16 @@ class TestLimits:
     )
     def test_not_missing(self, data: dict) -> None:
         build_configuration(data)
+
+    @pytest.mark.parametrize("options", [{}, {"index": "", "exclude": []}, {"root": "docs"}])
+    def test_missing_option_that_is_not_a_limit(self, options: dict) -> None:
+        message = "MDL007 (orphan-pages): Set at least one of these options: index, exclude"
+        with pytest.raises(ConfigError, match=f"^{re.escape(message)}$"):
+            build_configuration({"rules": {"orphan-pages": options}})
+
+    @pytest.mark.parametrize("options", [{"index": "README.md"}, {"exclude": ["README.md"]}])
+    def test_option_that_is_not_a_limit(self, options: dict) -> None:
+        build_configuration({"rules": {"orphan-pages": options}})
 
     def test_inline_values_are_checked_together(self) -> None:
         values = ("select=['max-length']", "max-length.include_front_matter=true")
