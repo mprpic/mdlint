@@ -31,7 +31,8 @@ class Rule(ABC, Generic[ConfigT]):
     config_class: type[RuleConfig] = RuleConfig
 
     # Whether fix() only changes how the Markdown is written, not what it renders. The fix
-    # engine discards such a fix if the rendered HTML changes, leaving the violation reported.
+    # engine leaves out the parts of such a fix that change the rendered HTML, and their
+    # violations are still reported.
     preserves_rendering: bool = False
 
     # Whether the rule needs the document's own path, for its name or to find files around it, so

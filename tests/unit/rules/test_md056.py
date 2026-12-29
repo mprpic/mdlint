@@ -163,3 +163,10 @@ class TestMD056:
         doc = Document(Path("test.md"), content)
 
         assert [v.line for v in rule.check(doc, config)] == []
+
+    def test_tag_below_table(self, rule: MD056, config: MD056Config) -> None:
+        """A tag alone on the line below a table is not a row with too few cells."""
+        content = '| a | b |\n| --- | --- |\n| 1 | 2 |\n<img src="x.png">\n'
+        doc = Document(Path("test.md"), content)
+
+        assert rule.check(doc, config) == []

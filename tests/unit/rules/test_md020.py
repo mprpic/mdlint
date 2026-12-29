@@ -332,3 +332,18 @@ class TestMD020:
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_other_blocks_ignored(self, rule: MD020, config: MD020Config) -> None:
+        """Hashes around a table row or a line of a Setext heading or link title are text."""
+        doc = Document(Path("test.md"), load_fixture("md020", "other_blocks.md"))
+
+        assert [v.line for v in rule.check(doc, config)] == [19, 21, 24]
+        assert rule.fix(doc, config) == load_fixture("md020", "other_blocks_fixed.md")
+
+    def test_front_matter_ignored(self, rule: MD020, config: MD020Config) -> None:
+        """Comments in front matter are not headings, so only the body is reported and fixed."""
+        content = load_fixture("md020", "front_matter.md")
+        doc = Document(Path("test.md"), content)
+
+        assert [v.line for v in rule.check(doc, config)] == [6]
+        assert rule.fix(doc, config) == content.replace("#Missing both#", "# Missing both #")

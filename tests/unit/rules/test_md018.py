@@ -251,3 +251,17 @@ class TestMD018:
         doc = Document(Path("test.md"), "#First\n#Second\n#Third")
 
         assert rule.fix(doc, config) == "# First\n# Second\n# Third"
+
+    def test_other_blocks_ignored(self, rule: MD018, config: MD018Config) -> None:
+        """A hash that starts a table row, Setext heading or link title line is text."""
+        doc = Document(Path("test.md"), load_fixture("md018", "other_blocks.md"))
+
+        assert [v.line for v in rule.check(doc, config)] == [26]
+        assert rule.fix(doc, config) == load_fixture("md018", "other_blocks_fixed.md")
+
+    def test_fix_stops_at_table(self, rule: MD018, config: MD018Config) -> None:
+        """The fix for consecutive lines leaves a table right below the paragraph alone."""
+        doc = Document(Path("test.md"), load_fixture("md018", "paragraph_above_table.md"))
+
+        assert [v.line for v in rule.check(doc, config)] == [1]
+        assert rule.fix(doc, config) == load_fixture("md018", "paragraph_above_table_fixed.md")

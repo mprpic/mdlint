@@ -6,6 +6,7 @@ from markdown_it.rules_inline.state_inline import StateInline
 from markdown_it.token import Token
 
 from mdlint.document import Document, InlineText, Parser
+from mdlint.edits import safe_edits
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -167,42 +168,26 @@ def convertible_markers(
 ) -> list[tuple[int, int]]:
     """List the marker positions of the em/strong pairs that can change to another marker.
 
-    Shared by MD049 and MD050: a marker next to the same character merges into a longer
-    delimiter run, which can pair up differently (``**_a_**`` is not ``___a___``). If that
-    changes what renders, pairs with such a marker are left alone, which keeps the fix engine
-    from discarding the fixes in the rest of the file. So are pairs in brackets, which may hold
-    the label of a reference (``[__a__]``) that would no longer match its definition.
+    Shared by MD049 and MD050: some pairs render differently with the other marker. A marker next
+    to the same character merges into a longer delimiter run (``**_a_**`` is not ``___a___``), one
+    in the text may pair up with the new ones (``*a/_b*``), and emphasis in brackets may be the
+    label of a reference (``[__a__]``) that would no longer match its definition. Those pairs are
+    left alone, because the fix engine would leave out every change in the same top-level block.
     """
     if not pairs or not token.map:
         return []
     start, end = token.map
     # Quote markers inside a wrapped label would keep it from matching its definition.
     content = "\n".join(document._block_source(start, end))
-
-    def convert(positions: list[tuple[int, int]]) -> str:
-        return replace_markers(content, [(line - start, col) for line, col in positions], marker)
-
-    lines = convert([position for pair in pairs for position in pair]).split("\n")
-
-    def touches_marker(line_num: int, column: int) -> bool:
-        line = lines[line_num - start - 1]
-        after = column - 1 + len(marker)
-        return marker[0] in (line[column - 2 : column - 1], line[after : after + 1])
-
-    def in_brackets(line_num: int, column: int) -> bool:
-        before = lines[line_num - start - 1][: column - 1]
-        return before.rfind("[") > before.rfind("]")
-
-    separate = [pair for pair in pairs if not any(touches_marker(*pos) for pos in pair)]
-    outside = [pair for pair in pairs if not in_brackets(*pair[0])]
-    both = [pair for pair in separate if not in_brackets(*pair[0])]
     env = document._parse_env
     rendering = _OFFSET_PARSER.renderInline(content, env)
-    for candidates in filter(None, (pairs, separate, outside, both)):
-        positions = [position for pair in candidates for position in pair]
-        if _OFFSET_PARSER.renderInline(convert(positions), env) == rendering:
-            return positions
-    return []
+
+    def is_safe(candidates: list[tuple[tuple[int, int], ...]]) -> bool:
+        positions = [(line - start, column) for pair in candidates for line, column in pair]
+        converted = replace_markers(content, positions, marker)
+        return _OFFSET_PARSER.renderInline(converted, env) == rendering
+
+    return [position for pair in safe_edits(pairs, is_safe) for position in pair]
 
 
 @dataclass

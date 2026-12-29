@@ -4,6 +4,6 @@
 
 Then fenced:
 
-```python
+```
 fenced code
 ```

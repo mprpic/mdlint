@@ -55,16 +55,6 @@ class MD018(Rule[MD018Config]):
     # keycap. The second skips lines that have only whitespace after the hashes.
     ATX_MISSING_SPACE_PATTERN = re.compile(r"^(?!#\uFE0F?\u20E3)(#+)(?!\s*$)[^# \t]")
 
-    @staticmethod
-    def _continuation_lines(document: Document) -> set[int]:
-        """Return 1-indexed line numbers that are continuations of multi-line inline content."""
-        continuation: set[int] = set()
-        for token in document.tokens:
-            if token.type == "inline" and token.map and token.map[1] - token.map[0] > 1:
-                for line_num in range(token.map[0] + 2, token.map[1] + 1):
-                    continuation.add(line_num)
-        return continuation
-
     def _match_missing_space(self, line: str) -> re.Match[str] | None:
         """Match a line missing space after hash, unless MD020 reports it as a closed heading."""
         match = self.ATX_MISSING_SPACE_PATTERN.match(line)
@@ -74,34 +64,33 @@ class MD018(Rule[MD018Config]):
             return match
         return None
 
-    def _find_missing_space_lines(self, document: Document) -> list[int]:
-        """Return 1-indexed line numbers of lines missing space after hash."""
-        ignored_lines = (
-            document.code_block_lines
-            | document.html_block_lines
-            | document.front_matter_lines
-            | self._continuation_lines(document)
-        )
+    def _find_missing_space_paragraphs(self, document: Document) -> list[tuple[int, int]]:
+        """Return (start, end) lines of paragraphs whose first line is missing space after hash.
 
+        Without the space, the line is not a heading but starts a paragraph. In other blocks, such
+        as tables and Setext headings, a hash is text. The lines are 0-indexed, the end exclusive.
+        """
         return [
-            line_num
-            for line_num, line in enumerate(document.lines, start=1)
-            if line_num not in ignored_lines and self._match_missing_space(line)
+            (token.map[0], token.map[1])
+            for token in document.tokens
+            if token.type == "paragraph_open"
+            and token.map
+            and self._match_missing_space(document.lines[token.map[0]])
         ]
 
     def check(self, document: Document, config: MD018Config) -> list[Violation]:
         """Check for missing space after hash in atx headings."""
         violations: list[Violation] = []
 
-        for line_num in self._find_missing_space_lines(document):
+        for start, _ in self._find_missing_space_paragraphs(document):
             violations.append(
                 Violation(
-                    line=line_num,
+                    line=start + 1,
                     column=1,
                     rule_id=self.id,
                     rule_name=self.name,
                     message="No space after hash on atx style heading",
-                    context=document.get_line(line_num),
+                    context=document.lines[start],
                 )
             )
 
@@ -109,21 +98,22 @@ class MD018(Rule[MD018Config]):
 
     def fix(self, document: Document, config: MD018Config) -> str | None:
         """Fix missing space after hash in atx headings by inserting a space."""
-        matching_lines = self._find_missing_space_lines(document)
-        if not matching_lines:
+        paragraphs = self._find_missing_space_paragraphs(document)
+        if not paragraphs:
             return None
 
         lines = document.content.split("\n")
-        for line_num in matching_lines:
-            index = line_num - 1
+        for start, end in paragraphs:
             # The lines right below a reported line are part of its paragraph and not reported.
             # Once it is a heading, the next one starts a paragraph and needs the same fix.
-            while match := self._match_missing_space(lines[index]):
+            for index in range(start, end):
+                match = self._match_missing_space(lines[index])
+                if not match:
+                    break
                 hashes = match.group(1)
                 lines[index] = hashes + " " + lines[index][match.end(1) :]
-                index += 1
                 # More than six hashes never make a heading, so the paragraph goes on.
-                if len(hashes) > 6 or index == len(lines):
+                if len(hashes) > 6:
                     break
 
         return "\n".join(lines)

@@ -1,4 +1,3 @@
-import itertools
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -153,14 +152,6 @@ Another table with the same style:
             return None
 
         lines = document.content.split("\n")
-        # markdown-it tries a table before a list item, so the first row of a table that opens
-        # a list item would, without its leading pipe, turn the list marker into a cell of a
-        # table outside the list.
-        list_item_starts = {
-            table.map[0] + 1
-            for item, table in itertools.pairwise(document.tokens)
-            if item.type == "list_item_open" and table.type == "table_open" and table.map
-        }
 
         # Line number -> container prefix, row before and row after the fix
         rows: dict[int, tuple[str, str, str]] = {}
@@ -174,7 +165,7 @@ Another table with the same style:
 
             if not has_leading and expected_leading:
                 content = "| " + content
-            elif has_leading and not expected_leading and line_num not in list_item_starts:
+            elif has_leading and not expected_leading:
                 # The pipe before an empty cell stays: the next pipe would take its place and
                 # the row would lose the cell. The same goes for the pipe after one below. An
                 # escaped pipe there is text.
@@ -191,9 +182,9 @@ Another table with the same style:
 
             rows[line_num] = (prefix, original, content)
 
-        # Without its outer pipes a row can turn into another block ("- | -" is a list item) and
-        # a one-column table into a paragraph. Leaving such a table alone keeps the fix engine
-        # from discarding the fixes in the rest of the file.
+        # Without its outer pipes a row can turn into another block ("- | -" is a list item and
+        # "# | Step" a heading) and a one-column table into a paragraph. Such a table is left alone,
+        # because the fix engine would leave out every change in the same top-level block.
         for token in document.tokens:
             if token.type != "table_open" or not token.map:
                 continue

@@ -123,7 +123,13 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     ),
     (in_quote, "MD018"): (
         "looks only at the start of lines, as markdownlint does",
-        {"closed_headings.md", "consecutive_lines.md", "invalid.md"},
+        {
+            "closed_headings.md",
+            "consecutive_lines.md",
+            "invalid.md",
+            "other_blocks.md",
+            "paragraph_above_table.md",
+        },
     ),
     (in_quote, "MD020"): (
         "looks only at the start of lines, as markdownlint does",
@@ -133,6 +139,7 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
             "mismatched_hashes.md",
             "missing_left_space.md",
             "missing_right_space.md",
+            "other_blocks.md",
             "wide_spacing.md",
         },
     ),
@@ -184,7 +191,13 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     ),
     (in_list_item, "MD018"): (
         "looks only at the start of lines, as markdownlint does",
-        {"closed_headings.md", "consecutive_lines.md", "invalid.md"},
+        {
+            "closed_headings.md",
+            "consecutive_lines.md",
+            "invalid.md",
+            "other_blocks.md",
+            "paragraph_above_table.md",
+        },
     ),
     (in_list_item, "MD020"): (
         "looks only at the start of lines, as markdownlint does",
@@ -194,6 +207,7 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
             "mismatched_hashes.md",
             "missing_left_space.md",
             "missing_right_space.md",
+            "other_blocks.md",
             "wide_spacing.md",
         },
     ),

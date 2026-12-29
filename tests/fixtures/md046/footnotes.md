@@ -11,12 +11,12 @@ First,[^1] second,[^2] third[^3] and fourth.[^4]
 
         code in a note
 
-[^3]: ```text
+[^3]: ```
     fence on the marker line
     ```
 
 [^4]: The last note.
 
-```text
+```
 fence after a note
 ```

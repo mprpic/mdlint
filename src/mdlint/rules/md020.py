@@ -62,20 +62,22 @@ Missing spaces inside hashes on closed ATX style headings.
     )
 
     def _find_missing_space_lines(self, document: Document) -> list[tuple[int, str, re.Match[str]]]:
-        """Return list of (line_num, raw_line, match) for lines missing spaces."""
-        ignored_lines = document.code_block_lines | document.html_block_lines
+        """Return list of (line_num, raw_line, match) for lines missing spaces.
 
+        A line missing the first space is part of a paragraph, and one missing only the last is an
+        ATX heading. In other blocks, such as tables and Setext headings, the hashes are text.
+        """
         results: list[tuple[int, str, re.Match[str]]] = []
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in ignored_lines:
+        for token in document.tokens:
+            is_atx = token.type == "heading_open" and token.markup.startswith("#")
+            if not token.map or not (is_atx or token.type == "paragraph_open"):
                 continue
 
-            match = self.CLOSED_ATX_PATTERN.match(line)
-            if not match:
-                continue
-
-            if not match.group(2) or not match.group(4):
-                results.append((line_num, line, match))
+            for index in range(*token.map):
+                line = document.lines[index]
+                match = self.CLOSED_ATX_PATTERN.match(line)
+                if match and not (match.group(2) and match.group(4)):
+                    results.append((index + 1, line, match))
 
         return results
 

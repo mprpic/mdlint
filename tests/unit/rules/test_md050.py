@@ -389,10 +389,11 @@ class TestMD050Fix:
                 "adjacent_underscore.md",
                 [
                     ("**plain**", "__plain__"),
+                    ("**Note: _left_**", "__Note: _left___"),
                     ("**Note: _nested_**", "__Note: _nested___"),
                     ("**two**", "__two__"),
                 ],
-                [(3, 1), (5, 1), (5, 18), (9, 10)],
+                [(3, 1), (5, 1), (9, 10)],
             ),
             (
                 "adjacent_asterisk.md",
@@ -423,6 +424,27 @@ class TestMD050Fix:
         assert result == expected
         violations = rule.check(Document(Path("test.md"), result), config)
         assert [(v.line, v.column) for v in violations] == left
+
+    @pytest.mark.parametrize(
+        ("fixture", "old", "new"),
+        [
+            ("blocked_asterisk.md", "__", "**"),
+            ("blocked_underscore.md", "**", "__"),
+        ],
+    )
+    def test_fix_converts_around_blocked_pairs(
+        self, rule: MD050, config: MD050Config, fixture: str, old: str, new: str
+    ) -> None:
+        """A pair with the other marker in its text does not keep the rest from being fixed."""
+        content = load_fixture("md050", fixture)
+        expected = content
+        for word in ["first", "last", "one", "four", "a", "d", "g"]:
+            expected = expected.replace(f"{old}{word}{old}", f"{new}{word}{new}")
+
+        result = rule.fix(Document(Path("test.md"), content), config)
+
+        assert result == expected
+        assert Document.render_html(expected) == Document.render_html(content)
 
     def test_fix_skips_reference_labels(self, rule: MD050, config: MD050Config) -> None:
         """Fix leaves strong text that is also a reference label and converts the rest."""

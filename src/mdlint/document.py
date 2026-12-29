@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
-from markdown_it.rules_block import StateBlock
+from markdown_it.rules_block import StateBlock, html_block, table
 from markdown_it.rules_core import StateCore, block
 from markdown_it.rules_inline import StateInline, autolink, backtick, html_inline, image, link
 from markdown_it.token import Token
@@ -134,6 +134,30 @@ def _block_rule(corrected: MarkdownIt) -> Callable[[StateCore], None]:
                 return
 
     return parse_blocks
+
+
+def _table_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """Parse a table, unless its second line has only dashes, which make a Setext heading."""
+    if start_line + 1 < end_line:
+        second_line = state.src[state.bMarks[start_line + 1] : state.eMarks[start_line + 1]]
+        if not second_line.strip(" \t-"):
+            return False
+    return table(state, start_line, end_line, silent)
+
+
+def _html_block_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """Parse an HTML block, ending the table above it even if it starts with a tag like ``<br>``.
+
+    Such a tag alone on its line cannot end a paragraph. markdown-it also reads it as a table row,
+    while in GFM every line that starts another block ends a table.
+    """
+    if not silent or state.parentType != "table":
+        return html_block(state, start_line, end_line, silent)
+    line, token_count = state.line, len(state.tokens)
+    matched = html_block(state, start_line, end_line, False)
+    state.line = line
+    del state.tokens[token_count:]
+    return matched
 
 
 def _footnote_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
@@ -557,6 +581,14 @@ class Document:
             _footnote_rule,
             {"alt": ["paragraph", "reference", "blockquote"]},
         )
+        parser.block.ruler.at(
+            "html_block", _html_block_rule, {"alt": ["paragraph", "reference", "blockquote"]}
+        )
+        parser.block.ruler.at("table", _table_rule, {"alt": ["paragraph", "reference"]})
+        # markdown-it tries a table first, but in GFM a header row is a line that would be a
+        # paragraph on its own: "# | Step" is a heading and "- a | b" starts a list item.
+        after_other_blocks = {"table", "reference", "lheading", "paragraph"}
+        parser.block.ruler.__rules__.sort(key=lambda rule: rule.name in after_other_blocks)
         parser.inline.ruler.after("link", "footnote_reference", _footnote_reference_rule)
         for name, rule in {
             "autolink": autolink,

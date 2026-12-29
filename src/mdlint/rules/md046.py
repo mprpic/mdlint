@@ -149,8 +149,8 @@ Indented code block:
     def fix(self, document: Document, config: MD046Config) -> str | None:
         """Fix code block style by converting blocks to the configured style.
 
-        Blocks whose code would change, or that would merge into a neighbouring block, are
-        left as they are and stay reported.
+        Blocks whose code would change or lose its language, or that would merge into a
+        neighbouring block, are left as they are and stay reported.
         """
         expected_style, tokens_to_fix = self._find_mismatched_blocks(document, config)
 
@@ -214,13 +214,15 @@ Indented code block:
     ) -> list[str] | None:
         """Turn a fenced block into indented code, or return None if that changes the document.
 
-        Indented code cannot interrupt a paragraph, cannot start or end with a blank line,
-        continues a list item or footnote that precedes it, and merges with code blocks that are
-        only separated from it by blank lines.
+        Indented code cannot carry a language, cannot interrupt a paragraph, cannot start or end
+        with a blank line, continues a list item or footnote that precedes it, and merges with
+        code blocks that are only separated from it by blank lines.
         """
         tokens = document.tokens
         code_lines = self._code_lines(tokens[index])
 
+        if tokens[index].info.strip():
+            return None  # the language would be lost
         if start in marker_lines:
             return None  # removing the opening fence would remove the list or footnote marker
         if not code_lines[0].strip(" \t") or not code_lines[-1].strip(" \t"):
@@ -231,7 +233,9 @@ Indented code block:
             return None
         previous = self._previous_block(tokens, index)
         if previous is not None:
-            if previous.type in _ABSORBING_PREVIOUS:
+            # A fence with a language stays a fence, so nothing merges with it.
+            stays_fenced = previous.type == "fence" and previous.info.strip()
+            if previous.type in _ABSORBING_PREVIOUS and not stays_fenced:
                 return None
             if previous.type == "blockquote_open" and previous.map and previous.map[1] == start:
                 # The line above is the quote's own ">" line, and an indented line starting

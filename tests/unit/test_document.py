@@ -523,6 +523,63 @@ class TestFootnotes:
         assert expected.items() <= maps.items()
 
 
+class TestTablePrecedence:
+    """As in GFM, a line that starts another block is never a table's row."""
+
+    @pytest.mark.parametrize(
+        ("content", "block"),
+        [
+            ("# a | b\n--- | ---\n1 | 2\n", "heading_open"),
+            ("- a | b\n--- | ---\n1 | 2\n", "bullet_list_open"),
+            ("1. a | b\n--- | ---\n1 | 2\n", "ordered_list_open"),
+            ("> a | b\n--- | ---\n1 | 2\n", "blockquote_open"),
+            ("<!-- --> | b\n--- | ---\n1 | 2\n", "html_block"),
+            ("``` | b\n--- | ---\n1 | 2\n", "fence"),
+            ("a |\n---\n1 |\n", "heading_open"),
+            ("- a |\n  --- \t\n", "heading_open"),
+            ("text\n# a | b\n--- | ---\n", "heading_open"),
+        ],
+    )
+    def test_not_a_table(self, content: str, block: str) -> None:
+        types = [token.type for token in Document(Path("test.md"), content).tokens]
+        assert block in types
+        assert "table_open" not in types
+
+    def test_table_in_list_item(self) -> None:
+        """A table without leading pipes can start on the line of the list marker."""
+        doc = Document(Path("test.md"), "- a | b\n  --- | ---\n  1 | 2\n")
+        assert [token.type for token in doc.tokens[:3]] == [
+            "bullet_list_open",
+            "list_item_open",
+            "table_open",
+        ]
+
+    @pytest.mark.parametrize("line", ["<br>", '<img src="x.png">', "</b>", "<div>", "# a", "2. a"])
+    def test_table_ends(self, line: str) -> None:
+        """A tag alone on its line ends a table, although it cannot end a paragraph."""
+        doc = Document(Path("test.md"), f"| a | b |\n| --- | --- |\n| 1 | 2 |\n{line}\n")
+        assert [token.map for token in doc.tokens if token.type == "table_open"] == [[0, 3]]
+        # Looking for the end of the table leaves no tokens of the next block in it
+        assert sum(token.type == "html_block" for token in doc.tokens) == line.startswith("<")
+
+    def test_tag_does_not_end_paragraph(self) -> None:
+        """Only a table ends at a tag alone on its line."""
+        doc = Document(Path("test.md"), "text\n<br>\n")
+        assert [token.map for token in doc.tokens if token.type == "paragraph_open"] == [[0, 2]]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "text\na | b\n--- | ---\n",
+            "[a]: b|c\n--- | ---\n1 | 2\n",
+            "| # | b |\n| - | - |\n| <br> |\n",
+        ],
+    )
+    def test_still_a_table(self, content: str) -> None:
+        tokens = Document(Path("test.md"), content).tokens
+        assert [token.map[1] for token in tokens if token.type == "table_open" and token.map] == [3]
+
+
 class TestFenceDelimiterLines:
     @pytest.mark.parametrize(
         ("content", "expected"),
