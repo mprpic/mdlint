@@ -3,9 +3,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from mdlint.document import Document
-from mdlint.rules import resolve_rule_id
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
+from mdlint.rules.registry import resolve_rule_id
 from mdlint.violation import Violation
 
 DIRECTIVE_PATTERN = re.compile(

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from mdlint.config import matches_patterns
 from mdlint.linter import FileResult, Linter, LintResult, discover_files
-from mdlint.rules import RULE_REGISTRY
+from mdlint.rules.registry import RULE_REGISTRY
 from mdlint.violation import Violation
 from tests.conftest import fixture_path
 

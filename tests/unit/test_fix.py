@@ -5,12 +5,12 @@ import pytest
 from mdlint.config import build_rule_configs
 from mdlint.document import Document
 from mdlint.linter import MAX_FIX_PASSES, FileResult, Linter, LintResult
-from mdlint.rules import RULE_REGISTRY
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.md001 import MD001, MD001Config
 from mdlint.rules.md012 import MD012Config
 from mdlint.rules.md013 import MD013
 from mdlint.rules.md022 import MD022Config
+from mdlint.rules.registry import RULE_REGISTRY
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 

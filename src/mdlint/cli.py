@@ -31,8 +31,8 @@ from mdlint.output.json import format_json
 from mdlint.output.junit import format_junit
 from mdlint.output.terminal import print_results
 from mdlint.paths import matches_patterns
-from mdlint.rules import RULE_REGISTRY, resolve_rule_id
 from mdlint.rules.base import Rule
+from mdlint.rules.registry import RULE_REGISTRY, resolve_rule_id
 
 # Maximum width of rule documentation and help output; narrower terminals use their own width
 RULE_DOC_WIDTH = 120
