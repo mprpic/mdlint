@@ -32,7 +32,7 @@ parser found and maps them to lines and columns of the file. Do not search the l
 searches go wrong next to backslash escapes, table cells and unpaired markers.
 
 If the message does not make the fix obvious, set the violation's `hint`: one short sentence specific to the finding,
-not a copy of the docs. Text that the user configures for a rule, such as the `message` option of MDL004, also goes in
+not a copy of the docs. Text that the user configures for a rule, such as the `hint` option of MDL004, also goes in
 the hint, and the message still says what is wrong.
 
 Override `fix()` to make the rule fixable. Set `preserves_rendering = True` if the fix only changes how the Markdown

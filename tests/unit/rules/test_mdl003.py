@@ -9,7 +9,7 @@ from mdlint.rules.mdl003 import MDL003, ForbiddenPattern, MDL003Config
 from mdlint.violation import Violation
 from tests.conftest import load_fixture
 
-TODO = ForbiddenPattern(r"\bTODO\b", message="resolve TODOs")
+TODO = ForbiddenPattern(r"\bTODO\b", hint="resolve TODOs")
 
 
 def check(content: str, config: MDL003Config) -> list[Violation]:
@@ -27,7 +27,7 @@ class TestMDL003:
             patterns=[
                 TODO,
                 ForbiddenPattern(r"https?://wiki\.internal\b"),
-                ForbiddenPattern("acme cloud", message="now Acme Platform", ignore_case=True),
+                ForbiddenPattern("acme cloud", hint="now Acme Platform", ignore_case=True),
             ]
         )
 

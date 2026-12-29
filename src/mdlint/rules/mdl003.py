@@ -11,7 +11,7 @@ class ForbiddenPattern:
     """One entry of the `patterns` option."""
 
     pattern: str = field(metadata={"regex": True})
-    message: str = ""
+    hint: str = ""
     ignore_case: bool = False
 
 
@@ -24,9 +24,9 @@ class MDL003Config(RuleConfig):
         metadata={
             "description": (
                 "List of tables, one for each forbidden text. `pattern` is a Python regular "
-                "expression that is searched for in each line. `message` is a hint for the author, "
-                "shown below the violation. `ignore_case = true` makes the pattern match upper "
-                "and lower case alike."
+                "expression that is searched for in each line. `hint` tells the author what to do "
+                "instead. It is shown below the violation. `ignore_case = true` makes the pattern "
+                "match upper and lower case alike."
             ),
         },
     )
@@ -58,10 +58,10 @@ class MDL003(Rule[MDL003Config]):
         "```toml\n"
         "[rules.MDL003]\n"
         "patterns = [\n"
-        "  { pattern = '\\bTODO\\b', message = \"resolve TODOs before publishing\" },\n"
-        "  { pattern = 'https?://wiki\\.internal\\b', message = \"do not link to the internal "
+        "  { pattern = '\\bTODO\\b', hint = \"resolve TODOs before publishing\" },\n"
+        "  { pattern = 'https?://wiki\\.internal\\b', hint = \"do not link to the internal "
         'wiki" },\n'
-        '  { pattern = "acme cloud", message = "the product is now called Acme Platform", '
+        '  { pattern = "acme cloud", hint = "the product is now called Acme Platform", '
         "ignore_case = true },\n"
         "]\n"
         "```\n\n"
@@ -76,7 +76,7 @@ class MDL003(Rule[MDL003Config]):
     rationale = (
         "Some text must not be published: a placeholder, the address of an internal host, the "
         "old name of a product, or a notice that a publishing step adds by itself. It is easy "
-        "to miss in review, and a rule with a message can also tell the author what to write "
+        "to miss in review, and a rule with a hint can also tell the author what to write "
         "instead."
     )
 
@@ -105,7 +105,7 @@ TODO: describe the settings.
             (
                 re.compile(entry.pattern, re.IGNORECASE if entry.ignore_case else 0),
                 f"Text matches the forbidden pattern '{entry.pattern}'",
-                entry.message or None,
+                entry.hint or None,
             )
             for entry in config.patterns
         ]

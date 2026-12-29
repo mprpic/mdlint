@@ -52,7 +52,7 @@ Some violations come with a hint on how to fix them, on a line of its own. For e
 
 ```toml
 [rules.MDL003]
-patterns = [{ pattern = '\bTODO\b', message = "resolve TODOs before publishing" }]
+patterns = [{ pattern = '\bTODO\b', hint = "resolve TODOs before publishing" }]
 ```
 
 ```text

@@ -40,8 +40,8 @@ class TestMDL004:
             )
         ]
 
-    def test_configured_message_is_the_hint(self) -> None:
-        config = MDL004Config(pattern=PATTERN, message="use NNNN-short-title.md")
+    def test_configured_hint(self) -> None:
+        config = MDL004Config(pattern=PATTERN, hint="use NNNN-short-title.md")
 
         (violation,) = check("notes.md", config)
         assert violation.message == f"File name 'notes.md' does not match the pattern '{PATTERN}'"
