@@ -101,9 +101,11 @@ Another [bad link](#missing-section) here.
     # Pattern to match HTML name attribute (for <a> tags)
     HTML_NAME_PATTERN = re.compile(r"(?<!\S)name" + _ATTRIBUTE_VALUE, re.IGNORECASE)
 
-    # Pattern to match opening HTML tags, whose quoted attribute values may contain < and >
+    # Pattern to match opening HTML tags, whose quoted attribute values may contain < and >.
+    # The name and the space behind it are possessive, because the attributes match the same
+    # characters: without a closing ">", each way to split a long run would be tried.
     HTML_TAG_PATTERN = re.compile(
-        r"""<\s*([a-zA-Z][a-zA-Z0-9]*)\s*((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
+        r"""<\s*([a-zA-Z][a-zA-Z0-9]*+)\s*+((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
     )
 
     HEADING_TAG_PATTERN = re.compile(r"h[1-6]")

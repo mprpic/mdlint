@@ -8,8 +8,10 @@ from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.registry import resolve_rule_id
 from mdlint.violation import Violation
 
+# The names include the space around them. A separate pattern for that space could split a long
+# run of spaces in many ways.
 DIRECTIVE_PATTERN = re.compile(
-    r"^\s*<!--\s*mdlint:\s*(disable|enable|disable-next-line)(?:\s+([\w\s,-]+?))?\s*-->\s*$"
+    r"^\s*<!--\s*mdlint:\s*(disable|enable|disable-next-line)(\s[\w\s,-]*)?-->\s*$"
 )
 
 

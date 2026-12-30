@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -291,3 +292,11 @@ class TestMD021:
 
         assert rule.check(doc, config) == []
         assert rule.fix(doc, config) is None
+
+    def test_long_run_of_spaces(self, rule: MD021, config: MD021Config) -> None:
+        """The time does not explode when a long run of spaces is not before closing hashes."""
+        doc = Document(Path("test.md"), f"#{' ' * 1500}Title\n")
+
+        start = time.perf_counter()
+        assert rule.check(doc, config) == []
+        assert time.perf_counter() - start < 3

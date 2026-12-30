@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -783,3 +784,12 @@ Use `[Link](#Heading)` as example.
             (6, 34, "Link fragment #missing-d not found in document"),
         ]
         assert rule.fix(doc, config) == content.replace("#Link-Syntax", "#link-syntax")
+
+    @pytest.mark.parametrize("run", ["a", " "])
+    def test_long_unclosed_tag(self, rule: MD051, config: MD051Config, run: str) -> None:
+        """The time does not explode with the length of a tag that no ">" follows."""
+        doc = Document(Path("test.md"), f"<div>\n<a{run * 30_000}\n</div>\n")
+
+        start = time.perf_counter()
+        assert rule.check(doc, config) == []
+        assert time.perf_counter() - start < 3

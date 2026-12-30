@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -316,3 +317,36 @@ class TestMD026:
         result = rule.fix(doc, config)
         assert result == "# 标题\n\n## 标题\n\n### 标题\n\n#### 问题？\n"
         assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    @pytest.mark.parametrize(
+        ("heading", "fixed"),
+        [
+            ("# Fish &amp; chips;", "# Fish &amp; chips"),
+            ("# Fish &amp; chips &copy;;:", "# Fish &amp; chips &copy;"),
+            ("# :rocket: Launch:", "# :rocket: Launch"),
+            ("# Launch :one::two::", "# Launch :one::two:"),
+            ("# Ratio 1:2:3:", "# Ratio 1:2:3"),
+        ],
+    )
+    def test_fix_only_last_symbol_counts(
+        self, rule: MD026, config: MD026Config, heading: str, fixed: str
+    ) -> None:
+        """Only an entity or shortcode at the very end protects its punctuation."""
+        assert rule.fix(Document(Path("test.md"), heading), config) == fixed
+
+    @pytest.mark.parametrize(
+        ("heading", "fixed"),
+        [
+            pytest.param(f"# a{' ' * 60_000}b", None, id="spaces"),
+            pytest.param(f"# a{':' * 20_000}", "# a", id="colons"),
+        ],
+    )
+    def test_long_runs(
+        self, rule: MD026, config: MD026Config, heading: str, fixed: str | None
+    ) -> None:
+        """The time does not explode with the length of a run of spaces or punctuation."""
+        doc = Document(Path("test.md"), heading)
+
+        start = time.perf_counter()
+        assert rule.fix(doc, config) == fixed
+        assert time.perf_counter() - start < 3
