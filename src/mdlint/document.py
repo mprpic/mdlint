@@ -367,9 +367,11 @@ def _peel_containers(line: str, index: int, chain: list[_Container]) -> tuple[st
     return line[:pos], "".join(continuation)
 
 
-# An attribute of an HTML tag, as CommonMark defines it
+# An attribute of an HTML tag, as CommonMark defines it. Atomic, because a no-break space can both
+# separate attributes and be part of a value without quotes. If a failed match went back into an
+# attribute, it would try exponentially many ways to split the tag.
 _HTML_ATTRIBUTE = (
-    r"(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*"
+    r"(?>\s+[a-zA-Z_:][a-zA-Z0-9:._-]*"
     r"""(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)"""
 )
 
@@ -377,7 +379,7 @@ _HTML_ATTRIBUTE = (
 # comments, processing instructions, declarations and CDATA. Their whitespace includes line
 # breaks, so a tag can wrap onto the next line. Group 1 is the element name of an open tag.
 RAW_HTML_PATTERN = re.compile(
-    r"<([A-Za-z][A-Za-z0-9-]*)" + _HTML_ATTRIBUTE + r"*\s*/?>"
+    r"<([A-Za-z][A-Za-z0-9-]*)" + _HTML_ATTRIBUTE + r"*+\s*/?>"
     r"|</[A-Za-z][A-Za-z0-9-]*\s*>"
     r"|<!---?>|<!--(?:[^-]|-[^-]|--[^>])*-->"
     r"|<\?[\s\S]*?\?>"

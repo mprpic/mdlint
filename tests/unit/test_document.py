@@ -1,8 +1,10 @@
+import time
 from pathlib import Path
 
 import pytest
 
 from mdlint.document import (
+    RAW_HTML_PATTERN,
     Document,
     ReferenceDefinition,
     is_blank_line,
@@ -674,3 +676,38 @@ class TestTextBelowContainer:
         """Nothing is left of the first pass when a document is parsed again."""
         doc = Document(Path("test.md"), "[r]: u\n\n   1. [r]\n    ```\n")
         assert len(doc.reference_definition_entries) == 1
+
+
+class TestRawHtmlPattern:
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "<a\tb\n=\r\nc\fd\v/>",
+            "</a\n>",
+            "<a b=c\u00a0d e='\u00a0' f=\"\u2028\">",  # part of the values
+            # Not CommonMark, but browsers accept these in an HTML block
+            "<a b='c'\u00a0d>",
+            "<a b=\u00a0'c'\u00a0/>",
+        ],
+    )
+    def test_whitespace_in_tag(self, tag: str) -> None:
+        match = RAW_HTML_PATTERN.search(f"x {tag} >")
+
+        assert match is not None
+        assert match.group() == tag
+
+    def test_value_without_quotes_is_not_split(self) -> None:
+        """The value goes on after a no-break space, so a second "=" cannot follow."""
+        assert RAW_HTML_PATTERN.search("<a b=c\u00a0d=e>") is None
+
+    @pytest.mark.parametrize("unit", ["\u00a0a\u00a0a=a", " b=\u00a0a"])
+    def test_unclosed_tag_with_no_break_spaces(self, unit: str) -> None:
+        """Each of them could be read in two ways, which doubled the time of a failed match."""
+        content = "<a b=a" + unit * 24 + "<"
+
+        start = time.perf_counter()
+        match = RAW_HTML_PATTERN.search(content)
+        elapsed = time.perf_counter() - start
+
+        assert match is None
+        assert elapsed < 2
