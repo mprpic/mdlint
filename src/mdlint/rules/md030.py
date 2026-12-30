@@ -225,7 +225,7 @@ class MD030(Rule[MD030Config]):
 
         lines = document.content.split("\n")
         fixed = self._respace(lines, items_to_fix)
-        rendered = Document.render_html(document.content)
+        rendered = document.html
         if Document.render_html(fixed) == rendered:
             return fixed
         # A tab in the indentation can keep a line from moving along with its item.

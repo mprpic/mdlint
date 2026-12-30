@@ -189,12 +189,13 @@ class MD029(Rule[MD029Config]):
 
             expected_numbers = self._expected_numbers(style, [item.number for item in items])
             padding = self._alignment_padding(items)
+            aligned = self._numbers_aligned(items)
             # The first number sets where the rendered list starts, so it is never changed.
             for item, expected in zip(items[1:], expected_numbers[1:], strict=True):
                 if item.number != expected:
                     new_digits = self._render_digits(item, expected, padding)
                     start, end = item.start, item.start + len(item.digits)
-                    if self._numbers_aligned(items):  # a longer number uses up its padding
+                    if aligned:  # a longer number uses up its padding
                         start = max(0, min(start, end - len(new_digits)))
                     replacements.append((item.line, start, end, new_digits))
                     moves.append((item, start + len(new_digits) - end))
@@ -209,7 +210,7 @@ class MD029(Rule[MD029Config]):
             lines[line_num - 1] = line[:start] + new_digits + line[end:]
 
         fixed = "\n".join(lines)
-        rendered = Document.render_html(document.content)
+        rendered = document.html
         if Document.render_html(fixed) == rendered:
             return fixed
         # A number of another width moves the item's content, so its other lines have to follow.

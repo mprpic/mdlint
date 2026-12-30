@@ -657,3 +657,24 @@ class TestMD029Fix:
 
         assert [v.line for v in rule.check(doc, MD029Config())] == [6]
         assert rule.fix(doc, MD029Config()) == content.replace("3. next", "2. next")
+
+    def test_alignment_is_checked_per_list(
+        self, rule: MD029, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Comparing all items again for each one took long in long lists."""
+        checked = 0
+        numbers_aligned = MD029._numbers_aligned
+
+        def counting_numbers_aligned(items: list) -> bool:
+            nonlocal checked
+            checked += 1
+            return numbers_aligned(items)
+
+        monkeypatch.setattr(MD029, "_numbers_aligned", staticmethod(counting_numbers_aligned))
+        doc = Document(Path("test.md"), "1. a\n2. b\n" + "2. c\n" * 100)
+
+        result = rule.fix(doc, MD029Config())
+
+        assert result is not None
+        assert result.endswith("\n102. c\n")
+        assert checked <= 2

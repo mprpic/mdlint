@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -83,8 +83,18 @@ def _unified_diff(path: Path, before: str, after: str) -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _parse(path: Path, content: str) -> Document:
+    """Parse a version of the file being fixed.
+
+    The last one is kept because a fix is first rendered, to check it, and then becomes the
+    document that the next rules see. Linter._fix() clears it for each file.
+    """
+    return Document(path, content)
+
+
 @cache
-def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
+def _rendering(path: Path, content: str, *, keep_code_whitespace: bool = True) -> str:
     """The HTML a document renders to, ignoring whitespace a browser would collapse.
 
     Formatting fixes may change whitespace (tabs to spaces, blank lines, indentation) but
@@ -97,7 +107,7 @@ def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     """
     # The newline ending a code block shows as nothing. MD047 adds it to a fence left open
     # at the end of the file.
-    html = Document.render_html(content).replace("\n</code></pre>", "</code></pre>")
+    html = _parse(path, content).html.replace("\n</code></pre>", "</code></pre>")
     # The capturing group makes every second part a <pre> element
     parts = _PRE.split(html) if keep_code_whitespace else [html]
     for i, part in enumerate(parts):
@@ -194,6 +204,7 @@ def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) ->
         for token in document.tokens
         if token.level == 0 and token.nesting >= 0 and token.map
     ]
+    rendering = partial(_rendering, document.path, keep_code_whitespace=keep_code_whitespace)
     accepted: list[list[_LineEdit]] = []
 
     def is_safe(parts: list[list[_LineEdit]]) -> bool:
@@ -210,9 +221,7 @@ def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) ->
             prefix + _apply_edits(lines, edits, start, end)
             for edits in ([], [edit for part in parts for edit in part])
         )
-        if _rendering(before, keep_code_whitespace=keep_code_whitespace) != _rendering(
-            after, keep_code_whitespace=keep_code_whitespace
-        ):
+        if rendering(before) != rendering(after):
             return False
         accepted = parts
         return True
@@ -585,6 +594,7 @@ class Linter:
             read, fixed content as it would be written). Both contents keep the input's BOM
             and line endings; they are "" if the file could not be read.
         """
+        _parse.cache_clear()
         _rendering.cache_clear()
         try:
             if content is None:
@@ -593,7 +603,7 @@ class Linter:
 
             rules = self._rules_for(path)
             fixable = [(rule, config) for rule, config in rules.values() if rule.fixable]
-            document = Document(path, original)
+            document = _parse(path, original)
 
             # check() results for `document`, reused by the next pass and by the final
             # violation collection below. Each pass fills its own copy so that discarding
@@ -705,7 +715,6 @@ class Linter:
             fixed = rule.fix(document, config)
             if fixed is None or fixed == document.content:
                 continue
-            fixed_document = None
             rechecked: dict[str, list[Violation]] = {}
             if Linter._changes_rendering(rule, config, document, fixed):
                 fixed = _safe_part(
@@ -716,11 +725,10 @@ class Linter:
                 ):
                     continue
                 # Some changes are of no use without the ones that were left out
-                fixed_document = Document(document.path, fixed)
-                rechecked[rule.id] = rule.check(fixed_document, config)
+                rechecked[rule.id] = rule.check(_parse(document.path, fixed), config)
                 if len(rechecked[rule.id]) >= len(violations):
                     continue
-            document = fixed_document or Document(document.path, fixed)
+            document = _parse(document.path, fixed)
             cached_violations.clear()
             cached_violations.update(rechecked)
 
@@ -740,9 +748,9 @@ class Linter:
         if not rule.preserves_rendering:
             return False
         keep = Linter._keeps_code_whitespace(config)
-        return _rendering(fixed, keep_code_whitespace=keep) != _rendering(
-            document.content, keep_code_whitespace=keep
-        )
+        # The document comes first, while _parse() still has it
+        before = _rendering(document.path, document.content, keep_code_whitespace=keep)
+        return before != _rendering(document.path, fixed, keep_code_whitespace=keep)
 
     @staticmethod
     def _refused_fixes(

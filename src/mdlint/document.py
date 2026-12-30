@@ -636,6 +636,12 @@ class Document:
                 self.front_matter = token.content
                 break
 
+    @cached_property
+    def html(self) -> str:
+        """What render_html() returns for the content, without parsing it again."""
+        parser = self._get_parser()
+        return parser.renderer.render(self.tokens, parser.options, self._parse_env)
+
     def get_line(self, line_number: int) -> str | None:
         """Get line content by 1-indexed line number.
 
