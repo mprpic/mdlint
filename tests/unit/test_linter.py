@@ -1,5 +1,6 @@
 import contextvars
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from mdlint.linter import (
     FileResult,
     Linter,
     LintResult,
+    _max_workers,
     _process_file_worker,
     discover_files,
 )
@@ -237,6 +239,20 @@ class TestLinter:
             for i in range(len(result.violations) - 1):
                 v1, v2 = result.violations[i], result.violations[i + 1]
                 assert (v1.line, v1.column) <= (v2.line, v2.column)
+
+
+class TestParallelProcessing:
+    """Files are divided among worker processes if there are enough of them."""
+
+    @pytest.mark.parametrize(("platform", "expected"), [("win32", 61), ("linux", 100)])
+    def test_worker_limit(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, expected: int
+    ) -> None:
+        """ProcessPoolExecutor raises an error for more than 61 workers on Windows."""
+        monkeypatch.setattr(os, "cpu_count", lambda: 100)
+        monkeypatch.setattr(sys, "platform", platform)
+
+        assert _max_workers() == expected
 
 
 class TestLinterSuppression:

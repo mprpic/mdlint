@@ -2,9 +2,11 @@
 __lazy_modules__ = ["concurrent.futures", "difflib"]
 
 import difflib
+import math
 import os
 import re
 import stat
+import sys
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -391,6 +393,13 @@ def discover_files(
     return sorted(set(files))
 
 
+def _max_workers() -> int:
+    """How many worker processes to start at most, which is one per CPU."""
+    count = os.cpu_count() or 1
+    # ProcessPoolExecutor does not accept more on Windows
+    return min(count, 61) if sys.platform == "win32" else count
+
+
 def _process_file_worker(
     path: Path,
     rule_configs: dict[str, RuleConfig],
@@ -454,6 +463,11 @@ def _read_front_matter(path: Path) -> Document:
     lines = _split_encoding(content)[2].split("\n")
     end = front_matter_end(lines)
     return Document(path, "" if end is None else "\n".join(lines[: end + 1]))
+
+
+def _read_unique_values(path: Path, config: MDL005Config) -> list[Any]:
+    """Identities of a file's unique values. Must be top-level for pickling."""
+    return [value.identity for value in unique_values(_read_front_matter(path), config)]
 
 
 class Linter:
@@ -917,13 +931,22 @@ class Linter:
 
         base = _schema(self._rules_for(with_values[0].path)).config_dir or Path.cwd()
         linted = {result.path.resolve() for result in results}
-        for path in self._project_files([base], respect_gitignore, is_excluded):
-            if path.resolve() in linted:
-                continue
-            config = _schema(self._rules_for(path))
-            if config.unique:
-                for value in unique_values(_read_front_matter(path), config):
-                    users[id(config.unique), value.identity][path.resolve()] = path
+        unread = [
+            (path, resolved, config)
+            for path in self._project_files([base], respect_gitignore, is_excluded)
+            if (resolved := path.resolve()) not in linted
+            and (config := _schema(self._rules_for(path))).unique
+        ]
+        found = self._map(
+            _read_unique_values,
+            [path for path, _, _ in unread],
+            [config for _, _, config in unread],
+            chunksize=16,
+        )
+        for (path, resolved, config), identities in zip(unread, found, strict=True):
+            for identity in identities:
+                # Not the worker's copy of the settings, which has another id()
+                users[id(config.unique), identity][resolved] = path
 
         for result, value, files in reports:
             own_path = result.path.resolve()
@@ -985,14 +1008,21 @@ class Linter:
         config = configs.get(MDL007.id)
         return config if isinstance(config, MDL007Config) else MDL007Config()
 
-    def _map(self, function: Callable[..., Any], *arguments: list[Any]) -> Iterator[Any]:
-        """Like map(), but in worker processes if there are many calls to make."""
-        workers = min(os.cpu_count() or 1, len(arguments[0]))
-        if workers < 2 or len(arguments[0]) < self._PARALLEL_THRESHOLD:
+    def _map(
+        self, function: Callable[..., Any], *arguments: list[Any], chunksize: int = 1
+    ) -> Iterator[Any]:
+        """Like map(), but in worker processes if there are many calls to make.
+
+        They get `chunksize` calls at a time, for functions that are quick compared to starting a
+        process.
+        """
+        chunks = math.ceil(len(arguments[0]) / chunksize)
+        workers = min(_max_workers(), chunks)
+        if workers < 2 or chunks < self._PARALLEL_THRESHOLD:
             yield from map(function, *arguments)
             return
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            yield from executor.map(function, *arguments)
+            yield from executor.map(function, *arguments, chunksize=chunksize)
 
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)
