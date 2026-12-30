@@ -18,7 +18,7 @@ from typing import Any, Literal, NamedTuple
 from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
 from mdlint.edits import safe_edits
-from mdlint.paths import relative_path
+from mdlint.paths import relative_path, share_lookups, share_lookups_in_worker
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.mdl005 import MDL005, MDL005Config, UniqueValue, unique_values
@@ -332,6 +332,7 @@ def _is_file(path: Path) -> bool:
         return False
 
 
+@share_lookups()
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
@@ -399,6 +400,7 @@ def _process_file_worker(
     mode: Mode,
 ) -> FileResult:
     """Worker function for parallel file processing. Must be top-level for pickling."""
+    share_lookups_in_worker()
     linter = Linter(rule_configs, enabled_rules, config_for_file)
     return linter._processor(mode)(path)
 
@@ -848,6 +850,7 @@ class Linter:
     def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
         return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
 
+    @share_lookups()
     def _process_paths(
         self,
         paths: list[Path],

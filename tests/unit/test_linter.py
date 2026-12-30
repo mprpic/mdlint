@@ -1,8 +1,17 @@
+import contextvars
 import os
 from pathlib import Path
 
-from mdlint.config import matches_patterns
-from mdlint.linter import FileResult, Linter, LintResult, discover_files
+import pytest
+
+from mdlint.config import Configuration, build_configuration, matches_patterns
+from mdlint.linter import (
+    FileResult,
+    Linter,
+    LintResult,
+    _process_file_worker,
+    discover_files,
+)
 from mdlint.rules.registry import RULE_REGISTRY
 from mdlint.violation import Violation
 from tests.conftest import fixture_path
@@ -465,3 +474,83 @@ class TestDiscoverFiles:
         filenames = {f.name for f in files}
         assert "included.md" in filenames
         assert "excluded.md" in filenames
+
+
+class TestPatternLookups:
+    """What patterns name is looked up once per run, however many files there are."""
+
+    @pytest.fixture
+    def lookups(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        """The paths that Path.is_dir() is called for."""
+        called: list[Path] = []
+        is_dir = Path.is_dir
+
+        def record(path: Path) -> bool:
+            called.append(path)
+            return is_dir(path)
+
+        monkeypatch.setattr(Path, "is_dir", record)
+        return called
+
+    @pytest.fixture
+    def files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "docs").mkdir()
+        files = [tmp_path / "docs" / f"{i}.md" for i in range(10)]
+        for file in files:
+            file.write_text("# Title\n\n### Part\n")
+        return files
+
+    @staticmethod
+    def config(**settings: object) -> Configuration:
+        overrides = [{"files": [name], "ignore": ["MD001"]} for name in ("api", "*.txt")]
+        return build_configuration({"select": ["MD001"], "overrides": overrides, **settings})
+
+    def test_discovery(self, files: list[Path], lookups: list[Path]) -> None:
+        config = self.config(exclude=["api", "*.txt"])
+
+        assert discover_files([Path("docs")], is_excluded=config.excludes) == [
+            Path("docs", file.name) for file in files
+        ]
+        assert sorted(path.name for path in lookups) == ["*.txt", "api"]
+
+    def test_overrides(self, files: list[Path], lookups: list[Path]) -> None:
+        config = self.config()
+        linter = Linter(config.rules, config.enabled_rules, config.for_file)
+
+        assert linter.lint_paths([Path("docs")]).total_violations == len(files)
+        assert sorted(path.name for path in lookups) == ["*.txt", "api"]
+
+    def test_worker_process(self, files: list[Path], lookups: list[Path]) -> None:
+        config = self.config()
+
+        def work() -> None:
+            for file in files:
+                _process_file_worker(
+                    file, config.rules, config.enabled_rules, config.for_file, mode="lint"
+                )
+
+        contextvars.copy_context().run(work)
+
+        assert sorted(path.name for path in lookups) == ["*.txt", "api"]
+
+    def test_next_run_sees_changes(self, files: list[Path]) -> None:
+        # As globs, these patterns do not match the files below the directories that they name
+        overrides = [{"files": ["docs/api"], "ignore": ["MD001"]}]
+        config = build_configuration(
+            {"select": ["MD001"], "exclude": ["docs/old"], "overrides": overrides}
+        )
+        linter = Linter(config.rules, config.enabled_rules, config.for_file)
+
+        def run() -> tuple[int, int]:
+            result = linter.lint_paths([Path()], is_excluded=config.excludes)
+            return result.files_checked, result.total_violations
+
+        Path("docs").rename("new")
+        Path("docs").mkdir()
+        Path("new").rename("docs/new")
+        assert run() == (len(files), len(files))
+        Path("docs/new").rename("docs/api")
+        assert run() == (len(files), 0)
+        Path("docs/api").rename("docs/old")
+        assert run() == (0, 0)

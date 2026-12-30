@@ -950,6 +950,76 @@ class TestMatchesPatterns:
     def test_patterns(self, base: Path, path: str, pattern: str, expected: bool) -> None:
         assert matches_patterns(Path(path), [pattern], base) is expected
 
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            ("README.md", True),
+            ("README.md/a.md", False),
+            ("docs/adr/a.md", True),
+            ("docs/[/a.md", True),
+            ("docs/[/a.txt", False),
+            ("docs/1.txt", True),
+            ("docs/a\n.txt", True),
+            ("docs/a\n.txt\n", False),
+            ("docs/é.rst", True),
+            ("docs/éé.rst", False),
+            ("DOCS/A.TMP", os.name == "nt"),
+        ],
+    )
+    def test_several_patterns(self, base: Path, path: str, expected: bool) -> None:
+        """Each pattern counts on its own, next to others of any kind."""
+        patterns = ["docs/adr", "[/*.md", "*[[]/*.md", "[!a].txt", "README.md", "a?.txt", "?.rst"]
+
+        assert matches_patterns(Path(path), [*patterns, "docs/*.tmp"], base) is expected
+
+    def test_no_patterns(self, base: Path) -> None:
+        assert not matches_patterns(Path("README.md"), [], base)
+
+    @pytest.mark.parametrize("pattern", ["", ".", "../{name}", "docs/.."])
+    def test_pattern_for_the_base_directory(self, base: Path, pattern: str) -> None:
+        assert matches_patterns(Path("a/b.md"), [pattern.format(name=base.name)], base)
+        assert not matches_patterns(Path("../b.md"), [pattern.format(name=base.name)], base)
+
+    def test_symlinks(self, base: Path) -> None:
+        (base / "link").symlink_to(base / "docs" / "adr", target_is_directory=True)
+        (base / "link.md").symlink_to(base / "README.md")
+
+        assert matches_patterns(Path("docs/adr/a.md"), ["link"], base)
+        assert matches_patterns(Path("link/a.md"), ["docs/adr"], base)
+        assert matches_patterns(Path("README.md"), ["link.md"], base)
+        assert matches_patterns(Path("link.md"), ["README.md"], base)
+
+    def test_later_changes_are_seen(self, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Nothing is remembered between two calls, unless they belong to one run."""
+        path = base / "docs" / "adr" / "a.md"
+        monkeypatch.chdir(base)
+        assert not matches_patterns(path, ["new", "docs/adr/a.txt"])
+
+        (base / "new").symlink_to(base / "docs", target_is_directory=True)
+        assert matches_patterns(path, ["new", "docs/adr/a.txt"])
+
+        monkeypatch.chdir(base / "docs")
+        assert not matches_patterns(path, ["new", "docs/adr/a.txt"])
+
+    def test_pattern_that_cannot_be_looked_up(
+        self, base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Before Python 3.14, this happens below a directory without access."""
+        is_dir = Path.is_dir
+
+        def fail_if_locked(path: Path) -> bool:
+            if path.name == "locked":
+                raise PermissionError(path)
+            return is_dir(path)
+
+        monkeypatch.setattr(Path, "is_dir", fail_if_locked)
+        patterns = ["*.tmp.md", "docs", "locked", "*.md"]
+
+        assert matches_patterns(Path("a.tmp.md"), patterns, base)
+        assert matches_patterns(Path("docs/a.md"), patterns, base)
+        with pytest.raises(PermissionError):
+            matches_patterns(Path("a.md"), patterns, base)
+
 
 class TestOverrides:
     """Overrides change the settings of the files they match."""
