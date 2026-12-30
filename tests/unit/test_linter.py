@@ -1,6 +1,7 @@
 import contextvars
 import multiprocessing
 import os
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -298,6 +299,35 @@ class TestParallelProcessing:
         assert not Linter()._in_parallel(threshold - 1, mode)
         assert Linter()._in_parallel(threshold, mode)
 
+    @pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Needs CPU affinity")
+    def test_cpu_affinity(self) -> None:
+        """A process limited to one CPU does not start a worker for each CPU of the machine."""
+        script = (
+            "import os; from mdlint.linter import _max_workers; "
+            "os.sched_setaffinity(0, {min(os.sched_getaffinity(0))}); print(_max_workers())"
+        )
+        env = {name: value for name, value in os.environ.items() if name != "PYTHON_CPU_COUNT"}
+
+        output = subprocess.check_output([sys.executable, "-c", script], env=env)
+
+        assert int(output) == 1
+
+    @pytest.mark.skipif(sys.version_info < (3, 13), reason="Python ignores the variable")
+    def test_cpu_count_from_environment(self) -> None:
+        script = "from mdlint.linter import _max_workers; print(_max_workers())"
+        env = {**os.environ, "PYTHON_CPU_COUNT": "3"}
+
+        assert int(subprocess.check_output([sys.executable, "-c", script], env=env)) == 3
+
+    def test_one_cpu(self, files: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+        """Worker processes would only compete for the CPU."""
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 1)
+        monkeypatch.setattr(linter_module, "ProcessPoolExecutor", None)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: True)
+
+        assert len(Linter()._process_files(files, mode="lint").files) == len(files)
+        assert list(Linter()._map(str, files)) == [str(path) for path in files]
+
     def test_small_files_are_sent_together(self, tmp_path: Path) -> None:
         """Sending 2,000 files one by one took longer than checking them."""
         files = [tmp_path / f"{i}.md" for i in range(2000)]
@@ -344,7 +374,8 @@ class TestParallelProcessing:
         self, monkeypatch: pytest.MonkeyPatch, platform: str, expected: int
     ) -> None:
         """ProcessPoolExecutor raises an error for more than 61 workers on Windows."""
-        monkeypatch.setattr(os, "cpu_count", lambda: 100)
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 100, raising=False)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda _: range(100), raising=False)
         monkeypatch.setattr(sys, "platform", platform)
 
         assert _max_workers() == expected

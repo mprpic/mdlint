@@ -395,8 +395,13 @@ def discover_files(
 
 
 def _max_workers() -> int:
-    """How many worker processes to start at most, which is one per CPU."""
-    count = os.cpu_count() or 1
+    """How many worker processes to start at most, which is one per CPU that this one may use."""
+    if sys.version_info >= (3, 13):
+        count = os.process_cpu_count() or 1
+    elif hasattr(os, "sched_getaffinity"):  # not on macOS and Windows
+        count = len(os.sched_getaffinity(0))
+    else:
+        count = os.cpu_count() or 1
     # ProcessPoolExecutor does not accept more on Windows
     return min(count, 61) if sys.platform == "win32" else count
 
@@ -1068,7 +1073,7 @@ class Linter:
 
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)
-        workers = min(os.cpu_count() or 1, len(files))
+        workers = min(_max_workers(), len(files))
 
         if workers < 2 or not self._in_parallel(len(files), mode):
             return LintResult(files=[process_fn(f) for f in files])
