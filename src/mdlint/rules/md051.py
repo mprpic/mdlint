@@ -120,6 +120,8 @@ Another [bad link](#missing-section) here.
         "[\u200c\u200d\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]"
     )
 
+    _SPACE_PATTERN = re.compile(r"\s")
+
     # Characters that need URL-encoding in fragments
     _UNSAFE_FRAGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]")
 
@@ -193,10 +195,8 @@ Another [bad link](#missing-section) here.
             close = line.find(">", start, end)
             if close >= 0:
                 return start + 1, close
-        stop = start
-        while stop < end and not line[stop].isspace():
-            stop += 1
-        return start, stop
+        space = MD051._SPACE_PATTERN.search(line, start, end)
+        return start, space.start() if space else end
 
     def classify_fragment(
         self,

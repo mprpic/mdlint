@@ -521,6 +521,14 @@ Bad link: [test](#missing)
             (10, "Expected: #intro; Actual: #Intro"),
         ]
 
+    @pytest.mark.parametrize("space", ["\t", "\n", "\f", "\x1c", "\x85", "\u00a0", "\u3000"])
+    def test_destination_ends_at_any_whitespace(self, space: str) -> None:
+        """The destination stops at whitespace of any kind, or where the link does."""
+        line = f"[a]({space}#b{space}'t')"
+
+        assert MD051._destination_span(line, 4, len(line) - 1) == (5, 7)
+        assert MD051._destination_span(line, 4, 6) == (5, 6)
+
     def test_only_id_and_name_attributes_register_anchors(
         self, rule: MD051, config: MD051Config
     ) -> None:

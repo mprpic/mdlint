@@ -108,9 +108,13 @@ Contact us at user@example.com for support.
         belongs to the URL, because two overlapping matches make the fix duplicate text.
         """
         urls = []
-        for match in cls.URL_PATTERN.finditer(text):
-            trailing = cls.REVERSED_TRAILING_PATTERN.match(match.group()[::-1])
-            urls.append((match.start(), match.end() - (trailing.end() if trailing else 0)))
+        # Most text has neither, and finding that out with the patterns is slow
+        if "://" in text:
+            for match in cls.URL_PATTERN.finditer(text):
+                trailing = cls.REVERSED_TRAILING_PATTERN.match(match.group()[::-1])
+                urls.append((match.start(), match.end() - (trailing.end() if trailing else 0)))
+        if "@" not in text:
+            return urls
         emails = [
             (match.start(), match.end())
             for match in cls.EMAIL_PATTERN.finditer(text)
