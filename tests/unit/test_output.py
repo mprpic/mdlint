@@ -1,5 +1,7 @@
+import io
 import json
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 import pytest
@@ -234,6 +236,88 @@ class TestTerminalViolations:
 
         assert "use [red] or :x:" in _capture_terminal_output(result)
 
+    @staticmethod
+    def _result(*messages: str) -> LintResult:
+        violations = [Violation(1, 1, "MD001", "test", message) for message in messages]
+        return LintResult(files=[FileResult(path=Path("test.md"), violations=violations)])
+
+    @pytest.mark.parametrize("color", [True, False])
+    def test_lines_keep_order_and_style(self, color: bool) -> None:
+        """Lines printed together and lines laid out by Rich look the same and stay in order."""
+        messages = {
+            "Plain": "Plain",
+            "[red]not markup[/red] :x:": "[red]not markup[/red] :x:",
+            "Tab\there": "Tab here",
+            "Bell\a": "Bell",
+            "日本語": "日本語",
+            "long " * 50 + "end": "long " * 50 + "end",
+        }
+        console = Console(
+            force_terminal=color,
+            color_system="standard" if color else None,
+            soft_wrap=True,
+            width=40,
+        )
+        with console.capture() as capture:
+            print_results(self._result(*messages), console=console)
+
+        prefix = "\x1b[2m1:1  \x1b[0m\x1b[33mMD001  \x1b[0m" if color else "1:1  MD001  "
+        lines = capture.get().split("\n")
+        assert lines[1:7] == [prefix + message for message in messages.values()]
+
+    def test_console_without_soft_wrap_wraps_lines(self) -> None:
+        console = Console(width=20)
+        with console.capture() as capture:
+            print_results(self._result("one two three four"), console=console)
+
+        assert capture.get().splitlines()[1:3] == ["1:1  MD001  one two ", "three four"]
+
+    def test_lines_before_an_unencodable_message_are_printed(self) -> None:
+        raw = io.BytesIO()
+        console = Console(file=io.TextIOWrapper(raw, encoding="ascii"), soft_wrap=True)
+
+        with pytest.raises(UnicodeEncodeError):
+            print_results(self._result("First", "日本語"), console=console)
+
+        assert b"MD001  First" in raw.getvalue()
+
+    def test_hint_and_context_follow_their_line(self) -> None:
+        """Only lines with nothing below them can be printed together."""
+        violations = [
+            Violation(1, 1, "MD001", "test", "First", hint="Do this"),
+            Violation(1, 1, "MD001", "test", "Second"),
+        ]
+        file_result = FileResult(path=Path("test.md"), violations=violations, content="Text")
+        result = LintResult(files=[file_result])
+        console = Console(soft_wrap=True)
+        with console.capture() as capture:
+            print_results(result, console=console)
+            print_results(result, console=console, show_context=True)
+
+        lines = [line.strip() for line in capture.get().splitlines() if line.strip()]
+        first, second, context = "1:1  MD001  First", "1:1  MD001  Second", ["1: Text", "^"]
+        assert lines[1:4] == [first, "Do this", second]
+        assert lines[6:13] == [first, "Do this", *context, second, *context]
+
+    def test_plain_lines_are_printed_together(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Rich takes too long to print each violation of a large run on its own."""
+        calls = 0
+        original = Console.print
+
+        def counting_print(self: Console, *args: Any, **kwargs: Any) -> None:
+            nonlocal calls
+            calls += 1
+            original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Console, "print", counting_print)
+        console = Console(soft_wrap=True)
+        with console.capture() as capture:
+            print_results(self._result(*map(str, range(2500))), console=console)
+
+        lines = capture.get().splitlines()
+        assert [line.split()[-1] for line in lines[1:2501]] == [str(i) for i in range(2500)]
+        assert calls < 20
+
 
 class TestTerminalContext:
     """Tests for terminal output with --show-context."""
@@ -358,6 +442,26 @@ class TestTerminalContext:
         output = _capture_terminal_output(result, show_context=True)
 
         assert "^" not in output
+
+    def test_content_is_split_once(self) -> None:
+        """Splitting a large file again for each of its violations takes too long."""
+        splits = 0
+
+        class CountingStr(str):
+            def split(self, *args: Any, **kwargs: Any) -> list[str]:
+                nonlocal splits
+                splits += 1
+                return super().split(*args, **kwargs)
+
+        violations = [Violation(line, 1, "MD001", "test", "Bad") for line in (1, 3, 5)]
+        file_result = FileResult(
+            path=Path("test.md"), violations=violations, content=CountingStr(self.SAMPLE_CONTENT)
+        )
+
+        output = _capture_terminal_output(LintResult(files=[file_result]), show_context=True)
+
+        assert output.count("^") == 3
+        assert splits == 1
 
     def test_context_with_stdin(self) -> None:
         """Context works with stdin path."""
