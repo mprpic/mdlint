@@ -64,7 +64,7 @@ def cli() -> None:
                 },
                 {
                     "name": "File selection",
-                    "options": ["--exclude", "--extend-exclude", "--no-ignore"],
+                    "options": ["--exclude", "--extend-exclude", "--no-exclude", "--no-ignore"],
                 },
                 {
                     "name": "Output options",
@@ -135,6 +135,11 @@ def cli() -> None:
     "current directory (repeatable).",
 )
 @click.option(
+    "--no-exclude",
+    is_flag=True,
+    help="Ignore the exclude list from the configuration for this run.",
+)
+@click.option(
     "--no-ignore",
     is_flag=True,
     default=False,
@@ -181,6 +186,7 @@ def check(
     extend_ignore: tuple[str, ...],
     exclude: tuple[str, ...],
     extend_exclude: tuple[str, ...],
+    no_exclude: bool,
     no_ignore: bool,
     verbose: bool,
     show_files: bool,
@@ -264,7 +270,7 @@ def check(
         flag_patterns = exclude + extend_exclude
 
         def is_excluded(path: Path) -> bool:
-            if not exclude and config.excludes(path):
+            if not (exclude or no_exclude) and config.excludes(path):
                 return True
             return bool(flag_patterns) and matches_patterns(path, flag_patterns)
 

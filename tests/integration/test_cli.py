@@ -1313,6 +1313,27 @@ class TestExcludePaths:
     def test_both_flags(self, project: Path) -> None:
         assert self.files("--exclude", "drafts", "--extend-exclude", "a.md") == ["old/c.md"]
 
+    @pytest.mark.parametrize("path", ["drafts/b.md", "."])
+    def test_no_exclude_lints_config_excluded_files(self, project: Path, path: str) -> None:
+        (project / "docs/drafts/b.md").write_text("# H1\n\n### H3\n")
+        runner = CliRunner()
+        assert runner.invoke(cli, ["check", path]).exit_code == 0
+
+        result = runner.invoke(cli, ["check", "--no-exclude", path])
+        assert result.exit_code == 1
+        assert "MD001" in result.output
+
+    @pytest.mark.parametrize("flag", ["--exclude", "--extend-exclude"])
+    def test_no_exclude_keeps_cli_patterns(self, project: Path, flag: str) -> None:
+        assert self.files("--no-exclude", flag, "a.md") == ["drafts/b.md", "old/c.md"]
+
+    def test_no_exclude_respects_gitignore(self, project: Path) -> None:
+        (project / ".git").mkdir()
+        (project / ".gitignore").write_text("old/\n")
+
+        assert self.files("--no-exclude") == ["a.md", "drafts/b.md"]
+        assert self.files("--no-exclude", "--no-ignore") == ["a.md", "drafts/b.md", "old/c.md"]
+
 
 class TestUniqueFrontMatter:
     """The `unique` option of MDL005, which compares files with each other."""
@@ -1408,6 +1429,9 @@ class TestUniqueFrontMatter:
         assert self.check("adr/c.md") == {}
         assert self.check("--no-ignore", "adr/c.md") == {
             "adr/c.md": ["number `2` is also used by adr/build/a.md"]
+        }
+        assert self.check("--no-exclude", "adr/c.md") == {
+            "adr/c.md": ["number `2` is also used by adr/drafts/a.md"]
         }
 
     def test_unreadable_files_are_skipped(self, project: Path) -> None:

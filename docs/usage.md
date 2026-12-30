@@ -27,6 +27,7 @@ mdlint check docs/
 
 Directories are searched for files ending in `.md`, `.markdown`, `.mdown`, `.mkd` or `.mkdn`. Files named on the
 command line are linted whatever their extension, unless they match an `exclude` pattern.
+To lint a file that the configuration excludes, add `--no-exclude`.
 
 Lint from stdin:
 
@@ -149,6 +150,9 @@ docs/usage.md (2)
 ```bash
 # Disable .gitignore and .ignore patterns
 mdlint check --no-ignore
+
+# Check a file excluded by the configuration
+mdlint check --no-exclude docs/drafts/intro.md
 
 # Show files being processed
 mdlint check --verbose

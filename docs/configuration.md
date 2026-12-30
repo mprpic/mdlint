@@ -62,6 +62,10 @@ The `--exclude` option replaces this list, and `--extend-exclude` adds to it. Bo
 relative to the current directory. Their glob patterns are matched against paths as they are given on the command line:
 `--exclude "docs/*.md"` has an effect on `mdlint check .`, but not on `mdlint check /path/to/project`.
 
+Use `--no-exclude` to skip the configured list for one run. Patterns from `--exclude` and `--extend-exclude` still apply.
+For example, `mdlint check --no-exclude --extend-exclude vendor/` keeps `vendor/` out of the scan. To also disable
+`.gitignore` and `.ignore` matching, add `--no-ignore`.
+
 ## Settings for some files only
 
 Each `[[overrides]]` table changes the settings of the files that match its `files` list:
@@ -117,8 +121,8 @@ mdlint reads a single configuration file, and settings from different files are 
    checked before `pyproject.toml` (which is only used if it has a `[tool.mdlint]` section)
 3. Options not set in that file keep their defaults
 
-The `--select`, `--ignore`, `--exclude` options and their `--extend-*` variants are applied on top of that file,
-including its overrides.
+The `--select`, `--ignore` and `--exclude` options, their `--extend-*` variants and `--no-exclude` are applied on top of
+that file, including its overrides.
 
 ## Rule names
 
