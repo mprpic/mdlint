@@ -1,17 +1,23 @@
 import contextvars
+import multiprocessing
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from mdlint import linter as linter_module
 from mdlint.config import Configuration, build_configuration, matches_patterns
 from mdlint.linter import (
     FileResult,
     Linter,
     LintResult,
+    Mode,
+    _batches,
     _max_workers,
-    _process_file_worker,
+    _process_files_worker,
     discover_files,
 )
 from mdlint.rules.registry import RULE_REGISTRY
@@ -243,6 +249,95 @@ class TestLinter:
 
 class TestParallelProcessing:
     """Files are divided among worker processes if there are enough of them."""
+
+    @pytest.fixture
+    def files(self, tmp_path: Path) -> list[Path]:
+        """Files of different sizes, some of which cannot be read."""
+        files = [tmp_path / f"{i:02}.md" for i in range(40)]
+        for i, path in enumerate(files):
+            path.write_text(f"# Title {i}\n\n" + "Text \n" * (i * 7 % 40) ** 2)
+        files[3].unlink()
+        files[20].write_bytes(b"# \xe9\n")
+        return files
+
+    @pytest.mark.parametrize("mode", ["lint", "diff", "fix"])
+    def test_same_results_as_in_one_process(
+        self, files: list[Path], monkeypatch: pytest.MonkeyPatch, mode: Mode
+    ) -> None:
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
+        linter = Linter(enabled_rules={"MD009"})
+        contents = {path: path.read_bytes() for path in files if path.exists()}
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: False)
+        expected = linter._process_files(files, mode=mode)
+        for path, content in contents.items():
+            path.write_bytes(content)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: True)
+
+        result = linter._process_files(files, mode=mode)
+
+        assert [file_result.path for file_result in result.files] == files
+        assert result == expected
+
+    @pytest.mark.parametrize(
+        ("start_method", "mode", "threshold"),
+        [
+            ("fork", "lint", 16),
+            ("fork", "diff", 16),
+            ("fork", "fix", 64),
+            ("forkserver", "lint", 32),
+            ("forkserver", "fix", 64),
+            ("spawn", "lint", 64),
+        ],
+    )
+    def test_threshold(
+        self, monkeypatch: pytest.MonkeyPatch, start_method: str, mode: Mode, threshold: int
+    ) -> None:
+        """Files are not fixed in parallel earlier, which can change what other files see."""
+        monkeypatch.setattr(multiprocessing, "get_start_method", lambda: start_method)
+
+        assert not Linter()._in_parallel(threshold - 1, mode)
+        assert Linter()._in_parallel(threshold, mode)
+
+    def test_small_files_are_sent_together(self, tmp_path: Path) -> None:
+        """Sending 2,000 files one by one took longer than checking them."""
+        files = [tmp_path / f"{i}.md" for i in range(2000)]
+        for path in files:
+            path.write_text("# Title\n")
+
+        batches = _batches(files, 4)
+
+        assert 20 < len(batches) < 100
+        assert [path for batch in batches for path in batch] == files
+
+    def test_batches_keep_all_workers_busy(self, files: list[Path]) -> None:
+        """Large files come first and alone, and a few small files are not all in one batch."""
+        batches = _batches(files, 4)
+
+        largest = sorted(files, key=lambda path: -path.stat().st_size if path.exists() else 0)
+        assert batches[:3] == [[path] for path in largest[:3]]
+        assert sorted(path for batch in batches for path in batch) == files
+        assert len(_batches(files[:2] * 8, 8)) >= 8
+        # Files that cannot be read, which count as empty
+        assert len(_batches([files[0].with_name(f"missing-{i}") for i in range(16)], 8)) >= 8
+
+    def test_fix_goes_through_files_in_order(
+        self, files: list[Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Another order makes it more likely that one file is read while it is written."""
+        sent: list[list[Path]] = []
+
+        class Executor(ProcessPoolExecutor):
+            def map(self, fn: Any, *iterables: Any, **options: Any) -> Any:
+                sent.extend(iterables[0])
+                return super().map(fn, *iterables, **options)
+
+        monkeypatch.setattr(linter_module, "ProcessPoolExecutor", Executor)
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: True)
+
+        Linter(enabled_rules={"MD009"})._process_files(files, mode="fix")
+
+        assert sent == [[path] for path in files]
 
     @pytest.mark.parametrize(("platform", "expected"), [("win32", 61), ("linux", 100)])
     def test_worker_limit(
@@ -542,8 +637,8 @@ class TestPatternLookups:
 
         def work() -> None:
             for file in files:
-                _process_file_worker(
-                    file, config.rules, config.enabled_rules, config.for_file, mode="lint"
+                _process_files_worker(
+                    [file], config.rules, config.enabled_rules, config.for_file, mode="lint"
                 )
 
         contextvars.copy_context().run(work)

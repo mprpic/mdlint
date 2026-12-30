@@ -1,8 +1,9 @@
 # Lazy on Python 3.15+
-__lazy_modules__ = ["concurrent.futures", "difflib"]
+__lazy_modules__ = ["concurrent.futures", "difflib", "multiprocessing"]
 
 import difflib
 import math
+import multiprocessing
 import os
 import re
 import stat
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from functools import cache, lru_cache, partial
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
@@ -400,18 +401,44 @@ def _max_workers() -> int:
     return min(count, 61) if sys.platform == "win32" else count
 
 
-def _process_file_worker(
-    path: Path,
+def _batches(files: list[Path], workers: int) -> list[list[Path]]:
+    """Group files into units of work of a similar size, starting with the largest files.
+
+    Handing over one small file at a time takes long compared to checking it. A large file that is
+    started last would leave the other workers idle.
+    """
+    costs: dict[Path, int] = {}
+    for path in files:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0  # reading it fails too, which reports it
+        costs[path] = size + 1000  # an empty file takes time as well
+    # Several batches per worker, because the size only roughly tells how long a file takes
+    limit = min(32_000, sum(costs.values()) / (4 * workers))
+    batches: list[list[Path]] = []
+    room = 0.0
+    for path in sorted(files, key=costs.__getitem__, reverse=True):
+        if not batches or costs[path] > room:
+            batches.append([])
+            room = limit
+        batches[-1].append(path)
+        room -= costs[path]
+    return batches
+
+
+def _process_files_worker(
+    paths: list[Path],
     rule_configs: dict[str, RuleConfig],
     enabled_rules: set[str],
     config_for_file: Callable[[Path], Configuration] | None,
     *,
     mode: Mode,
-) -> FileResult:
+) -> list[FileResult]:
     """Worker function for parallel file processing. Must be top-level for pickling."""
     share_lookups_in_worker()
     linter = Linter(rule_configs, enabled_rules, config_for_file)
-    return linter._processor(mode)(path)
+    return [linter._processor(mode)(path) for path in paths]
 
 
 def _enabled(rule_configs: dict[str, RuleConfig], enabled_rules: set[str]) -> RulesById:
@@ -859,7 +886,22 @@ class Linter:
         """
         return self._process_paths(paths, respect_gitignore, is_excluded, mode="lint")
 
+    # Fewest calls or files for which starting worker processes takes less time than it saves
     _PARALLEL_THRESHOLD = 64
+    # The same for the ways to start a process that take less time than spawning it
+    _LOWER_THRESHOLDS: ClassVar[dict[str, int]] = {"fork": 16, "forkserver": 32}
+
+    def _in_parallel(self, count: int, mode: Mode = "lint") -> bool:
+        """Whether to make this many calls, or process this many files, in worker processes."""
+        if count >= self._PARALLEL_THRESHOLD:
+            return True
+        # A worker of --fix can read the target of a link while another one is writing it, so
+        # smaller runs stay in one process
+        if mode == "fix" or count < min(self._LOWER_THRESHOLDS.values()):
+            return False
+        return count >= self._LOWER_THRESHOLDS.get(
+            multiprocessing.get_start_method(), self._PARALLEL_THRESHOLD
+        )
 
     def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
         return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
@@ -1018,7 +1060,7 @@ class Linter:
         """
         chunks = math.ceil(len(arguments[0]) / chunksize)
         workers = min(_max_workers(), chunks)
-        if workers < 2 or chunks < self._PARALLEL_THRESHOLD:
+        if workers < 2 or not self._in_parallel(chunks):
             yield from map(function, *arguments)
             return
         with ProcessPoolExecutor(max_workers=workers) as executor:
@@ -1028,16 +1070,21 @@ class Linter:
         process_fn = self._processor(mode)
         workers = min(os.cpu_count() or 1, len(files))
 
-        if workers < 2 or len(files) < self._PARALLEL_THRESHOLD:
+        if workers < 2 or not self._in_parallel(len(files), mode):
             return LintResult(files=[process_fn(f) for f in files])
 
         worker = partial(
-            _process_file_worker,
+            _process_files_worker,
             rule_configs=self.rule_configs,
             enabled_rules=set(self._rules),
             config_for_file=self._config_for_file,
             mode=mode,
         )
+        # With --fix, starting with the largest files would make it more likely that a worker reads
+        # a file while another one is writing it
+        batches = [[path] for path in files] if mode == "fix" else _batches(files, workers)
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            results = list(executor.map(worker, files))
-        return LintResult(files=results)
+            results = {
+                result.path: result for batch in executor.map(worker, batches) for result in batch
+            }
+        return LintResult(files=[results[path] for path in files])
