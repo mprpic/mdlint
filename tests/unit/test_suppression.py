@@ -75,6 +75,12 @@ class TestParseDirectives:
         assert directives[0].line == 2
         assert directives[1].line == 4
 
+    def test_lines_not_searched_without_directives(self) -> None:
+        doc = _make_doc("# Heading\n\n<!-- comment -->\n")
+
+        assert _parse_directives(doc) == []
+        assert "code_block_lines" not in vars(doc)
+
     def test_code_block_excluded(self) -> None:
         doc = _make_doc("# Heading\n\n```\n<!-- mdlint: disable MD001 -->\n```\n")
         directives = _parse_directives(doc)
