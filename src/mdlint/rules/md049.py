@@ -264,7 +264,7 @@ But this uses _italic_ with underscores.
         code_block_lines = document.code_block_lines
 
         for text in document.inline_texts:
-            positions = emphasis_marker_positions(document, text)
+            positions: dict[int, tuple[int, int]] | None = None
             children = flatten_inline(text.token.children or [])
 
             for i, child in enumerate(children):
@@ -275,16 +275,21 @@ But this uses _italic_ with underscores.
                 if marker not in self.MARKER_TO_STYLE:
                     continue
 
+                current_style = self.MARKER_TO_STYLE[marker]
+                if current_style == expected_style:
+                    continue
+
+                # Finding positions takes another parse, so only do it for texts that need it
+                if positions is None:
+                    positions = emphasis_marker_positions(document, text)
                 line, column = positions.get(i, (text.position(0)[0], 1))
 
                 if line in code_block_lines:
                     continue
 
-                current_style = self.MARKER_TO_STYLE[marker]
-
                 if expected_style is None:
                     expected_style = current_style
-                elif current_style != expected_style:
+                else:
                     # Intraword emphasis can only use asterisks per
                     # CommonMark spec, so don't flag it when expecting
                     # underscores.

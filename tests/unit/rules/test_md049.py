@@ -1,9 +1,10 @@
 from pathlib import Path
 
 import pytest
+from markdown_it.token import Token
 
 from mdlint.document import Document
-from mdlint.rules.md049 import MD049, MD049Config
+from mdlint.rules.md049 import _OFFSET_PARSER, MD049, MD049Config
 from tests.conftest import load_fixture
 
 
@@ -226,6 +227,36 @@ class TestMD049:
             (8, 3),
             (8, 11),
         ]
+
+    def test_parses_only_texts_with_wrong_markers_again(
+        self, rule: MD049, config: MD049Config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Texts whose markers all have the expected style are not parsed a second time."""
+        content = "*a* b\n\n" * 20 + "*a* _b_ _c_\n\n_d_\n"
+        doc = Document(Path("test.md"), content)
+        parsed: list[str] = []
+        parse_inline = _OFFSET_PARSER.parseInline
+
+        def record(src: str, env: dict) -> list[Token]:
+            parsed.append(src)
+            return parse_inline(src, env)
+
+        monkeypatch.setattr(_OFFSET_PARSER, "parseInline", record)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(41, 5), (41, 9), (43, 1)]
+        # The first text is in the list because its marker sets the expected style
+        assert parsed == ["*a* b", "*a* _b_ _c_", "_d_"]
+
+    def test_marker_on_code_block_line_does_not_set_style(
+        self, rule: MD049, config: MD049Config
+    ) -> None:
+        """A marker whose computed line belongs to a code block is not looked at."""
+        doc = Document(Path("test.md"), "*a*\n\n_b_ and *c*\n")
+        doc.code_block_lines = {1}
+
+        assert [(v.line, v.column) for v in rule.check(doc, config)] == [(3, 9)]
 
 
 class TestMD049Fix:

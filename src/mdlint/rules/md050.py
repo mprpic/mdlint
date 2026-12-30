@@ -85,7 +85,7 @@ But this uses __underscores__ for bold.
             expected_style = config.style
 
         for text in document.inline_texts:
-            positions = emphasis_marker_positions(document, text)
+            positions: dict[int, tuple[int, int]] | None = None
             children = flatten_inline(text.token.children or [])
 
             for i, child in enumerate(children):
@@ -96,13 +96,16 @@ But this uses __underscores__ for bold.
                 if marker not in self.MARKUP_TO_STYLE:
                     continue
 
-                line, column = positions.get(i, (text.position(0)[0], 1))
-
                 current_style = self.MARKUP_TO_STYLE[marker]
 
                 if expected_style is None:
                     expected_style = current_style
                 elif current_style != expected_style:
+                    # Finding positions takes another parse, so only do it for texts that need it
+                    if positions is None:
+                        positions = emphasis_marker_positions(document, text)
+                    line, column = positions.get(i, (text.position(0)[0], 1))
+
                     # Intraword strong can only use asterisks per CommonMark spec, so
                     # don't flag it when expecting underscores.
                     if expected_style == "underscore" and is_intraword(
