@@ -1,8 +1,11 @@
+import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from mdlint.document import Document
+from mdlint.rules.md034 import MD034
 from mdlint.rules.md044 import MD044, MD044Config
 from tests.conftest import load_fixture
 
@@ -347,6 +350,57 @@ Check out [javascript][1] for more.
         config = MD044Config(names=["JavaScript"])
 
         assert _fix_idempotent(rule, config, content) is None
+
+    @pytest.mark.parametrize(
+        ("name", "found"),
+        [
+            ("Wiki", "w\u0131k\u0130"),  # dotless and dotted i
+            ("W\u0130K\u0131", "wiki"),
+            ("Kiosks", "\u212aio\u017f\u212as"),  # Kelvin sign and long s
+            ("\u00c5ngstr\u00f6m", "\u212bNGSTR\u00d6M"),  # Angstrom sign
+            ("\u039f\u0394\u039f\u03a3", "\u03bf\u03b4\u03bf\u03c2"),  # final sigma
+            ("Stra\u00dfe", "STRA\u1e9eE"),  # sharp s
+        ],
+    )
+    def test_names_in_other_case_beyond_ascii(self, rule: MD044, name: str, found: str) -> None:
+        """Characters with unusual case mappings match like any other letter."""
+        config = MD044Config(names=["JavaScript", name])
+
+        assert _fix_idempotent(rule, config, f"The {found} page") == f"The {name} page"
+
+    def test_fold_case_covers_ignorecase(self, rule: MD044) -> None:
+        """Characters that re.IGNORECASE treats as equal are the same after folding."""
+        chars = map(chr, range(0x110000))
+        cased = "".join(c for c in chars if c.lower() != c or c.upper() != c)
+
+        for char in cased:
+            equal = re.findall(re.escape(char), cased, re.IGNORECASE)
+            assert len({rule._fold_case(c) for c in equal}) == 1, equal
+
+    def test_names_that_contain_each_other(self, rule: MD044) -> None:
+        """The longest name wins, and names next to symbols and underscores are found."""
+        content = "node.js api, NODE.JS, node, .net, c++, c#, __node__ and @Scope/Name"
+        names = ["Node", "Node.js", "Node.js API", ".NET", "C", "C++", "C#", "@scope/name"]
+
+        result = _fix_idempotent(rule, MD044Config(names=names), content)
+
+        assert result == "Node.js API, Node.js, Node, .NET, C++, C#, __Node__ and @scope/name"
+
+    def test_only_searches_for_names_in_the_text(self, rule: MD044) -> None:
+        """Names cost no pattern where they are absent, and no line is scanned for them."""
+        names = [f"Product{i}x" for i in range(200)]
+        content = "Some words about a tool.\n\n" * 50 + "Use product7x here.\n"
+        doc = Document(Path("test.md"), content)
+
+        with (
+            patch("mdlint.rules.md044.re.compile", wraps=re.compile) as compile_pattern,
+            patch("mdlint.rules.md044.MD034.find_urls", wraps=MD034.find_urls) as find_urls,
+        ):
+            violations = rule.check(doc, MD044Config(names=names))
+
+        assert [(v.line, v.column) for v in violations] == [(101, 5)]
+        assert compile_pattern.call_count == 1
+        assert find_urls.call_count == 1
 
 
 def _fix_idempotent(rule: MD044, config: MD044Config, content: str) -> str | None:
