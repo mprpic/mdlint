@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
+from markdown_it import MarkdownIt
 from markdown_it.common.normalize_url import normalizeLink
 from markdown_it.helpers import parseLinkDestination
+from markdown_it.rules_core import StateCore, inline
 from markdown_it.token import Token
 
 from mdlint.document import MARKDOWN_EXTENSIONS, RAW_HTML_PATTERN, Document
@@ -83,11 +85,38 @@ def _index_fragments(document: Document) -> _Fragments:
     )
 
 
+def _parse_anchor_texts(state: StateCore) -> None:
+    """Parse inline content only where an anchor can be: headings and text with a "<"."""
+    tokens = state.tokens
+    state.tokens = [
+        token
+        for previous, token in pairwise(tokens)
+        if token.type == "inline" and (previous.type == "heading_open" or "<" in token.content)
+    ]
+    inline(state)
+    state.tokens = tokens
+
+
+class _LinkTarget(Document):
+    """A document parsed only as far as `_index_fragments()` needs, because parsing is slow.
+
+    The rest of its inline content has no tokens, so other uses would miss links and code spans.
+    """
+
+    _parser = None  # Without this, it would use the parser cached on Document
+
+    @staticmethod
+    def _new_parser() -> MarkdownIt:
+        parser = Document._new_parser()
+        parser.core.ruler.at("inline", _parse_anchor_texts)
+        return parser
+
+
 @lru_cache(maxsize=1024)
 def _read_fragments(path: Path, mtime_ns: int) -> _Fragments:
     # utf-8-sig drops a BOM, and text mode turns every line ending into "\n"
     content = path.read_text(encoding="utf-8-sig")
-    return _index_fragments(Document(path, content))
+    return _index_fragments(_LinkTarget(path, content))
 
 
 def _find(base: Path, path: str) -> tuple[Path | None, str]:

@@ -3,6 +3,7 @@ import unicodedata
 from pathlib import Path
 
 import pytest
+from markdown_it.parser_inline import ParserInline
 
 from mdlint.config import ConfigError, build_configuration, load_config
 from mdlint.document import Document
@@ -194,6 +195,34 @@ class TestMDL002:
         assert check_file(tmp_path / "a.md", "[a](guide.md#foo-2) [b](guide.md#foo-3)\n") == [
             "Link fragment #foo-3 not found in guide.md"
         ]
+
+    def test_anchors_of_target(self) -> None:
+        """Anchors are found in every kind of block of the target, but not in code and escapes."""
+        assert summarize(check_fixture("anchor_links.md")) == [
+            (6, 1, "Link fragment #in-code not found in anchors.md"),
+            (6, 31, "Link fragment #escaped not found in anchors.md"),
+            (6, 61, "Link fragment #in-fence not found in anchors.md"),
+        ]
+
+    def test_target_text_is_not_parsed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only headings and text with HTML are parsed in a target, since only they hold anchors."""
+        (tmp_path / "guide.md").write_text(
+            "# Guide\n\nSome *text*.\n\n- [link](a.md)\n\n<a id='x'></a> HTML\n"
+        )
+        path = tmp_path / "a.md"
+        document = Document(path, "[a](guide.md#guide) [b](guide.md#x) [c](guide.md#y)\n")
+        parsed = []
+        parse = ParserInline.parse
+        monkeypatch.setattr(
+            ParserInline, "parse", lambda *args: parsed.append(args[1]) or parse(*args)
+        )
+
+        violations = MDL002().check(document, MDL002Config())
+
+        assert [v.message for v in violations] == ["Link fragment #y not found in guide.md"]
+        assert parsed == ["Guide", "<a id='x'></a> HTML"]
 
     def test_wrong_case(self, tmp_path: Path) -> None:
         """Reported on case-insensitive filesystems too, where the file can be opened."""
