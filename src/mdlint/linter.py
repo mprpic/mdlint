@@ -1,13 +1,16 @@
 # Lazy on Python 3.15+
-__lazy_modules__ = ["concurrent.futures", "difflib", "multiprocessing"]
+__lazy_modules__ = ["concurrent.futures", "difflib", "multiprocessing", "shutil", "tempfile"]
 
 import difflib
+import errno
 import math
 import multiprocessing
 import os
 import re
+import shutil
 import stat
 import sys
+import tempfile
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -53,6 +56,46 @@ _STDIN = Path("<stdin>")
 Mode = Literal["lint", "fix", "diff"]
 
 RulesById = dict[str, tuple[Rule, RuleConfig]]
+
+
+# Errors for a file that can be written but not replaced, such as one in a read-only directory,
+# one mounted into a container, or one that another program has open on Windows
+_NOT_REPLACEABLE = {errno.EACCES, errno.EPERM, errno.EBUSY, errno.EROFS}
+
+
+def _write_file(path: Path, content: bytes) -> None:
+    """Write a file so that other processes see either its old or its new content.
+
+    The content goes to a temporary file that then replaces the original. A file that cannot be
+    replaced is written in place.
+    """
+    # Replacing a file only takes write access to its directory, so check the file's own
+    with path.open("r+b"):
+        pass
+    try:
+        # Replace the target of a symlink, not the link
+        _replace_file(Path(os.path.realpath(path)), content)
+    except OSError as e:
+        if e.errno not in _NOT_REPLACEABLE:
+            raise
+        path.write_bytes(content)
+
+
+def _replace_file(path: Path, content: bytes) -> None:
+    """Replace a file with a new one that has the same owner and permissions."""
+    fd, name = tempfile.mkstemp(prefix=".mdlint-", suffix=".tmp", dir=path.parent)
+    try:
+        with open(fd, "wb") as file:
+            file.write(content)
+        old, new = path.stat(), os.stat(name)
+        if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):
+            os.chown(name, old.st_uid, old.st_gid)
+        shutil.copystat(path, name)
+        os.utime(name)
+        os.replace(name, path)
+    except BaseException:
+        os.unlink(name)
+        raise
 
 
 def _split_encoding(text: str) -> tuple[str, str, str]:
@@ -601,7 +644,7 @@ class Linter:
         result, _, fixed = self._fix(path, content)
         if result.was_fixed and path != Path("<stdin>"):
             try:
-                path.write_text(fixed, encoding="utf-8", newline="")
+                _write_file(path, fixed.encode("utf-8"))
             except OSError as e:
                 return FileResult(path=path, error=str(e))
         return result
@@ -900,8 +943,8 @@ class Linter:
         """Whether to make this many calls, or process this many files, in worker processes."""
         if count >= self._PARALLEL_THRESHOLD:
             return True
-        # A worker of --fix can read the target of a link while another one is writing it, so
-        # smaller runs stay in one process
+        # A worker of --fix can read the target of a link while another one is writing it, if the
+        # file cannot be replaced, so smaller runs stay in one process
         if mode == "fix" or count < min(self._LOWER_THRESHOLDS.values()):
             return False
         return count >= self._LOWER_THRESHOLDS.get(
@@ -1086,7 +1129,7 @@ class Linter:
             mode=mode,
         )
         # With --fix, starting with the largest files would make it more likely that a worker reads
-        # a file while another one is writing it
+        # a file while another one is writing it in place
         batches = [[path] for path in files] if mode == "fix" else _batches(files, workers)
         with ProcessPoolExecutor(max_workers=workers) as executor:
             results = {

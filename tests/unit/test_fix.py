@@ -1,3 +1,6 @@
+import errno
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -236,6 +239,132 @@ class TestFixPreservesEncoding:
         assert result.error is not None
         assert "utf-8" in result.error
         assert test_file.read_bytes() == b"# Title\n\ncaf\xe9 trailing   \n"
+
+
+class TestFixReplacesFile:
+    """A fixed file replaces the original, so that no other process reads a part of it."""
+
+    ORIGINAL = b"# Title\n\nText \n"
+    FIXED = b"# Title\n\nText\n"
+
+    # Modes and directory permissions that the tests rely on
+    needs_permissions = pytest.mark.skipif(
+        sys.platform == "win32" or os.geteuid() == 0, reason="Requires enforced permissions"
+    )
+
+    @pytest.fixture
+    def page(self, tmp_path: Path) -> Path:
+        page = tmp_path / "docs" / "page.md"
+        page.parent.mkdir()
+        page.write_bytes(self.ORIGINAL)
+        return page
+
+    @staticmethod
+    def fix(path: Path) -> FileResult:
+        return Linter(enabled_rules={"MD009"}).fix_file(path)
+
+    def test_replaced_in_one_step(self, page: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The original is complete until the new file, also complete, takes its place."""
+        contents = []
+        replace = os.replace
+
+        def spy(source: str, target: Path) -> None:
+            contents.append((Path(target).read_bytes(), Path(source).read_bytes()))
+            replace(source, target)
+
+        monkeypatch.setattr(os, "replace", spy)
+
+        assert self.fix(page).error is None
+        assert contents == [(self.ORIGINAL, self.FIXED)]
+        assert page.read_bytes() == self.FIXED
+        assert list(page.parent.iterdir()) == [page]
+
+    @needs_permissions
+    @pytest.mark.parametrize("mode", [0o600, 0o644, 0o755])
+    def test_permissions_kept(self, page: Path, mode: int) -> None:
+        page.chmod(mode)
+
+        self.fix(page)
+
+        assert page.read_bytes() == self.FIXED
+        assert page.stat().st_mode & 0o777 == mode
+
+    @needs_permissions
+    def test_group_kept(self, page: Path) -> None:
+        others = set(os.getgroups()) - {page.stat().st_gid}
+        if not others:
+            pytest.skip("Requires a user in several groups")
+        group = min(others)
+        os.chown(page, -1, group)
+
+        self.fix(page)
+
+        assert page.read_bytes() == self.FIXED
+        assert page.stat().st_gid == group
+
+    def test_modification_time_updated(self, page: Path) -> None:
+        os.utime(page, (0, 0))
+
+        self.fix(page)
+
+        assert page.stat().st_mtime > 0
+
+    def test_symlink_kept(self, page: Path, tmp_path: Path) -> None:
+        link = tmp_path / "link.md"
+        link.symlink_to(Path("docs", "page.md"))
+
+        self.fix(link)
+
+        assert link.is_symlink()
+        assert page.read_bytes() == self.FIXED
+
+    @needs_permissions
+    def test_read_only_file_not_replaced(self, page: Path) -> None:
+        """Replacing it would work, since that only takes write access to the directory."""
+        page.chmod(0o444)
+
+        result = self.fix(page)
+
+        assert "Permission denied" in (result.error or "")
+        assert page.read_bytes() == self.ORIGINAL
+
+    @needs_permissions
+    def test_written_in_place_in_read_only_directory(self, page: Path) -> None:
+        page.parent.chmod(0o500)
+        try:
+            result = self.fix(page)
+        finally:
+            page.parent.chmod(0o700)
+
+        assert result.error is None
+        assert page.read_bytes() == self.FIXED
+
+    @pytest.mark.parametrize("code", [errno.EACCES, errno.EBUSY])
+    def test_written_in_place_if_not_replaceable(
+        self, page: Path, monkeypatch: pytest.MonkeyPatch, code: int
+    ) -> None:
+        """Windows refuses to replace an open file, and Linux one that is a mount point."""
+        self.fail_to_replace(monkeypatch, code)
+
+        assert self.fix(page).error is None
+        assert page.read_bytes() == self.FIXED
+        assert list(page.parent.iterdir()) == [page]
+
+    def test_original_kept_on_other_errors(
+        self, page: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.fail_to_replace(monkeypatch, errno.ENOSPC)
+
+        assert os.strerror(errno.ENOSPC) in (self.fix(page).error or "")
+        assert page.read_bytes() == self.ORIGINAL
+        assert list(page.parent.iterdir()) == [page]
+
+    @staticmethod
+    def fail_to_replace(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+        def fail(source: str, target: Path) -> None:
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(os, "replace", fail)
 
 
 class TestFixSuppression:

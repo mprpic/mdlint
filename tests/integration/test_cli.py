@@ -1147,7 +1147,8 @@ class TestCLIStartup:
     """Tests for CLI startup imports."""
 
     @pytest.mark.parametrize(
-        "module", ["rich.markdown", "rich.syntax", "concurrent.futures", "difflib"]
+        "module",
+        ["rich.markdown", "rich.syntax", "concurrent.futures", "difflib", "shutil", "tempfile"],
     )
     def test_check_single_file_skips_unused_imports(self, module: str) -> None:
         """Checking one file does not load modules it has no use for."""
