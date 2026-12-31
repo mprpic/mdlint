@@ -4,7 +4,8 @@ To add or change a rule, its fixtures or its docs page, use the [`add-rule` skil
 
 ## Commands
 
-Run all four checks after every code change:
+Run all four checks after every code change. Also run `make bench`, with nothing else running, after changes to
+parsing, the linter's process handling or a rule's `check()`. It compares the speed and output with `main`.
 
 ```bash
 uvx tox -e py313,lint,check-format,typecheck        # tests, lint, format check, type check
@@ -25,10 +26,9 @@ make corpus                                            # clone or update .work/c
 uv run mdlint check -c 'exclude=[]' .work/corpus/node  # lint one repository
 ```
 
-Always pass `-c` when you lint the corpus. This repository's `.mdlint.toml` excludes the `.work` directory. Without
-`-c`, mdlint run from the repository root checks 0 files there and still reports success. The inline config replaces
-that file, so the rules run with their defaults. To set options, add more `-c` values, such as
-`-c 'MD013.line_length=100'`.
+Always pass `-c` when you lint the corpus. This repository's `.mdlint.toml` excludes `.work`, so without `-c`, mdlint
+checks 0 files there and still reports success. The inline config replaces that file, so the rules run with their
+defaults. To set options, add more `-c` values, such as `-c 'MD013.line_length=100'`.
 
 ## Conventions
 
