@@ -6,10 +6,11 @@ docs:
 corpus:
 	uv run --no-project scripts/sync_corpus.py
 
-# Compares the working tree with BASE, any Git ref. CORPUS=1 also times the repositories of `make corpus`.
+# Compares the working tree with BASE, a Git ref that runs with the current dependencies (0.6.0 or later).
+# CORPUS=1 also times the repositories of `make corpus`.
 BASE = main
 bench:
-	uv run scripts/bench.py $(if $(CORPUS),--corpus) $(BASE)
+	uv run --isolated --no-dev --python 3.13 scripts/bench.py $(if $(CORPUS),--corpus) $(BASE)
 
 define commit-tag-push
 	git add . && git commit -s

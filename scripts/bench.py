@@ -1,7 +1,10 @@
 """Compare the speed and output of the working tree with another version of mdlint.
 
-Both versions run in the environment of the working tree, so that they use the same Python and
+Both versions run in the environment of this script, so that they use the same Python and
 dependencies. Only the mdlint source differs. They take turns, one command at a time.
+
+From Python 3.14 on, Linux starts worker processes in a way that hides their user time from this
+script, so `make bench` uses Python 3.13.
 """
 
 import argparse
@@ -79,9 +82,10 @@ def create_cases(root: Path) -> list[Case]:
     write(root / "fixable.md", "# Title\n\n" + "".join(map(section.format, range(1500))))
     add("--diff", "--diff", "fixable.md")
 
-    directive = "<!-- mdlint: disable-next-line MD034 -->\nSome text.\n\n"
-    write(root / "directives.md", directive * 400)
-    add("unused directives (MDL001)", "--select", "MD034", "--select", "MDL001", "directives.md")
+    directive = "<!-- mdlint: disable-next-line MD009 MD034 MD047 -->\nSome text.\n\n"
+    write(root / "directives.md", directive * 200)
+    select = [f"--select={rule}" for rule in ("MD009", "MD034", "MD047", "MDL001")]
+    add("unused directives (MDL001)", *select, "directives.md")
 
     write(root / "names.md", "Some words about a tool and what it does for people.\n\n" * 5000)
     write(root / "names.toml", f"[rules.MD044]\nnames = {[f'Product{i}' for i in range(200)]}\n")
@@ -142,7 +146,8 @@ def run(case: Case, tree: Path) -> Run:
     process = subprocess.run(
         command,
         cwd=case.cwd,
-        env={**os.environ, "PYTHONPATH": str(tree / "src")},
+        # The base starts without bytecode, and would compile on every run if it could not save it.
+        env={**os.environ, "PYTHONPATH": str(tree / "src"), "PYTHONDONTWRITEBYTECODE": ""},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
@@ -171,19 +176,27 @@ def compare(case: Case, base: Path) -> bool:
             notes.append(f"SLOWER ({name})")
     results = before + after
     differs = len({(result.exit_code, result.output) for result in results}) > 1
-    failed = any(result.exit_code not in (0, 1) for result in results)
+    # An uncaught exception exits with 1, as violations do.
+    failed = any(
+        result.exit_code not in (0, 1) or "\nTraceback (" in f"\n{result.output}"
+        for result in results
+    )
     notes += ["OUTPUT DIFFERS"] * differs + ["FAILED"] * failed
     print(f"{case.name:32}{columns}  {', '.join(notes)}", flush=True)
 
     if differs or failed:
-        print(f"    exit code {before[0].exit_code} before, {after[0].exit_code} after")
-        lines = zip_longest(before[0].output.splitlines(), after[0].output.splitlines())
-        for old_line, new_line in lines:
-            if old_line != new_line:
-                print(f"    before: {old_line}\n    after:  {new_line}")
-                break
+        old, new = before[0], after[0]
+        print(f"    exit code {old.exit_code} before, {new.exit_code} after")
+        if failed:  # The end of the output names the error.
+            print(
+                f"    before: {old.output.strip()[-300:]}\n    after:  {new.output.strip()[-300:]}"
+            )
         else:
-            print(after[0].output)
+            lines = zip_longest(old.output.splitlines(), new.output.splitlines())
+            for old_line, new_line in lines:
+                if old_line != new_line:
+                    print(f"    before: {old_line}\n    after:  {new_line}")
+                    break
     return bool(notes)
 
 
@@ -201,10 +214,10 @@ def main() -> int:
     args = parser.parse_args()
 
     corpus = corpus_cases() if args.corpus else []
-    # The limit leaves room for the load that a previous run of this script has left.
-    if (load := os.getloadavg()[0]) > (os.cpu_count() or 1) / 4:
+    # A previous run of this script leaves a load of up to about 2.
+    if (load := os.getloadavg()[0]) > 2:
         print(f"Warning: the load average is {load:.1f}. Other programs make the times unreliable.")
-    print(f"Before: {args.base}, {git('log', '-1', '--format=%h %s', args.base)}")
+    print(f"Before: {args.base}, {git('log', '-1', '--format=%h %s', args.base, '--')}")
     print(f"After:  working tree. Lowest of {ROUNDS} runs, in seconds.\n")
     print(f"{'':32}{'Elapsed time':^25}{'User time':^25}")
     print(f"{'Case':32}" + f"{'before':>9}{'after':>8}{'change':>8}" * 2, flush=True)
