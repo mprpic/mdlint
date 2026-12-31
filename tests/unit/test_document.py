@@ -1,13 +1,16 @@
+import time
 from pathlib import Path
 
 import pytest
 
 from mdlint.document import (
+    RAW_HTML_PATTERN,
     Document,
     ReferenceDefinition,
     is_blank_line,
     normalize_reference_label,
 )
+from mdlint.rules.registry import RULE_REGISTRY
 from tests.conftest import load_fixture
 
 
@@ -64,6 +67,30 @@ class TestDocument:
         assert len(doc.lines) == 5
         assert doc.get_line(3) == "form\x0cfeed and line\u2028separator   "
         assert doc.get_line(5) == "last"
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "---\ntitle: A\n---\n\n# Title\n",
+            "A[^1] [link][a]\n\n[^1]: note\n\n    more\n\n[a]: /url 'Title'\n",
+            "![*alt* `code`](a.png) ![][b]\n\n[b]: b.png\n",
+            "- [ ] *open*\n- [x] __done__\n\n| a | b |\n|---|:-:|\n| `1` | <br> |\n",
+            # Parsed twice, see _block_rule()
+            "- a\n\n  b\n      c\n- d\n  text\n        code\n",
+        ],
+    )
+    def test_html(self, content: str) -> None:
+        """It is the same as from a new parse, also after rules have used the tokens."""
+        doc = Document(Path("test.md"), content)
+        expected = Document.render_html(content)
+
+        assert doc.html == expected
+
+        doc = Document(Path("test.md"), content)
+        for rule_class in RULE_REGISTRY.values():
+            rule_class().check(doc, rule_class.config_class())
+            rule_class().fix(doc, rule_class.config_class())
+        assert doc.html == expected
 
 
 class TestDeepNesting:
@@ -649,3 +676,38 @@ class TestTextBelowContainer:
         """Nothing is left of the first pass when a document is parsed again."""
         doc = Document(Path("test.md"), "[r]: u\n\n   1. [r]\n    ```\n")
         assert len(doc.reference_definition_entries) == 1
+
+
+class TestRawHtmlPattern:
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "<a\tb\n=\r\nc\fd\v/>",
+            "</a\n>",
+            "<a b=c\u00a0d e='\u00a0' f=\"\u2028\">",  # part of the values
+            # Not CommonMark, but browsers accept these in an HTML block
+            "<a b='c'\u00a0d>",
+            "<a b=\u00a0'c'\u00a0/>",
+        ],
+    )
+    def test_whitespace_in_tag(self, tag: str) -> None:
+        match = RAW_HTML_PATTERN.search(f"x {tag} >")
+
+        assert match is not None
+        assert match.group() == tag
+
+    def test_value_without_quotes_is_not_split(self) -> None:
+        """The value goes on after a no-break space, so a second "=" cannot follow."""
+        assert RAW_HTML_PATTERN.search("<a b=c\u00a0d=e>") is None
+
+    @pytest.mark.parametrize("unit", ["\u00a0a\u00a0a=a", " b=\u00a0a"])
+    def test_unclosed_tag_with_no_break_spaces(self, unit: str) -> None:
+        """Each of them could be read in two ways, which doubled the time of a failed match."""
+        content = "<a b=a" + unit * 24 + "<"
+
+        start = time.perf_counter()
+        match = RAW_HTML_PATTERN.search(content)
+        elapsed = time.perf_counter() - start
+
+        assert match is None
+        assert elapsed < 2

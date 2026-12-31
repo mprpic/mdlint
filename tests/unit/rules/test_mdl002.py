@@ -3,10 +3,12 @@ import unicodedata
 from pathlib import Path
 
 import pytest
+from markdown_it.parser_inline import ParserInline
 
 from mdlint.config import ConfigError, build_configuration, load_config
 from mdlint.document import Document
 from mdlint.linter import Linter
+from mdlint.rules import mdl002
 from mdlint.rules.md051 import MD051
 from mdlint.rules.mdl002 import MDL002, MDL002Config
 from mdlint.violation import Violation
@@ -195,6 +197,34 @@ class TestMDL002:
             "Link fragment #foo-3 not found in guide.md"
         ]
 
+    def test_anchors_of_target(self) -> None:
+        """Anchors are found in every kind of block of the target, but not in code and escapes."""
+        assert summarize(check_fixture("anchor_links.md")) == [
+            (6, 1, "Link fragment #in-code not found in anchors.md"),
+            (6, 31, "Link fragment #escaped not found in anchors.md"),
+            (6, 61, "Link fragment #in-fence not found in anchors.md"),
+        ]
+
+    def test_target_text_is_not_parsed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only headings and text with HTML are parsed in a target, since only they hold anchors."""
+        (tmp_path / "guide.md").write_text(
+            "# Guide\n\nSome *text*.\n\n- [link](a.md)\n\n<a id='x'></a> HTML\n"
+        )
+        path = tmp_path / "a.md"
+        document = Document(path, "[a](guide.md#guide) [b](guide.md#x) [c](guide.md#y)\n")
+        parsed = []
+        parse = ParserInline.parse
+        monkeypatch.setattr(
+            ParserInline, "parse", lambda *args: parsed.append(args[1]) or parse(*args)
+        )
+
+        violations = MDL002().check(document, MDL002Config())
+
+        assert [v.message for v in violations] == ["Link fragment #y not found in guide.md"]
+        assert parsed == ["Guide", "<a id='x'></a> HTML"]
+
     def test_wrong_case(self, tmp_path: Path) -> None:
         """Reported on case-insensitive filesystems too, where the file can be opened."""
         (tmp_path / "docs").mkdir()
@@ -232,6 +262,14 @@ class TestMDL002:
         link = unicodedata.normalize("NFD", "[a](café.md)\n")
 
         assert check_file(tmp_path / "a.md", link) == []
+
+    def test_unicode_normalization_of_page(self, tmp_path: Path) -> None:
+        (tmp_path / unicodedata.normalize("NFC", "café.md")).write_text("# Menu\n")
+        link = unicodedata.normalize("NFD", "[a](café) [b](café.html) [c](missing/café)\n")
+
+        assert check_file(tmp_path / "a.md", link) == [
+            unicodedata.normalize("NFD", "Linked file not found: missing/café")
+        ]
 
     def test_bom_and_crlf_target(self, tmp_path: Path) -> None:
         (tmp_path / "guide.md").write_bytes(b"\xef\xbb\xbf# Guide\r\n\r\n## Setup\r\n")
@@ -273,6 +311,43 @@ class TestRoot:
         assert check_file(project / "docs" / "sub" / "a.md", self.CONTENT) == [
             "Linked file not found: /guide.md"
         ]
+
+    def test_first_source_of_a_page(self, tmp_path: Path) -> None:
+        """If several files could be the source of a page, the same one is always preferred."""
+        for extension in (".ipynb", ".rst", ".mdx", ".md"):
+            (tmp_path / f"guide{extension}").write_text("")
+        document = Document(tmp_path / "a.md", "[a](guide)\n")
+
+        assert list(MDL002().linked_files(document, "", None)) == [tmp_path / "guide.md"]
+
+    def test_new_repository_is_seen(self, project: Path) -> None:
+        path = project / "docs" / "sub" / "a.md"
+        assert check_file(path, self.CONTENT) == []
+
+        (project / ".git").mkdir()
+
+        assert check_file(path, self.CONTENT) == ["Linked file not found: /guide.md"]
+
+    def test_lookups_are_not_repeated(self, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The repository is looked up once per file, a page's directory once for all extensions."""
+        (project / ".git").mkdir()
+        (project / "docs" / "notebook.ipynb").write_text("{}")
+        repository_lookups = []
+        listings = []
+        exists = Path.exists
+        names_in = mdl002._names_in
+        monkeypatch.setattr(
+            Path, "exists", lambda path: repository_lookups.append(path) or exists(path)
+        )
+        monkeypatch.setattr(
+            mdl002, "_names_in", lambda path: listings.append(path) or names_in(path)
+        )
+
+        assert check_file(project / "a.md", "[a](/docs/notebook)\n\n" * 10) == []
+
+        assert repository_lookups == [project / ".git"]
+        # Per link, both directories for the path itself and again for a source of the page
+        assert listings == [project, project / "docs"] * 2 * 10
 
     def test_config_directory(self, project: Path) -> None:
         config_file = project / ".mdlint.toml"

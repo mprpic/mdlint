@@ -68,6 +68,9 @@ Underscores also fail: __ bold __ and _ italic _.
     # A marker next to a line break has no space on that side.
     _LEADING_SPACE = re.compile(r"[^\S\n]+\S")
     _TRAILING_SPACE = re.compile(r"\S[^\S\n]+\Z")
+    # What either of these needs in the source, where a marker can also be next to one that is
+    # not literal. A closer cannot be followed by a letter or digit.
+    _SPACED_MARKER = re.compile(r"[*_][^\S\n]+\S|\S[^\S\n]+[*_](?![^\W_])")
     # A bullet indented too far to start a list continues the paragraph above it.
     _BULLET = re.compile(r"(\n[ \t]*)\*(?=[ \t])")
 
@@ -91,7 +94,7 @@ Underscores also fail: __ bold __ and _ italic _.
         }
 
         for first_line, source in document.inline_sources():
-            if first_line not in lines_with_markers:
+            if first_line not in lines_with_markers or not self._SPACED_MARKER.search(source):
                 continue
             found: list[tuple[int, str]] = []
             text, groups = self._literal_markers(source, references)

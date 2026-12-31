@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -632,6 +633,20 @@ Some text:
         assert [v.message for v in rule.check(doc, config)] == [
             "Bare URL used: https://a.com/?x=1&amp;y=2"
         ]
+
+    def test_patterns_only_search_text_that_can_match(self, monkeypatch) -> None:
+        """Text without "://" or "@" is not searched for a URL or an address."""
+        url_pattern = Mock(wraps=MD034.URL_PATTERN)
+        email_pattern = Mock(wraps=MD034.EMAIL_PATTERN)
+        monkeypatch.setattr(MD034, "URL_PATTERN", url_pattern)
+        monkeypatch.setattr(MD034, "EMAIL_PATTERN", email_pattern)
+
+        assert MD034.find_urls("Plain text: http or mailto") == []
+        assert MD034.find_urls("See HTTPS://a.com now") == [(4, 17)]
+        assert MD034.find_urls("Ask me@a.com now") == [(4, 12)]
+
+        url_pattern.finditer.assert_called_once_with("See HTTPS://a.com now")
+        email_pattern.finditer.assert_called_once_with("Ask me@a.com now")
 
 
 def _fix_idempotent(rule: MD034, config: MD034Config, content: str) -> str | None:

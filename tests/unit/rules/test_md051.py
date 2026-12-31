@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -521,6 +522,14 @@ Bad link: [test](#missing)
             (10, "Expected: #intro; Actual: #Intro"),
         ]
 
+    @pytest.mark.parametrize("space", ["\t", "\n", "\f", "\x1c", "\x85", "\u00a0", "\u3000"])
+    def test_destination_ends_at_any_whitespace(self, space: str) -> None:
+        """The destination stops at whitespace of any kind, or where the link does."""
+        line = f"[a]({space}#b{space}'t')"
+
+        assert MD051._destination_span(line, 4, len(line) - 1) == (5, 7)
+        assert MD051._destination_span(line, 4, 6) == (5, 6)
+
     def test_only_id_and_name_attributes_register_anchors(
         self, rule: MD051, config: MD051Config
     ) -> None:
@@ -775,3 +784,12 @@ Use `[Link](#Heading)` as example.
             (6, 34, "Link fragment #missing-d not found in document"),
         ]
         assert rule.fix(doc, config) == content.replace("#Link-Syntax", "#link-syntax")
+
+    @pytest.mark.parametrize("run", ["a", " "])
+    def test_long_unclosed_tag(self, rule: MD051, config: MD051Config, run: str) -> None:
+        """The time does not explode with the length of a tag that no ">" follows."""
+        doc = Document(Path("test.md"), f"<div>\n<a{run * 30_000}\n</div>\n")
+
+        start = time.perf_counter()
+        assert rule.check(doc, config) == []
+        assert time.perf_counter() - start < 3

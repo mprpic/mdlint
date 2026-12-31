@@ -1,10 +1,14 @@
 from rich.console import Console
 from rich.markup import escape
+from rich.segment import Segment, Segments
 from rich.text import Text
 from rich_click import format_filename
 
 from mdlint.linter import LintResult
 from mdlint.output.text import one_line
+
+# Limits the memory needed to print a file with very many violations
+_LINES_PER_PRINT = 1000
 
 
 def _pluralize(count: int, word: str) -> str:
@@ -13,7 +17,7 @@ def _pluralize(count: int, word: str) -> str:
 
 def _print_context(
     console: Console,
-    content: str,
+    lines: list[str],
     violation_line: int,
     violation_column: int,
 ) -> None:
@@ -22,7 +26,6 @@ def _print_context(
     Shows two lines around the violation with the violation line in bold
     and a red caret pointing to the violation column.
     """
-    lines = content.split("\n")
     total_lines = len(lines)
 
     start = max(1, violation_line - 2)
@@ -49,6 +52,13 @@ def _print_context(
             console.print(caret_text)
 
 
+def _flush(console: Console, segments: list[Segment]) -> None:
+    """Print the collected segments, if any, and empty the list."""
+    if segments:
+        console.print(Segments(segments))
+        segments.clear()
+
+
 def print_results(
     result: LintResult,
     console: Console | None = None,
@@ -65,6 +75,10 @@ def print_results(
         # Each line is a record people grep and click through to; let the terminal wrap it
         # instead of Rich breaking long paths and messages across lines.
         console = Console(soft_wrap=True)
+
+    dim = console.get_style("dim")
+    yellow = console.get_style("yellow")
+    newline = Segment.line()
 
     max_lc_width = 0
     max_id_width = 0
@@ -88,29 +102,61 @@ def print_results(
         # File header
         console.print(f"[bold]{path}[/bold] ({len(file_result.violations)})", emoji=False)
 
+        context_lines = None
+        if show_context and file_result.content is not None:
+            context_lines = file_result.content.split("\n")
+
         # Violations
+        segments: list[Segment] = []
         for violation in file_result.violations:
             line_col = f"{violation.line}:{violation.column}"
-            text = Text()
-            text.append(f"{line_col:>{max_lc_width}}  ", style="dim")
-            text.append(f"{violation.rule_id:<{max_id_width}}  ", style="yellow")
+            line_col = f"{line_col:>{max_lc_width}}  "
+            rule_id = f"{violation.rule_id:<{max_id_width}}  "
             # A duplicate front matter value can name another file in the message.
-            text.append(format_filename(one_line(violation.message)))
+            message = format_filename(one_line(violation.message))
+
+            # Laying out a line in Rich can take longer than finding the violation. Lines that Rich
+            # would neither wrap nor change skip that and are printed together. Only ASCII ones:
+            # printing a character that the output's encoding lacks fails, and by then the lines
+            # before it should be out.
+            if (
+                console.soft_wrap
+                and context_lines is None
+                and not violation.hint
+                and message.isascii()
+                and message.isprintable()
+            ):
+                segments += (
+                    Segment(line_col, dim),
+                    Segment(rule_id, yellow),
+                    Segment(message),
+                    newline,
+                )
+                if len(segments) >= 4 * _LINES_PER_PRINT:
+                    _flush(console, segments)
+                continue
+
+            _flush(console, segments)
+            text = Text()
+            text.append(line_col, style="dim")
+            text.append(rule_id, style="yellow")
+            text.append(message)
             console.print(text)
             if hint := one_line(violation.hint or ""):
                 # On its own line, so that the line above stays one record to grep
                 indent = " " * (max_lc_width + max_id_width + 4)
                 console.print(Text(indent + format_filename(hint), style="dim"))
 
-            if show_context and file_result.content is not None:
+            if context_lines is not None:
                 console.print()
                 _print_context(
                     console,
-                    file_result.content,
+                    context_lines,
                     violation.line,
                     violation.column,
                 )
                 console.print()
+        _flush(console, segments)
 
         for rule_id in file_result.refused_fixes:
             console.print(

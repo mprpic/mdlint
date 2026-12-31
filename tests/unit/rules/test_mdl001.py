@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from mdlint.document import Document
 from mdlint.linter import Linter
 from mdlint.rules.mdl001 import MDL001, MDL001Config
@@ -107,6 +109,35 @@ class TestMDL001:
         assert _mdl001(load_fixture("mdl001", "directive_as_blank_line.md")) == [
             (20, "Unused suppression: MD022"),
         ]
+
+    def test_each_directive_judged_alone(self) -> None:
+        """Without the first directive, the list needs a blank line above it.
+
+        Without the second as well, "1." continues the paragraph and there is no list, so
+        deleting both would hide that the first is needed.
+        """
+        content = (
+            "Text\n"
+            "<!-- mdlint: disable-next-line MD032 -->\n"
+            "1. <!-- mdlint: disable-next-line MD032 -->\n"
+        )
+
+        assert _mdl001(content) == [(3, "Unused suppression: MD032")]
+
+    def test_parsed_once_per_directive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """All rules that a directive names are checked on one parse of the document without it."""
+        parsed: list[str] = []
+        init = Document.__init__
+
+        def counting_init(self: Document, path: Path, content: str) -> None:
+            parsed.append(content)
+            init(self, path, content)
+
+        monkeypatch.setattr(Document, "__init__", counting_init)
+        content = "# Title\n\n<!-- mdlint: disable-next-line MD013 MD033 MD034 -->\nText.\n"
+
+        assert _mdl001(content) == [(3, "Unused suppression: MD013, MD033, MD034")]
+        assert parsed == [content, "# Title\n\nText."]
 
     def test_column_and_context(self) -> None:
         result = Linter().lint_stdin("# Title\n\n  <!-- mdlint: disable MD31 -->\n\nText.\n")

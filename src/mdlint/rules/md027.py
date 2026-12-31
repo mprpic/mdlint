@@ -80,6 +80,8 @@ class MD027(Rule[MD027Config]):
 
     def check(self, document: Document, config: MD027Config) -> list[Violation]:
         """Check for multiple spaces after blockquote marker."""
+        if not any(token.type == "blockquote_open" for token in document.tokens):
+            return []
         expanded = _expand_indent_tabs(document)
         # Expanding a tab can reveal another marker, and so another tab, in the prefix.
         while (further := _expand_indent_tabs(expanded)) is not expanded:

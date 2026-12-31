@@ -1,24 +1,27 @@
 # Lazy on Python 3.15+
-__lazy_modules__ = ["concurrent.futures", "difflib"]
+__lazy_modules__ = ["concurrent.futures", "difflib", "multiprocessing"]
 
 import difflib
+import math
+import multiprocessing
 import os
 import re
 import stat
+import sys
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from mdlint.config import Configuration
 from mdlint.document import MARKDOWN_EXTENSIONS, Document, front_matter_end
 from mdlint.edits import safe_edits
-from mdlint.paths import relative_path
+from mdlint.paths import relative_path, share_lookups, share_lookups_in_worker
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.mdl005 import MDL005, MDL005Config, UniqueValue, unique_values
@@ -83,8 +86,18 @@ def _unified_diff(path: Path, before: str, after: str) -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _parse(path: Path, content: str) -> Document:
+    """Parse a version of the file being fixed.
+
+    The last one is kept because a fix is first rendered, to check it, and then becomes the
+    document that the next rules see. Linter._fix() clears it for each file.
+    """
+    return Document(path, content)
+
+
 @cache
-def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
+def _rendering(path: Path, content: str, *, keep_code_whitespace: bool = True) -> str:
     """The HTML a document renders to, ignoring whitespace a browser would collapse.
 
     Formatting fixes may change whitespace (tabs to spaces, blank lines, indentation) but
@@ -97,7 +110,7 @@ def _rendering(content: str, *, keep_code_whitespace: bool = True) -> str:
     """
     # The newline ending a code block shows as nothing. MD047 adds it to a fence left open
     # at the end of the file.
-    html = Document.render_html(content).replace("\n</code></pre>", "</code></pre>")
+    html = _parse(path, content).html.replace("\n</code></pre>", "</code></pre>")
     # The capturing group makes every second part a <pre> element
     parts = _PRE.split(html) if keep_code_whitespace else [html]
     for i, part in enumerate(parts):
@@ -194,6 +207,7 @@ def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) ->
         for token in document.tokens
         if token.level == 0 and token.nesting >= 0 and token.map
     ]
+    rendering = partial(_rendering, document.path, keep_code_whitespace=keep_code_whitespace)
     accepted: list[list[_LineEdit]] = []
 
     def is_safe(parts: list[list[_LineEdit]]) -> bool:
@@ -210,9 +224,7 @@ def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) ->
             prefix + _apply_edits(lines, edits, start, end)
             for edits in ([], [edit for part in parts for edit in part])
         )
-        if _rendering(before, keep_code_whitespace=keep_code_whitespace) != _rendering(
-            after, keep_code_whitespace=keep_code_whitespace
-        ):
+        if rendering(before) != rendering(after):
             return False
         accepted = parts
         return True
@@ -323,6 +335,7 @@ def _is_file(path: Path) -> bool:
         return False
 
 
+@share_lookups()
 def discover_files(
     paths: list[Path],
     respect_gitignore: bool = True,
@@ -381,17 +394,56 @@ def discover_files(
     return sorted(set(files))
 
 
-def _process_file_worker(
-    path: Path,
+def _max_workers() -> int:
+    """How many worker processes to start at most, which is one per CPU that this one may use."""
+    if sys.version_info >= (3, 13):
+        count = os.process_cpu_count() or 1
+    elif hasattr(os, "sched_getaffinity"):  # not on macOS and Windows
+        count = len(os.sched_getaffinity(0))
+    else:
+        count = os.cpu_count() or 1
+    # ProcessPoolExecutor does not accept more on Windows
+    return min(count, 61) if sys.platform == "win32" else count
+
+
+def _batches(files: list[Path], workers: int) -> list[list[Path]]:
+    """Group files into units of work of a similar size, starting with the largest files.
+
+    Handing over one small file at a time takes long compared to checking it. A large file that is
+    started last would leave the other workers idle.
+    """
+    costs: dict[Path, int] = {}
+    for path in files:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0  # reading it fails too, which reports it
+        costs[path] = size + 1000  # an empty file takes time as well
+    # Several batches per worker, because the size only roughly tells how long a file takes
+    limit = min(32_000, sum(costs.values()) / (4 * workers))
+    batches: list[list[Path]] = []
+    room = 0.0
+    for path in sorted(files, key=costs.__getitem__, reverse=True):
+        if not batches or costs[path] > room:
+            batches.append([])
+            room = limit
+        batches[-1].append(path)
+        room -= costs[path]
+    return batches
+
+
+def _process_files_worker(
+    paths: list[Path],
     rule_configs: dict[str, RuleConfig],
     enabled_rules: set[str],
     config_for_file: Callable[[Path], Configuration] | None,
     *,
     mode: Mode,
-) -> FileResult:
+) -> list[FileResult]:
     """Worker function for parallel file processing. Must be top-level for pickling."""
+    share_lookups_in_worker()
     linter = Linter(rule_configs, enabled_rules, config_for_file)
-    return linter._processor(mode)(path)
+    return [linter._processor(mode)(path) for path in paths]
 
 
 def _enabled(rule_configs: dict[str, RuleConfig], enabled_rules: set[str]) -> RulesById:
@@ -443,6 +495,11 @@ def _read_front_matter(path: Path) -> Document:
     lines = _split_encoding(content)[2].split("\n")
     end = front_matter_end(lines)
     return Document(path, "" if end is None else "\n".join(lines[: end + 1]))
+
+
+def _read_unique_values(path: Path, config: MDL005Config) -> list[Any]:
+    """Identities of a file's unique values. Must be top-level for pickling."""
+    return [value.identity for value in unique_values(_read_front_matter(path), config)]
 
 
 class Linter:
@@ -585,6 +642,7 @@ class Linter:
             read, fixed content as it would be written). Both contents keep the input's BOM
             and line endings; they are "" if the file could not be read.
         """
+        _parse.cache_clear()
         _rendering.cache_clear()
         try:
             if content is None:
@@ -593,7 +651,7 @@ class Linter:
 
             rules = self._rules_for(path)
             fixable = [(rule, config) for rule, config in rules.values() if rule.fixable]
-            document = Document(path, original)
+            document = _parse(path, original)
 
             # check() results for `document`, reused by the next pass and by the final
             # violation collection below. Each pass fills its own copy so that discarding
@@ -705,7 +763,6 @@ class Linter:
             fixed = rule.fix(document, config)
             if fixed is None or fixed == document.content:
                 continue
-            fixed_document = None
             rechecked: dict[str, list[Violation]] = {}
             if Linter._changes_rendering(rule, config, document, fixed):
                 fixed = _safe_part(
@@ -716,11 +773,10 @@ class Linter:
                 ):
                     continue
                 # Some changes are of no use without the ones that were left out
-                fixed_document = Document(document.path, fixed)
-                rechecked[rule.id] = rule.check(fixed_document, config)
+                rechecked[rule.id] = rule.check(_parse(document.path, fixed), config)
                 if len(rechecked[rule.id]) >= len(violations):
                     continue
-            document = fixed_document or Document(document.path, fixed)
+            document = _parse(document.path, fixed)
             cached_violations.clear()
             cached_violations.update(rechecked)
 
@@ -740,9 +796,9 @@ class Linter:
         if not rule.preserves_rendering:
             return False
         keep = Linter._keeps_code_whitespace(config)
-        return _rendering(fixed, keep_code_whitespace=keep) != _rendering(
-            document.content, keep_code_whitespace=keep
-        )
+        # The document comes first, while _parse() still has it
+        before = _rendering(document.path, document.content, keep_code_whitespace=keep)
+        return before != _rendering(document.path, fixed, keep_code_whitespace=keep)
 
     @staticmethod
     def _refused_fixes(
@@ -835,11 +891,27 @@ class Linter:
         """
         return self._process_paths(paths, respect_gitignore, is_excluded, mode="lint")
 
+    # Fewest calls or files for which starting worker processes takes less time than it saves
     _PARALLEL_THRESHOLD = 64
+    # The same for the ways to start a process that take less time than spawning it
+    _LOWER_THRESHOLDS: ClassVar[dict[str, int]] = {"fork": 16, "forkserver": 32}
+
+    def _in_parallel(self, count: int, mode: Mode = "lint") -> bool:
+        """Whether to make this many calls, or process this many files, in worker processes."""
+        if count >= self._PARALLEL_THRESHOLD:
+            return True
+        # A worker of --fix can read the target of a link while another one is writing it, so
+        # smaller runs stay in one process
+        if mode == "fix" or count < min(self._LOWER_THRESHOLDS.values()):
+            return False
+        return count >= self._LOWER_THRESHOLDS.get(
+            multiprocessing.get_start_method(), self._PARALLEL_THRESHOLD
+        )
 
     def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
         return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
 
+    @share_lookups()
     def _process_paths(
         self,
         paths: list[Path],
@@ -906,13 +978,22 @@ class Linter:
 
         base = _schema(self._rules_for(with_values[0].path)).config_dir or Path.cwd()
         linted = {result.path.resolve() for result in results}
-        for path in self._project_files([base], respect_gitignore, is_excluded):
-            if path.resolve() in linted:
-                continue
-            config = _schema(self._rules_for(path))
-            if config.unique:
-                for value in unique_values(_read_front_matter(path), config):
-                    users[id(config.unique), value.identity][path.resolve()] = path
+        unread = [
+            (path, resolved, config)
+            for path in self._project_files([base], respect_gitignore, is_excluded)
+            if (resolved := path.resolve()) not in linted
+            and (config := _schema(self._rules_for(path))).unique
+        ]
+        found = self._map(
+            _read_unique_values,
+            [path for path, _, _ in unread],
+            [config for _, _, config in unread],
+            chunksize=16,
+        )
+        for (path, resolved, config), identities in zip(unread, found, strict=True):
+            for identity in identities:
+                # Not the worker's copy of the settings, which has another id()
+                users[id(config.unique), identity][resolved] = path
 
         for result, value, files in reports:
             own_path = result.path.resolve()
@@ -974,29 +1055,41 @@ class Linter:
         config = configs.get(MDL007.id)
         return config if isinstance(config, MDL007Config) else MDL007Config()
 
-    def _map(self, function: Callable[..., Any], *arguments: list[Any]) -> Iterator[Any]:
-        """Like map(), but in worker processes if there are many calls to make."""
-        workers = min(os.cpu_count() or 1, len(arguments[0]))
-        if workers < 2 or len(arguments[0]) < self._PARALLEL_THRESHOLD:
+    def _map(
+        self, function: Callable[..., Any], *arguments: list[Any], chunksize: int = 1
+    ) -> Iterator[Any]:
+        """Like map(), but in worker processes if there are many calls to make.
+
+        They get `chunksize` calls at a time, for functions that are quick compared to starting a
+        process.
+        """
+        chunks = math.ceil(len(arguments[0]) / chunksize)
+        workers = min(_max_workers(), chunks)
+        if workers < 2 or not self._in_parallel(chunks):
             yield from map(function, *arguments)
             return
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            yield from executor.map(function, *arguments)
+            yield from executor.map(function, *arguments, chunksize=chunksize)
 
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)
-        workers = min(os.cpu_count() or 1, len(files))
+        workers = min(_max_workers(), len(files))
 
-        if workers < 2 or len(files) < self._PARALLEL_THRESHOLD:
+        if workers < 2 or not self._in_parallel(len(files), mode):
             return LintResult(files=[process_fn(f) for f in files])
 
         worker = partial(
-            _process_file_worker,
+            _process_files_worker,
             rule_configs=self.rule_configs,
             enabled_rules=set(self._rules),
             config_for_file=self._config_for_file,
             mode=mode,
         )
+        # With --fix, starting with the largest files would make it more likely that a worker reads
+        # a file while another one is writing it
+        batches = [[path] for path in files] if mode == "fix" else _batches(files, workers)
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            results = list(executor.map(worker, files))
-        return LintResult(files=results)
+            results = {
+                result.path: result for batch in executor.map(worker, batches) for result in batch
+            }
+        return LintResult(files=[results[path] for path in files])

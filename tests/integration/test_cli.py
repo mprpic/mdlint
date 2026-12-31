@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 import pytest
 from click.testing import CliRunner
 
+from mdlint import linter
 from mdlint.cli import cli
 from mdlint.linter import Linter
 from tests.conftest import fixture_path, load_fixture
@@ -1466,6 +1467,28 @@ class TestUniqueFrontMatter:
             self.write(project / "adr" / f"{i}.md", str(i + 100))
 
         assert list(self.check()) == ["adr/a.md", "adr/b.md"]
+
+    def test_other_files_are_read_in_worker_processes(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The front matter of a large project takes seconds to read in one process."""
+        monkeypatch.setattr(Linter, "_PARALLEL_THRESHOLD", 4)
+        for i in range(64):
+            self.write(project / "adr" / f"{i}.md", str(i // 2 + 100))
+            self.write(project / "rfc" / f"{i}.md", str(i // 2 + 100))
+        read_here: list[Path] = []
+        monkeypatch.setattr(linter, "_max_workers", lambda: 2)
+        read = linter._read_front_matter
+        monkeypatch.setattr(
+            linter, "_read_front_matter", lambda path: read_here.append(path) or read(path)
+        )
+
+        assert self.check("adr/63.md", "adr/40.md", "rfc/8.md", "rfc/a.md") == {
+            "adr/40.md": ["number `120` is also used by adr/41.md"],
+            "adr/63.md": ["number `131` is also used by adr/62.md"],
+            "rfc/8.md": ["number `104` is also used by rfc/9.md"],
+        }
+        assert read_here == []
 
     def test_top_level_setting(self, project: Path) -> None:
         reported = self.check("--config", "MDL005.unique=['number']", "--select", "MDL005", "rfc")

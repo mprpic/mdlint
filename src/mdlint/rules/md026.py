@@ -30,7 +30,8 @@ class MD026(Rule[MD026Config]):
     config_class = MD026Config
 
     ATX_OPENING_RE = re.compile(r"[ \t]*#{1,6}")
-    CLOSING_ATX_RE = re.compile(r"\s+#+\s*$")
+    # The lookbehind keeps a search from trying every space of a long run as the start.
+    CLOSING_ATX_RE = re.compile(r"(?<!\s)\s+#+\s*$")
     HTML_ENTITY_RE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);$")
     # GFM renders a shortcode even right after a word (`Heading:rocket:`), but digits after a
     # digit are a time or ratio (`10:30:`), whose last colon is real punctuation.
@@ -72,10 +73,12 @@ This document has headings with trailing punctuation.
     def _strip_punctuation(self, text: str, punctuation: str) -> str:
         """Remove the whole trailing punctuation run, so one fix pass is enough."""
         while text and text[-1] in punctuation:
-            # Entities and emoji shortcodes end in punctuation but render as one symbol.
-            if text[-1] == ";" and self.HTML_ENTITY_RE.search(text):
+            # Entities and emoji shortcodes end in punctuation but render as one symbol. They
+            # can only start at the last "&" or at the colon before the final one. Searching
+            # the whole text for each character removed would be slow for a long run.
+            if text[-1] == ";" and self.HTML_ENTITY_RE.match(text, text.rfind("&")):
                 break
-            if text[-1] == ":" and self.EMOJI_SHORTCODE_RE.search(text):
+            if text[-1] == ":" and self.EMOJI_SHORTCODE_RE.match(text, text.rfind(":", 0, -1)):
                 break
             text = text[:-1].rstrip()
         return text

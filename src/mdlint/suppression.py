@@ -8,8 +8,10 @@ from mdlint.rules.mdl001 import MDL001
 from mdlint.rules.registry import resolve_rule_id
 from mdlint.violation import Violation
 
+# The names include the space around them. A separate pattern for that space could split a long
+# run of spaces in many ways.
 DIRECTIVE_PATTERN = re.compile(
-    r"^\s*<!--\s*mdlint:\s*(disable|enable|disable-next-line)(?:\s+([\w\s,-]+?))?\s*-->\s*$"
+    r"^\s*<!--\s*mdlint:\s*(disable|enable|disable-next-line)(\s[\w\s,-]*)?-->\s*$"
 )
 
 
@@ -30,6 +32,9 @@ class Directive:
 
 def _parse_directives(document: Document) -> list[Directive]:
     """Parse suppression directives from document lines, skipping code blocks."""
+    if "mdlint:" not in document.content:
+        return []
+
     code_block_lines = document.code_block_lines
     directives: list[Directive] = []
 
@@ -143,10 +148,8 @@ def _reach(
     return directive.line, last_line
 
 
-def _needed_on_its_own_line(
-    document: Document, directive: Directive, rule: Rule, config: RuleConfig, count: int
-) -> bool:
-    """Whether deleting the directive line gives the rule more than `count` violations.
+def _without_directive(document: Document, directive: Directive) -> Document:
+    """The document with the directive's line deleted, to see whether that adds violations.
 
     is_blank_line() counts a comment line as blank, so a directive can itself satisfy a rule
     that wants a blank line, such as MD022 above a heading. That rule then reports nothing in
@@ -164,7 +167,7 @@ def _needed_on_its_own_line(
             lines[index] = prefix + following[len(indent) :]
         else:
             lines.insert(index, prefix.rstrip())
-    return len(rule.check(Document(document.path, "\n".join(lines)), config)) > count
+    return Document(document.path, "\n".join(lines))
 
 
 def _directive_violation(document: Document, directive: Directive, message: str) -> Violation:
@@ -208,16 +211,22 @@ def find_unused_directives(
         if d.kind == "enable":
             continue
 
-        unused = []
+        suspects = []
         for rule_id in dict.fromkeys(d.rule_ids):
             if rule_id == MDL001.id or rule_id not in checked_rules:
                 continue
             start, end = _reach(d, rule_id, directives, len(document.lines))
-            lines = violation_lines.get(rule_id, [])
-            if any(start <= n <= end for n in lines):
-                continue
+            if not any(start <= n <= end for n in violation_lines.get(rule_id, [])):
+                suspects.append(rule_id)
+        if not suspects:
+            continue
+
+        # Each directive is judged alone: deleting several at once can hide what one of them does.
+        without = _without_directive(document, d)
+        unused = []
+        for rule_id in suspects:
             rule, config = checked_rules[rule_id]
-            if not _needed_on_its_own_line(document, d, rule, config, len(lines)):
+            if len(rule.check(without, config)) <= len(violation_lines.get(rule_id, [])):
                 unused.append(rule_id)
         if unused:
             message = f"Unused suppression: {', '.join(unused)}"

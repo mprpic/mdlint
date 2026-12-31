@@ -289,6 +289,41 @@ Regular text here.
 
         assert [v.line for v in rule.check(doc, config)] == [7, 7]
 
+    @pytest.mark.parametrize(
+        ("content", "columns"),
+        [
+            ("(*\u00a0b*)\n", [2]),
+            ("(*b\u2003*)\n", [5]),
+            ("*_ a_\n", [2]),
+            ("**foo*** bar * baz\n", [8, 14]),
+            ("*a *__b__\n", [4]),
+        ],
+    )
+    def test_marker_neighbors(
+        self, rule: MD037, config: MD037Config, content: str, columns: list[int]
+    ) -> None:
+        """Any space counts, and a literal marker can touch one that is part of emphasis."""
+        doc = Document(Path("test.md"), content)
+
+        assert [v.column for v in rule.check(doc, config)] == columns
+
+    def test_text_without_spaced_markers_is_not_parsed_again(
+        self, rule: MD037, config: MD037Config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Names such as snake_case leave markers in the text, but none next to a space."""
+        parsed: list[str] = []
+        parse = MD037._literal_markers
+
+        def counted(self: MD037, source: str, references: dict) -> tuple[str, dict[int, int]]:
+            parsed.append(source)
+            return parse(self, source, references)
+
+        monkeypatch.setattr(MD037, "_literal_markers", counted)
+        content = "Set snake_case here.\n\nA _private name.\n\nThis is * spaced * text.\n"
+
+        assert len(rule.check(Document(Path("test.md"), content), config)) == 2
+        assert parsed == ["This is * spaced * text."]
+
     def test_not_fixable(self, rule: MD037) -> None:
         """Spaced asterisks are often literal (math, footnote markers), so nothing is rewritten."""
         assert rule.fixable is False

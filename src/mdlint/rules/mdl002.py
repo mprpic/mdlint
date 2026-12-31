@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
+from markdown_it import MarkdownIt
 from markdown_it.common.normalize_url import normalizeLink
 from markdown_it.helpers import parseLinkDestination
+from markdown_it.rules_core import StateCore, inline
 from markdown_it.token import Token
 
 from mdlint.document import MARKDOWN_EXTENSIONS, RAW_HTML_PATTERN, Document
@@ -83,11 +85,38 @@ def _index_fragments(document: Document) -> _Fragments:
     )
 
 
+def _parse_anchor_texts(state: StateCore) -> None:
+    """Parse inline content only where an anchor can be: headings and text with a "<"."""
+    tokens = state.tokens
+    state.tokens = [
+        token
+        for previous, token in pairwise(tokens)
+        if token.type == "inline" and (previous.type == "heading_open" or "<" in token.content)
+    ]
+    inline(state)
+    state.tokens = tokens
+
+
+class _LinkTarget(Document):
+    """A document parsed only as far as `_index_fragments()` needs, because parsing is slow.
+
+    The rest of its inline content has no tokens, so other uses would miss links and code spans.
+    """
+
+    _parser = None  # Without this, it would use the parser cached on Document
+
+    @staticmethod
+    def _new_parser() -> MarkdownIt:
+        parser = Document._new_parser()
+        parser.core.ruler.at("inline", _parse_anchor_texts)
+        return parser
+
+
 @lru_cache(maxsize=1024)
 def _read_fragments(path: Path, mtime_ns: int) -> _Fragments:
     # utf-8-sig drops a BOM, and text mode turns every line ending into "\n"
     content = path.read_text(encoding="utf-8-sig")
-    return _index_fragments(Document(path, content))
+    return _index_fragments(_LinkTarget(path, content))
 
 
 def _find(base: Path, path: str) -> tuple[Path | None, str]:
@@ -232,12 +261,13 @@ See also the [setup notes][setup].
 
         violations: list[Violation] = []
         ignored = re.compile(config.ignored_pattern) if config.ignored_pattern else None
+        base_of = cache(partial(self._base, document.path, config.root, config.config_dir))
         own_fragments = cache(partial(_index_fragments, document))
         for line_num, column, destination in self._links(document):
             decoded = unquote(destination)
             if _TEMPLATE_PATTERN.search(decoded) or (ignored and ignored.search(decoded)):
                 continue
-            message = self._problem(document, destination, config, own_fragments)
+            message = self._problem(document, destination, config, base_of, own_fragments)
             if message:
                 violations.append(
                     Violation(
@@ -256,6 +286,7 @@ See also the [setup notes][setup].
         document: Document,
         destination: str,
         config: MDL002Config,
+        base_of: Callable[[bool], Path | None],
         own_fragments: Callable[[], _Fragments],
     ) -> str | None:
         """Describe what is wrong with a relative destination, or return None if it is valid."""
@@ -263,7 +294,7 @@ See also the [setup notes][setup].
         if not path:
             return None  # a link within the document
 
-        base = self._base(document.path, path, config.root, config.config_dir)
+        base = base_of(path.startswith("/"))
         if base is None:
             return None
         target, is_page, suggestion = self._resolve(base, path, document.path.stem)
@@ -309,9 +340,10 @@ See also the [setup notes][setup].
             root: Value of the `root` option.
             config_dir: Directory of the config file in use, if any.
         """
+        base_of = cache(partial(self._base, document.path, root, config_dir))
         for _, _, destination in self._links(document):
             path = self._url_path(destination)
-            base = self._base(document.path, path, root, config_dir)
+            base = base_of(path.startswith("/"))
             if not path or base is None:
                 continue
             target = self._resolve(base, path, document.path.stem).path
@@ -333,10 +365,19 @@ See also the [setup notes][setup].
         return unquote(destination.partition("#")[0].partition("?")[0])
 
     @staticmethod
-    def _base(document_path: Path, path: str, root: str, config_dir: Path | None) -> Path | None:
-        """Directory that a link's path starts from, or None if there is nothing to tell."""
+    def _base(
+        document_path: Path, root: str, config_dir: Path | None, from_root: bool
+    ) -> Path | None:
+        """Directory that a link's path starts from, or None if there is nothing to tell.
+
+        Args:
+            document_path: Path of the document with the link.
+            root: Value of the `root` option.
+            config_dir: Directory of the config file in use, if any.
+            from_root: Whether the link's path starts with a slash.
+        """
         directory = Path(os.path.abspath(document_path.parent))
-        if not path.startswith("/"):
+        if not from_root:
             return directory
         if root:
             return Path(os.path.abspath((config_dir or Path.cwd()) / root))
@@ -387,8 +428,15 @@ See also the [setup notes][setup].
                 return target
             path = directory
         page = path.rstrip("/").removesuffix(".html")
-        sources = (_find(base, page + extension)[0] for extension in _PAGE_SOURCES)
-        return next((source for source in sources if source), None)
+        directory, _, name = page.rpartition("/")
+        parent, _ = _find(base, directory)
+        if parent is None:
+            return None
+        names = _names_in(parent)
+        normalized = unicodedata.normalize("NFC", name)
+        return next(
+            (parent / (name + ext) for ext in _PAGE_SOURCES if normalized + ext in names), None
+        )
 
     def _links(self, document: Document) -> Iterator[tuple[int, int, str]]:
         """Yield (line, column, destination) of each link that is not an external URL."""
@@ -441,10 +489,11 @@ See also the [setup notes][setup].
             blank = document.code_span_positions.get(
                 line_num, set()
             ) | document.html_comment_positions.get(line_num, set())
-            line = "".join(
-                " " if column in blank else char
-                for column, char in enumerate(document.lines[line_num - 1], start=1)
-            )
+            line = document.lines[line_num - 1]
+            if blank:
+                line = "".join(
+                    " " if column in blank else char for column, char in enumerate(line, start=1)
+                )
             text += line[len(document.container_prefix(line_num)) :] + "\n"
         if is_html_block:
             text = self.SCRIPT_PATTERN.sub(lambda match: match[1] + " " * len(match[3]), text)

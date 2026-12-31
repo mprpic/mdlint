@@ -176,6 +176,15 @@ class TestMD027:
 
         assert [v.line for v in rule.check(doc, config)] == [3]
 
+    def test_document_without_quotes_is_not_scanned(
+        self, rule: MD027, config: MD027Config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Lines are only looked at if the document has a quote."""
+        monkeypatch.delattr(Document, "container_prefix")
+        doc = Document(Path("test.md"), "# Title\n\n-  item -> `>`\n\n<b>  text</b>\n")
+
+        assert rule.check(doc, config) == []
+
     def test_fenced_code_tabs(self, rule: MD027, config: MD027Config) -> None:
         """Tabs before a fence or its code count as extra space, tabs in the code do not."""
         content = load_fixture("md027", "fenced_code_tabs.md")

@@ -101,9 +101,11 @@ Another [bad link](#missing-section) here.
     # Pattern to match HTML name attribute (for <a> tags)
     HTML_NAME_PATTERN = re.compile(r"(?<!\S)name" + _ATTRIBUTE_VALUE, re.IGNORECASE)
 
-    # Pattern to match opening HTML tags, whose quoted attribute values may contain < and >
+    # Pattern to match opening HTML tags, whose quoted attribute values may contain < and >.
+    # The name and the space behind it are possessive, because the attributes match the same
+    # characters: without a closing ">", each way to split a long run would be tried.
     HTML_TAG_PATTERN = re.compile(
-        r"""<\s*([a-zA-Z][a-zA-Z0-9]*)\s*((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
+        r"""<\s*([a-zA-Z][a-zA-Z0-9]*+)\s*+((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
     )
 
     HEADING_TAG_PATTERN = re.compile(r"h[1-6]")
@@ -119,6 +121,8 @@ Another [bad link](#missing-section) here.
     _WORD_CHAR_PATTERN = re.compile(
         "[\u200c\u200d\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]"
     )
+
+    _SPACE_PATTERN = re.compile(r"\s")
 
     # Characters that need URL-encoding in fragments
     _UNSAFE_FRAGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]")
@@ -193,10 +197,8 @@ Another [bad link](#missing-section) here.
             close = line.find(">", start, end)
             if close >= 0:
                 return start + 1, close
-        stop = start
-        while stop < end and not line[stop].isspace():
-            stop += 1
-        return start, stop
+        space = MD051._SPACE_PATTERN.search(line, start, end)
+        return start, space.start() if space else end
 
     def classify_fragment(
         self,

@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 from mdlint.config import build_rule_configs
 from mdlint.document import Document
@@ -354,6 +356,48 @@ class TestFixPreservesRendering:
 
         assert fixed == "Visit <https://example.com>\n"
         assert result.refused_fixes == []
+
+    def test_each_version_is_parsed_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Checking the rendering of a fix must not parse a text that is parsed anyway."""
+        parsed: list[str] = []
+        parse = MarkdownIt.parse
+
+        def counting_parse(self: MarkdownIt, src: str, env: dict | None = None) -> list[Token]:
+            parsed.append(src)
+            return parse(self, src, env)
+
+        monkeypatch.setattr(MarkdownIt, "parse", counting_parse)
+        configs = build_rule_configs({"rules": {"MD003": {"style": "atx"}}})
+        linter = Linter(rule_configs=configs, enabled_rules={"MD003", "MD012", "MD022", "MD034"})
+        refused = load_fixture("linter", "rendering_setext_hash.md")
+
+        result, fixed = linter.fix_stdin(f"{refused}\n\n\n## A\nhttps://example.com\n")
+
+        assert fixed == f"{refused}\n## A\n\n<https://example.com>\n"
+        assert result.refused_fixes == ["MD003"]
+        assert len(parsed) == len(set(parsed))
+
+    @pytest.mark.parametrize(
+        ("rule_id", "content"),
+        [("MD029", "1. a\n3. b\n"), ("MD030", "-   a\n"), ("MD053", "a\n\n[x]: /u\n")],
+    )
+    def test_rule_uses_parsed_document(
+        self, monkeypatch: pytest.MonkeyPatch, rule_id: str, content: str
+    ) -> None:
+        """A rule that compares renderings itself does not parse its document again."""
+        rendered: list[str] = []
+        render_html = Document.render_html
+
+        def recording_render_html(text: str) -> str:
+            rendered.append(text)
+            return render_html(text)
+
+        monkeypatch.setattr(Document, "render_html", recording_render_html)
+        rule_class = RULE_REGISTRY[rule_id]
+        doc = Document(Path("test.md"), content)
+
+        assert rule_class().fix(doc, rule_class.config_class()) not in (None, content)
+        assert content not in rendered
 
     def test_refused_fix_reported_next_to_applied_fix(self) -> None:
         """Only the rule whose fix was withheld is reported, not one that fixed the file."""

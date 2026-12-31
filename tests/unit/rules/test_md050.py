@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import pytest
+from markdown_it.token import Token
 
 from mdlint.document import Document
+from mdlint.rules.md049 import _OFFSET_PARSER
 from mdlint.rules.md050 import MD050, MD050Config
 from tests.conftest import load_fixture
 
@@ -237,6 +239,26 @@ Then uses **asterisks** later.
             (8, 3),
             (8, 13),
         ]
+
+    def test_parses_only_texts_with_wrong_markers_again(
+        self, rule: MD050, config: MD050Config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Texts whose markers all have the expected style are not parsed a second time."""
+        content = "**a** b\n\n" * 20 + "**a** __b__ __c__\n\n__d__\n"
+        doc = Document(Path("test.md"), content)
+        parsed: list[str] = []
+        parse_inline = _OFFSET_PARSER.parseInline
+
+        def record(src: str, env: dict) -> list[Token]:
+            parsed.append(src)
+            return parse_inline(src, env)
+
+        monkeypatch.setattr(_OFFSET_PARSER, "parseInline", record)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [(41, 7), (41, 13), (43, 1)]
+        assert parsed == ["**a** __b__ __c__", "__d__"]
 
 
 class TestMD050Fix:

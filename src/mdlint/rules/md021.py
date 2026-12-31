@@ -55,8 +55,12 @@ Closed ATX headings with multiple spaces inside hashes.
     # Matches lines starting with 1-6 hashes (after any container prefix and up to three
     # spaces of indentation), spaces, content, spaces, and ending with hashes;
     # CommonMark puts no limit on the length of the closing sequence and lets it directly
-    # follow the opening one ("##  ##"), in which case the content and second spaces are absent
-    CLOSED_ATX_PATTERN = re.compile(r"^( *#{1,6})([ \t]+)(?:(.+?)([ \t]+))?(#+)[ \t]*$")
+    # follow the opening one ("##  ##"), in which case the content and second spaces are absent.
+    # The content neither starts nor ends with a space, so a long run of spaces can only be split
+    # in one way. Otherwise the search takes cubic time.
+    CLOSED_ATX_PATTERN = re.compile(
+        r"^( *#{1,6})([ \t]+)(?:([^ \t](?:.*?[^ \t])?)([ \t]+))?(#+)[ \t]*$"
+    )
 
     def _find_multiple_space_lines(
         self, document: Document

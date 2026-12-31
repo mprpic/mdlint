@@ -1,4 +1,7 @@
+import time
 from pathlib import Path
+
+import pytest
 
 from mdlint.document import Document
 from mdlint.linter import Linter
@@ -72,6 +75,12 @@ class TestParseDirectives:
         assert directives[0].line == 2
         assert directives[1].line == 4
 
+    def test_lines_not_searched_without_directives(self) -> None:
+        doc = _make_doc("# Heading\n\n<!-- comment -->\n")
+
+        assert _parse_directives(doc) == []
+        assert "code_block_lines" not in vars(doc)
+
     def test_code_block_excluded(self) -> None:
         doc = _make_doc("# Heading\n\n```\n<!-- mdlint: disable MD001 -->\n```\n")
         directives = _parse_directives(doc)
@@ -102,6 +111,26 @@ class TestParseDirectives:
 
         assert len(directives) == 1
         assert directives[0].rule_ids == ["MD001"]
+
+    @pytest.mark.parametrize("space", ["", " ", "   ", "\t\u00a0"])
+    def test_whitespace_without_names(self, space: str) -> None:
+        directives = _parse_directives(_make_doc(f"<!-- mdlint: disable{space}-->\n"))
+
+        assert [d.blanket for d in directives] == [True]
+
+    def test_name_directly_before_end(self) -> None:
+        doc = _make_doc("<!-- mdlint: disable MD001--->\n")
+        directives = _parse_directives(doc)
+
+        assert directives[0].unknown_names == ["MD001-"]
+
+    def test_long_run_of_spaces(self) -> None:
+        """The time does not explode when the comment turns out not to be a directive."""
+        doc = _make_doc(f"<!-- mdlint: disable{' ' * 3000}x\n")
+
+        start = time.perf_counter()
+        assert _parse_directives(doc) == []
+        assert time.perf_counter() - start < 3
 
     def test_rule_name(self) -> None:
         doc = _make_doc("<!-- mdlint: disable no-inline-html -->\n")

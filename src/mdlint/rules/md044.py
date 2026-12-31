@@ -99,15 +99,23 @@ We also use github and python with improper capitalization.
         names = sorted(config.names, key=lambda x: (-len(x), x))
         names_set = set(config.names)
 
-        # Pre-compile regex patterns for each name
-        name_patterns: list[tuple[str, re.Pattern[str]]] = []
+        # Pre-compile regex patterns for each name in the document. Searching for the folded name
+        # is much faster than running its pattern, and most names are not in most documents.
+        folded_content = self._fold_case(document.content)
+        name_patterns: list[tuple[str, str, re.Pattern[str]]] = []
         for name in names:
+            folded_name = self._fold_case(name)
+            if folded_name not in folded_content:
+                continue
             escaped_name = re.escape(name)
             # Not right after a dot, where the name is a file extension or part of a domain
             start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else ""
             end = r"_*\b" if re.match(r".*\w$", name) else ""
             pattern = f"({start})({escaped_name})({end})"
-            name_patterns.append((name, re.compile(pattern, re.IGNORECASE)))
+            name_patterns.append((name, folded_name, re.compile(pattern, re.IGNORECASE)))
+
+        if not name_patterns:
+            return
 
         # Use AST to determine which lines to scan and what to exclude.
         # Lines not in scannable_lines are automatically skipped — this handles
@@ -166,13 +174,20 @@ We also use github and python with improper capitalization.
             if not line:
                 continue
 
+            folded_line = self._fold_case(line)
+            line_patterns = [
+                (name, name_re) for name, folded, name_re in name_patterns if folded in folded_line
+            ]
+            if not line_patterns:
+                continue
+
             exclusions = exclusion_ranges.get(line_num, []) + [
                 (start + 1, end + 1) for start, end in MD034.find_urls(line)
             ]
             line_code_cols = code_span_positions.get(line_num, set())
             line_matched = matched_ranges.setdefault(line_num, [])
 
-            for name, name_re in name_patterns:
+            for name, name_re in line_patterns:
                 for match in name_re.finditer(line):
                     matched_name = match.group(2)
                     column = match.start(2) + 1
@@ -227,6 +242,16 @@ We also use github and python with improper capitalization.
             lines[line_num - 1] = line
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _fold_case(text: str) -> str:
+        """Fold text so that whatever re.IGNORECASE treats as equal becomes the same.
+
+        A name can then only match where its folded form is in the folded text. str.casefold()
+        does this for everything but the dotted and dotless i. str.lower() misses more, such as
+        the long s and the final sigma.
+        """
+        return text.replace("\u0130", "i").replace("\u0131", "i").casefold()
 
     @staticmethod
     def _in_exclusion_range(column: int, ranges: list[tuple[int, int]]) -> bool:

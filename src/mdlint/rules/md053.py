@@ -140,7 +140,7 @@ Here is a [used link][example].
         separates two lists or code blocks (which would merge without it) is kept.
         """
         definitions, unused = self._unused_labels(document, config)
-        rendered = Document.render_html(document.content)
+        rendered = document.html
 
         # If one of several definitions in a row has to stay, it is the last one tried. Going by
         # label tries a duplicate before a definition first seen next to it, so it is removed.
