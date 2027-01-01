@@ -388,6 +388,7 @@ Check out [javascript][1] for more.
         [
             ("tags_and_comments", ["GitHub", "Python"]),
             ("destinations", ["GitHub", "Python"]),
+            ("template_tags", ["GitHub", "Python"]),
         ],
     )
     def test_fix_changes_only_text(self, rule: MD044, fixture: str, names: list[str]) -> None:
@@ -407,6 +408,51 @@ Check out [javascript][1] for more.
         violations = rule.check(doc, config)
 
         assert [v.line for v in violations] == [1, 3, 4, 6, 6, 6, 20]
+
+    def test_template_tags_excluded_in_code(self, rule: MD044) -> None:
+        """Code is checked when code_blocks is on, but template tags in it are not."""
+        content = """\
+Use `github` and `${{ github.ref }}`, [as in github](github.md).
+
+```yaml
+name: github # [github](github.md)
+ref: ${{ github.ref }}
+```
+"""
+        config = MD044Config(names=["GitHub"], code_blocks=True)
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert (
+            result
+            == """\
+Use `GitHub` and `${{ github.ref }}`, [as in GitHub](github.md).
+
+```yaml
+name: GitHub # [GitHub](github.md)
+ref: ${{ github.ref }}
+```
+"""
+        )
+
+    def test_unclosed_template_tags(self, rule: MD044) -> None:
+        """Braces that open no tag hide nothing, also if a tag follows."""
+        content = "{{ github\n\n}} {{ and {% open github tags, `{{<` in github. See {{ github }}."
+
+        result = _fix_idempotent(rule, MD044Config(names=["GitHub"]), content)
+
+        assert (
+            result
+            == "{{ GitHub\n\n}} {{ and {% open GitHub tags, `{{<` in GitHub. See {{ github }}."
+        )
+
+    def test_destination_with_several_template_tags(self, rule: MD044) -> None:
+        """All tags in a destination, and what is between and after them, belong to it."""
+        content = "[github]({% if a %}/github/x{% else %}/b{% endif %}/github) github"
+
+        result = _fix_idempotent(rule, MD044Config(names=["GitHub"]), content)
+
+        assert result == "[GitHub]({% if a %}/github/x{% else %}/b{% endif %}/github) GitHub"
 
     def test_names_that_contain_each_other(self, rule: MD044) -> None:
         """The longest name wins, and names next to symbols and underscores are found."""

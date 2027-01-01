@@ -46,8 +46,9 @@ class MD044(Rule[MD044Config]):
         "```\n\n"
         "Code blocks and inline code are skipped unless `code_blocks` is enabled. "
         "URLs, email addresses, link destinations, reference labels, HTML tags "
-        "with their attributes, and HTML comments are never checked, so that fixes do "
-        "not break them. The same goes for names right after a dot (as in "
+        "with their attributes, HTML comments, template tags (`{{ ... }}` or "
+        "`{% ... %}`), and icons such as `:simple-github:` are never checked, so that "
+        "fixes do not break them. The same goes for names right after a dot (as in "
         "`config.toml` or `www.github.com`)."
     )
 
@@ -87,8 +88,18 @@ We also use github and python with improper capitalization.
         r"""<[a-zA-Z/!?](?>=\s*"[^"]*"|=\s*'[^']*'|[^>])*+>?""",
     )
 
+    # Hugo shortcodes, Liquid and Jinja tags, and variables such as {{ site.github }}. No tag runs
+    # over a blank line or the start of another one of its kind, which also keeps the search fast
+    # when many are not closed. Link destinations are matched too: with a space in a tag they are
+    # no link to the parser, and it finds none in code.
+    TEMPLATE_TAG = r"\{\{(?:(?!\{\{|\}\}|\n\n).)*+\}\}|\{%(?:(?!\{%|%\}|\n\n).)*+%\}"
+    TEMPLATE_TAG_PATTERN = re.compile(rf"\]\((?:{TEMPLATE_TAG}|[^\s)])*+|{TEMPLATE_TAG}", re.DOTALL)
+
     # GitHub's link for a URL runs on even after an unbalanced ")"
     URL_REST_PATTERN = re.compile(r"[^\s<>\"`|]*")
+
+    # Icons and emoji such as :fontawesome-brands-github:, but not "Python:github:"
+    ICON_PATTERN = re.compile(r"(?<![\w:]):[\w-]+:(?![\w:])")
 
     def _find_name_mismatches(
         self, document: Document, config: MD044Config
@@ -224,6 +235,9 @@ We also use github and python with improper capitalization.
             for column in columns:
                 hidden[line_starts[line_num - 1] + column - 1] = 1
 
+        for pattern in (self.TEMPLATE_TAG_PATTERN, self.ICON_PATTERN):
+            for match in pattern.finditer(document.content):
+                hide(*match.span())
         return hidden
 
     @staticmethod
