@@ -220,6 +220,8 @@ def check(
         raise click.UsageError("--diff cannot be used with --fix.")
     if diff and output_format != "terminal":
         raise click.UsageError(f"--diff cannot be used with --format {output_format}.")
+    if fix and paths == ("-",) and output_format != "terminal":
+        raise click.UsageError(f"--fix - cannot be used with --format {output_format}.")
 
     try:
         # Validate every rule flag at once so all unknown names are reported together
@@ -267,6 +269,14 @@ def check(
             # Written as bytes: fix_stdin already restored the input's line endings, and a
             # text-mode stdout (as on Windows) would translate them a second time.
             click.echo(fixed_content.encode("utf-8"), nl=False)
+            # Callers use stdout as the new text. Some of them show any stderr output as an error,
+            # so nothing is printed if no violations remain.
+            if file_result.violations:
+                print_results(
+                    LintResult(files=[file_result]),
+                    console=Console(stderr=True, soft_wrap=True),
+                    show_context=show_context,
+                )
             sys.exit(1 if file_result.violations else 0)
         else:
             file_result = linter.lint_stdin(content)

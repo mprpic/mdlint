@@ -979,8 +979,9 @@ class TestCLIStdin:
         result = runner.invoke(cli, args, input=b"# Title\n\ncaf\xe9\n")
 
         assert result.exit_code == 2
-        assert result.output.startswith("Error: <stdin>: ")
-        assert len(result.output.splitlines()) == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: <stdin>: ")
+        assert len(result.stderr.splitlines()) == 1
 
     def test_fix_keeps_crlf_when_stdout_translates_newlines(self, monkeypatch) -> None:
         """Fixed output is written as bytes, so a text-mode stdout cannot double the CRs."""

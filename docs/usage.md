@@ -191,7 +191,10 @@ Not all rules support auto-fixing. When `--fix` is used:
 - The [rules index](rules/index.md) shows which rules are fixable with a checkmark in the "Fixable" column
 
 When used with stdin (`-`), the fixed content is written to stdout. This is useful for editor integrations that pipe
-content through external formatters.
+content through external formatters. Any remaining violations are reported on stderr, so that stdout holds only the
+content. If none remain, mdlint prints nothing on stderr, unless you use `--verbose`. If your editor puts stderr into
+the text as well, add `2>/dev/null` to the command. You cannot use `--fix -` together with `--format json` or
+`--format junit`.
 
 The exit code behavior is unchanged: exit code `1` if any violations remain after fixing, `0` if all violations were
 fixed or there were none.
