@@ -344,6 +344,12 @@ Check out [javascript][1] for more.
 
         assert result == content.replace("The github project", "The GitHub project")
 
+    def test_fix_leaves_url_with_apostrophe_and_brackets(self, rule: MD044) -> None:
+        """A name after an apostrophe or bracket in a bare URL is still part of the URL."""
+        content = "See https://a.com/it's-github?tag[]=github and https://a.com/b_(c_(github)).\n"
+
+        assert _fix_idempotent(rule, MD044Config(names=["GitHub"]), content) is None
+
     def test_fix_code_blocks_untouched_by_default(self, rule: MD044) -> None:
         """Fix does not rewrite code with the default configuration."""
         content = load_fixture("md044", "code_blocks.md")
