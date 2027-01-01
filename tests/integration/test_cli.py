@@ -842,6 +842,46 @@ class TestCLIConfigErrors:
         assert result.exit_code == 0, result.output
 
 
+class TestCLIInvalidPyproject:
+    """A pyproject.toml found by the search that is not valid TOML."""
+
+    @pytest.fixture(autouse=True)
+    def _project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        (tmp_path / ".mdlint.toml").write_text("select = ['MD034']\n")
+        (tmp_path / "project").mkdir()
+        monkeypatch.chdir(tmp_path / "project")
+        Path("test.md").write_text("## Changes\n\nSee https://example.com for details.\n")
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            (b"[tool.mdlint]\nignore = [MD041]\n", "Invalid value (at line 2, column 11)"),
+            (b"[tool.mdlint]\n[tool.other]\nkey = x\n", "Invalid value (at line 3, column 7)"),
+            (b"# caf\xe9\n[tool.mdlint]\n", "'utf-8' codec can't decode byte 0xe9"),
+        ],
+    )
+    def test_with_mdlint_section(self, content: bytes, message: str) -> None:
+        pyproject = Path("pyproject.toml").resolve()
+        pyproject.write_bytes(content)
+
+        result = CliRunner().invoke(cli, ["check", "test.md"])
+
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert result.stderr.startswith(f"Error: {pyproject}: Invalid TOML: {message}")
+
+    @pytest.mark.parametrize("content", [b"[tool.other]\nkey = x\n", b"# caf\xe9\n"])
+    def test_without_mdlint_section(self, content: bytes) -> None:
+        """The config file above it is used."""
+        Path("pyproject.toml").write_bytes(content)
+
+        result = CliRunner().invoke(cli, ["check", "test.md"])
+
+        assert result.exit_code == 1
+        assert "MD034" in result.output
+        assert "MD041" not in result.output
+
+
 class TestCLILimits:
     """Turning on a rule that needs a limit with a flag is an error if no limit is set."""
 

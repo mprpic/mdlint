@@ -113,10 +113,74 @@ class TestFindConfigFile:
 
         assert find_config_file(subdir) == config_file.resolve()
 
-    def test_finds_pyproject_with_byte_order_mark(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "header",
+        [
+            "[tool.mdlint]",
+            "[tool.mdlint.rules.MD013]",
+            "[[tool.mdlint.overrides]]",
+            "[ tool.mdlint ]",
+            "  [tool.mdlint]  # comment",
+            "[tool.mdlint",
+        ],
+    )
+    def test_finds_invalid_pyproject_with_mdlint_section(self, tmp_path: Path, header: str) -> None:
+        """Its error must be reported, and not the settings ignored."""
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(f"[tool.other]\n{header}\nignore = [MD041]\n")
+
+        assert find_config_file(tmp_path) == pyproject.resolve()
+
+    def test_finds_pyproject_with_mdlint_section_that_is_not_utf8(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_bytes(b"[project]\nauthors = ['Ren\xe9']\n[tool.mdlint]\n")
+
+        assert find_config_file(tmp_path) == pyproject.resolve()
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "[tool.other]",
+            "# [tool.mdlint]",
+            "key = '[tool.mdlint]'",
+            "[tool.mdlint-plugins]",
+            "[tool.other.mdlint]",
+        ],
+    )
+    def test_skips_invalid_pyproject_without_mdlint_section(
+        self, tmp_path: Path, line: str
+    ) -> None:
+        """Another tool's broken pyproject.toml must not hide a config file above it."""
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text("select = ['MD001']\n")
+        subdir = tmp_path / "project"
+        subdir.mkdir()
+        (subdir / "pyproject.toml").write_text(f"{line}\nkey = [x]\n")
+
+        assert find_config_file(subdir) == config_file.resolve()
+
+    def test_skips_pyproject_that_cannot_be_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Nobody can tell whether it configures mdlint, so it must not stop mdlint."""
+
+        def read_bytes(path: Path) -> bytes:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text("select = ['MD001']\n")
+        subdir = tmp_path / "project"
+        subdir.mkdir()
+        (subdir / "pyproject.toml").write_text("[tool.mdlint]\n")
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+        assert find_config_file(subdir) == config_file.resolve()
+
+    @pytest.mark.parametrize("rule", ["'MD001'", "MD001"])
+    def test_finds_pyproject_with_byte_order_mark(self, tmp_path: Path, rule: str) -> None:
         """A byte order mark does not make the search skip a pyproject.toml."""
         pyproject = tmp_path / "pyproject.toml"
-        pyproject.write_text("[tool.mdlint]\nignore = ['MD001']\n", encoding="utf-8-sig")
+        pyproject.write_text(f"[tool.mdlint]\nignore = [{rule}]\n", encoding="utf-8-sig")
 
         assert find_config_file(tmp_path) == pyproject.resolve()
 

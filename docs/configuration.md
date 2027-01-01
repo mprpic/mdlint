@@ -121,6 +121,10 @@ mdlint reads a single configuration file, and settings from different files are 
    checked before `pyproject.toml` (which is only used if it has a `[tool.mdlint]` section)
 3. Options not set in that file keep their defaults
 
+A `pyproject.toml` that is not valid TOML is an error if it has a `[tool.mdlint]` section or one below it, such as
+`[[tool.mdlint.overrides]]`, even if the mistake is in the section of another tool. The search skips any other
+`pyproject.toml` that is not valid, and one that cannot be read.
+
 The `--select`, `--ignore` and `--exclude` options, their `--extend-*` variants and `--no-exclude` are applied on top of
 that file, including its overrides.
 

@@ -22,6 +22,10 @@ _TOP_LEVEL_KEYS = ("exclude", "ignore", "overrides", "rules", "select")
 # Every key a table in the `overrides` list may hold
 _OVERRIDE_KEYS = ("files", "ignore", "replace_selection", "rules", "select")
 
+# The header of a [tool.mdlint] table or of one below it, such as [[tool.mdlint.overrides]]. The
+# closing brackets may be missing, since this is for files that are not valid TOML.
+_MDLINT_TABLE_PATTERN = re.compile(r"^[ \t]*\[\[?[ \t]*tool\.mdlint(?![\w-])", re.MULTILINE)
+
 
 class ConfigError(Exception):
     """Invalid configuration.
@@ -269,9 +273,28 @@ class Configuration:
         return dataclasses.replace(self, rules=rules, select=select, ignore=ignore)
 
 
-def _read_toml(path: Path) -> dict:
-    """Read a TOML file, without the byte order mark that some Windows editors put at its start."""
-    return tomllib.loads(path.read_bytes().decode("utf-8").removeprefix("\ufeff"))
+def _parse_toml(content: bytes) -> dict:
+    """Parse a TOML file, without the byte order mark that some Windows editors put at its start."""
+    return tomllib.loads(content.decode("utf-8").removeprefix("\ufeff"))
+
+
+def _configures_mdlint(pyproject: Path) -> bool:
+    """Whether a pyproject.toml has a [tool.mdlint] table.
+
+    If the file is not valid TOML, its text decides. With such a table, the file is used, so that
+    its error is reported. Without one, or if the file cannot be read, it must not stop mdlint or
+    hide a config file above it.
+    """
+    try:
+        content = pyproject.read_bytes()
+    except OSError:
+        return False
+    try:
+        data = _parse_toml(content)
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        text = content.decode("utf-8-sig", errors="replace")
+        return _MDLINT_TABLE_PATTERN.search(text) is not None
+    return "tool" in data and "mdlint" in data["tool"]
 
 
 def find_config_file(start_dir: Path | None = None) -> Path | None:
@@ -295,13 +318,8 @@ def find_config_file(start_dir: Path | None = None) -> Path | None:
 
         # Check for pyproject.toml with [tool.mdlint] section
         pyproject = current / "pyproject.toml"
-        if os.path.isfile(pyproject):
-            try:
-                data = _read_toml(pyproject)
-                if "tool" in data and "mdlint" in data["tool"]:
-                    return pyproject
-            except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
-                pass
+        if os.path.isfile(pyproject) and _configures_mdlint(pyproject):
+            return pyproject
 
         current = current.parent
 
@@ -317,7 +335,7 @@ def parse_toml_file(path: Path) -> dict:
     Returns:
         Configuration dictionary.
     """
-    data = _read_toml(path)
+    data = _parse_toml(path.read_bytes())
 
     # Handle pyproject.toml format
     if path.name == "pyproject.toml":
