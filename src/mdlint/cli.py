@@ -288,7 +288,8 @@ def check(
 
         path_list = [Path(p) for p in paths]
         for path in path_list:
-            if not path.exists():
+            # Before Python 3.14, Path.exists() raises an error below a directory without access
+            if not os.path.exists(path):
                 name = click.format_filename(path)
                 click.echo(f"Error: no such file or directory: {name}", err=True)
                 sys.exit(2)

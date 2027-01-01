@@ -1101,25 +1101,6 @@ class TestMatchesPatterns:
         monkeypatch.chdir(base / "docs")
         assert not matches_patterns(path, ["new", "docs/adr/a.txt"])
 
-    def test_pattern_that_cannot_be_looked_up(
-        self, base: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Before Python 3.14, this happens below a directory without access."""
-        is_dir = Path.is_dir
-
-        def fail_if_locked(path: Path) -> bool:
-            if path.name == "locked":
-                raise PermissionError(path)
-            return is_dir(path)
-
-        monkeypatch.setattr(Path, "is_dir", fail_if_locked)
-        patterns = ["*.tmp.md", "docs", "locked", "*.md"]
-
-        assert matches_patterns(Path("a.tmp.md"), patterns, base)
-        assert matches_patterns(Path("docs/a.md"), patterns, base)
-        with pytest.raises(PermissionError):
-            matches_patterns(Path("a.md"), patterns, base)
-
 
 class TestOverrides:
     """Overrides change the settings of the files they match."""

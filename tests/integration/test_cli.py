@@ -731,6 +731,18 @@ class TestUnreadableDirectories:
     def test_excluded(self, pattern: str) -> None:
         assert self.check("--exclude", pattern, ".") == (0, {})
 
+    def test_exclude_pattern_below_it(self) -> None:
+        exit_code, errors = self.check("--exclude", "locked/*", ".")
+
+        assert exit_code == 2
+        assert list(errors) == ["locked"]
+
+    def test_file_below_it(self) -> None:
+        result = CliRunner().invoke(cli, ["check", "locked/b.md"])
+
+        assert result.exit_code == 2
+        assert result.stderr == "Error: no such file or directory: locked/b.md\n"
+
     def test_show_files(self) -> None:
         result = CliRunner().invoke(cli, ["check", "--show-files", "."])
 
