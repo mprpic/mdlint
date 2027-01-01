@@ -395,6 +395,7 @@ Check out [javascript][1] for more.
             ),
             ("heading_anchors", ["Docker", "GitHub"]),
             ("wikilinks", ["Docker", "GitHub"]),
+            ("html_code", ["Docker"]),
             ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
         ],
     )
@@ -441,6 +442,15 @@ ref: ${{ github.ref }}
 ```
 """
         )
+
+    def test_html_code_included(self, rule: MD044) -> None:
+        """The text in HTML code elements is checked when code_blocks is on."""
+        content = "<code>docker</code>\n\n<pre>\ndocker\n</pre>\n"
+        config = MD044Config(names=["Docker"], code_blocks=True)
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == content.replace("docker", "Docker")
 
     def test_brackets_in_code(self, rule: MD044) -> None:
         """A test in a shell script is no wikilink, so it is checked when code_blocks is on."""

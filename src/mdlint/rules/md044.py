@@ -21,7 +21,10 @@ class MD044Config(RuleConfig):
     )
     code_blocks: bool = field(
         default=False,
-        metadata={"description": "Whether to check inside code blocks and inline code."},
+        metadata={
+            "description": "Whether to check inside code blocks, inline code, and HTML `<code>` "
+            "and `<pre>` elements."
+        },
     )
     html_elements: bool = field(
         default=True,
@@ -44,7 +47,8 @@ class MD044(Rule[MD044Config]):
         "```\n"
         'names = ["JavaScript", "Github", "Python"]\n'
         "```\n\n"
-        "Code blocks and inline code are skipped unless `code_blocks` is enabled. "
+        "Code blocks, inline code, and the text in HTML `<code>` and `<pre>` elements are "
+        "skipped unless `code_blocks` is enabled. "
         "URLs, email addresses, link destinations, reference labels, HTML tags "
         "with their attributes, HTML comments, template tags (`{{ ... }}` or "
         "`{% ... %}`), icons such as `:simple-github:`, heading anchors such as "
@@ -90,6 +94,12 @@ We also use github and python with improper capitalization.
     # part is atomic, so a tag without an end costs no more than one pass over it.
     HTML_TAG_PATTERN = re.compile(
         r"""<[a-zA-Z/!?](?>=\s*"[^"]*"|=\s*'[^']*'|[^>])*+>?""",
+    )
+
+    # A <code> or <pre> element in an HTML block. An opening tag without a closing one in the same
+    # block is not matched. The search for that ends at the next opening tag, which keeps it fast.
+    HTML_CODE_PATTERN = re.compile(
+        r"<(code|pre)[\s>](?:(?!</?\1[\s>]).)*+</\1\s*>", re.IGNORECASE | re.DOTALL
     )
 
     # Hugo shortcodes, Liquid and Jinja tags, and variables such as {{ site.github }}. No tag runs
@@ -238,14 +248,22 @@ We also use github and python with improper capitalization.
         for text in document.inline_texts:
             if tuple(text.token.map or ()) not in blocks:
                 continue
-            for element in text.elements:
-                if element.token.type == "code_inline" and config.code_blocks:
-                    continue
-                (first, start), (last, end) = map(text.position, self._hidden_part(text, element))
+            parts = [
+                self._hidden_part(text, element)
+                for element in text.elements
+                if element.token.type != "code_inline" or not config.code_blocks
+            ]
+            if not config.code_blocks:
+                parts.extend(text.html_element_ranges("code", "pre"))
+            for part in parts:
+                (first, start), (last, end) = map(text.position, part)
                 hide(line_starts[first - 1] + start, line_starts[last - 1] + end)
 
         for line_num, source in document.html_block_sources():
-            for match in self.HTML_TAG_PATTERN.finditer(source):
+            matches = list(self.HTML_TAG_PATTERN.finditer(source))
+            if not config.code_blocks:
+                matches.extend(self.HTML_CODE_PATTERN.finditer(source))
+            for match in matches:
                 hide(*(line_starts[line_num - 1] + offset for offset in match.span()))
 
         for line_num, columns in document.html_comment_positions.items():
