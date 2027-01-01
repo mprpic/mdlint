@@ -4,7 +4,8 @@
 
 [Directory](nested/), [bare directory](nested), [dot](./guide.md), [parent](../mdl002/guide.md).
 
-[Encoded heading](guide.md#caf%C3%A9-menu), [custom](guide.md#custom-id), [HTML](guide.md#html-anchor).
+[Encoded heading](guide.md#caf%C3%A9-menu), [custom](guide.md#custom-id),
+[custom with capitals](guide.md#Custom.ID), [HTML](guide.md#html-anchor).
 
 [Lines](guide.md#L3-L5), [top](guide.md#top), [empty fragment](guide.md#), [this file](destinations_valid.md#more).
 

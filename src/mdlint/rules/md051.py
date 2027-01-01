@@ -55,8 +55,9 @@ class MD051(Rule[MD051Config]):
         "(converted to fragments using when Markdown is displayed on GitHub), HTML elements with "
         "`id` attributes, and `<a>` elements with `name` attributes. Outside headings, the "
         "lowercase form is valid too, because GitHub lowercases such anchors. A heading with a "
-        "`{#anchor}` suffix can be linked as `#anchor`, by its slug without the suffix, "
-        "or by the slug GitHub generates when it shows the suffix as text."
+        "`{#Anchor}` suffix can be linked as `#Anchor`, in the same case, by its slug without the "
+        "suffix, or by the slug GitHub generates when it shows the suffix as text. The suffix can "
+        "also be an attribute list with an ID, such as `{ #anchor .class }` or `{: #anchor }`."
     )
 
     rationale = (
@@ -110,8 +111,9 @@ Another [bad link](#missing-section) here.
 
     HEADING_TAG_PATTERN = re.compile(r"h[1-6]")
 
-    # Pattern to match custom anchor syntax {#anchor-name} in headings
-    CUSTOM_ANCHOR_PATTERN = re.compile(r"\{(#[a-z\d]+(?:[-_]+[a-z\d]+)*)\}")
+    # Pattern to match custom anchor syntax in headings: {#anchor-name}, or an attribute list
+    # with an ID, such as { #anchor-name .class } or {: .class #anchor-name }
+    CUSTOM_ANCHOR_PATTERN = re.compile(r"\{:?(?:[^{}#]*\s)?(#[^\s{}]+)(?:\s[^{}]*)?\}")
 
     # Pattern to match GitHub (#L3-L5) and GitLab (#L3-5) line fragment syntax
     LINE_FRAGMENT_PATTERN = re.compile(r"^#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$")
@@ -315,7 +317,10 @@ Another [bad link](#missing-section) here.
                     if tokens[i + 1].content:
                         slug = self._heading_to_fragment(heading_text)
                         self._add_slug(github_slugs, slug)
-                        custom_anchors = self.CUSTOM_ANCHOR_PATTERN.findall(heading_text)
+                        # Read from the source, because the text lacks underscores that are parsed
+                        # as emphasis, as in {#Foo.__init__}. In MDX, the braces are escaped.
+                        source = tokens[i + 1].content.replace("\\", "")
+                        custom_anchors = self.CUSTOM_ANCHOR_PATTERN.findall(source)
                         if custom_anchors:
                             stripped = self.CUSTOM_ANCHOR_PATTERN.sub("", heading_text).strip()
                             slug = self._heading_to_fragment(stripped)
