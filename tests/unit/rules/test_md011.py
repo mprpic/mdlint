@@ -265,6 +265,59 @@ class TestMD011:
         assert "[p](q) [r](s) x)[t] ([u](v)" in result
         assert rule.fix(Document(Path("scan_edge_cases.md"), result), config) is None
 
+    def test_parsed_elements_are_not_reversed_links(self, rule: MD011, config: MD011Config) -> None:
+        """Brackets of links, images, tags and code are left alone, as is text outside Markdown."""
+        doc = Document(Path("test.md"), load_fixture("md011", "parsed_elements.md"))
+
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None
+
+    def test_reversed_links_next_to_parsed_elements(self, rule: MD011, config: MD011Config) -> None:
+        """Reversed links beside other elements, in containers and in cells are fixed in place."""
+        content = load_fixture("md011", "next_to_elements.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.column) for v in violations] == [
+            (3, 38),
+            (5, 15),
+            (5, 76),
+            (7, 6),
+            (7, 46),
+            (9, 13),
+            (12, 16),
+            (13, 22),
+            (19, 8),
+            (22, 10),
+            (24, 8),
+            (24, 22),
+            (26, 18),
+        ]
+        result = rule.fix(doc, config)
+        assert result is not None
+        changed = {
+            number: new
+            for number, (old, new) in enumerate(
+                zip(content.split("\n"), result.split("\n"), strict=True), start=1
+            )
+            if old != new
+        }
+        assert changed == {
+            3: "After a link [a](https://a.example/a)[text](https://a.example/b).",
+            5: "Before a link [text](https://a.example/b) [a](https://a.example/a), `code` [x](y).",
+            7: "Code [`name`](https://a.example/b), "
+            "an image [![logo](logo.png)](https://a.example/b).",
+            9: "An autolink [text](<https://a.example/b>) and a footnote[^1].",
+            12: ">   that wraps [text](https://a.example/b)",
+            13: "> and goes on lazily [text](https://a.example/b).",
+            19: "Setext [text](https://a.example/b)",
+            22: "| A \\| B [a\\|b](c) | (not | one)[x] |",
+            24: "| `\\|` [a](b\\|c)   | [d](e) | [f](g)[h] |",
+            26: "[^1]: A footnote [text](https://a.example/b).",
+        }
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
     @pytest.mark.parametrize(("tail", "expected"), [("", 0), ("](", 0), ("]", 1)])
     def test_long_line_is_scanned_in_linear_time(
         self, rule: MD011, config: MD011Config, tail: str, expected: int

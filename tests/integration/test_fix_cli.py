@@ -48,15 +48,60 @@ class TestCLIFix:
         assert result.output == content
 
     def test_fix_stdin_with_violations(self) -> None:
-        """--fix with stdin and unfixable violations exits with code 1."""
-        runner = CliRunner()
-        content = "# Heading\n\n# Heading\n"
+        """Remaining violations go to stderr, so that stdout holds only the text."""
+        args = ["check", "--fix", "--ignore", "MD024", "-"]
 
-        result = runner.invoke(cli, ["check", "--fix", "-"], input=content)
+        result = CliRunner().invoke(cli, args, input="# Heading \n\n# Heading\n")
 
         assert result.exit_code == 1
-        # Content is still output even with violations
-        assert content in result.output
+        assert result.stdout == "# Heading\n\n# Heading\n"
+        assert result.stderr.splitlines() == [
+            "<stdin> (1)",
+            "3:1  MD025  Multiple h1 headings found",
+            "",
+            "✓ Fixed 1 file. 1 violation remaining in 1 file (1 file checked)",
+        ]
+
+    def test_fix_stdin_without_remaining_violations(self) -> None:
+        """Nothing is printed on stderr, which editors can show as an error."""
+        result = CliRunner().invoke(cli, ["check", "--fix", "-"], input="# Heading \n")
+
+        assert (result.exit_code, result.stdout, result.stderr) == (0, "# Heading\n", "")
+
+    def test_fix_stdin_show_context(self) -> None:
+        args = ["check", "--fix", "--show-context", "-"]
+
+        result = CliRunner().invoke(cli, args, input="# Heading \n\n<b>x</b>\n")
+
+        assert result.stdout == "# Heading\n\n<b>x</b>\n"
+        assert "    1: # Heading\n    2: \n    3: <b>x</b>\n       ^\n" in result.stderr
+
+    def test_fix_stdin_long_line(self) -> None:
+        """Each violation stays on one line, however narrow the terminal is."""
+        args = ["check", "--fix", "--select", "MD051", "-"]
+
+        result = CliRunner().invoke(cli, args, input=f"# Heading\n\n[a](#{'b' * 200})\n")
+
+        assert "b" * 200 in result.stderr
+        assert len(result.stderr.splitlines()) == 4
+
+    def test_fix_stdin_refused_fix(self) -> None:
+        content = load_fixture("linter", "rendering_lazy_line.md")
+        args = ["check", "--fix", "--select", "MD007", "-"]
+
+        result = CliRunner().invoke(cli, args, input=content)
+
+        assert (result.exit_code, result.stdout) == (1, content)
+        assert "MD007 fix not applied: it would change how the document renders" in result.stderr
+
+    @pytest.mark.parametrize("output_format", ["json", "junit"])
+    def test_fix_stdin_rejects_structured_output(self, output_format: str) -> None:
+        args = ["check", "--fix", "--format", output_format, "-"]
+
+        result = CliRunner().invoke(cli, args, input="# Heading \n")
+
+        assert (result.exit_code, result.stdout) == (2, "")
+        assert f"--fix - cannot be used with --format {output_format}" in result.stderr
 
     def test_fix_json_output_includes_files_fixed(self) -> None:
         """JSON output includes files_fixed in summary."""

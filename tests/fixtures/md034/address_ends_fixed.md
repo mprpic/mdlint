@@ -9,7 +9,7 @@
 - <https://example.com/g?x=1&copy>
 - <https://example.com/h>&nbsp;;
 - <https://example.com/i>;
-- <https://example.com/j>\[1]
+- https://example.com/j\[1]
 - <https://example.com/k>\_
 - <https://example.com/l>\\
 - <https://example.com>&nbsp;

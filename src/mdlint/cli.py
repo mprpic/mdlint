@@ -3,12 +3,13 @@ __lazy_modules__ = ["difflib", "rich.markdown", "rich.syntax"]
 
 import dataclasses
 import difflib
+import io
 import os
 import re
 import sys
 from functools import partial
 from pathlib import Path
-from typing import Literal, get_args, get_origin
+from typing import Any, Literal, get_args, get_origin
 
 import rich_click as click
 from rich.console import Console, Group
@@ -44,7 +45,22 @@ CONTEXT_SETTINGS = {
 }
 
 
-@click.group(context_settings=CONTEXT_SETTINGS)
+class _Group(click.RichGroup):
+    """Lets every command, and --help, print characters that the encoding of stdout lacks.
+
+    Up to Python 3.14, Windows uses a code page such as cp1252 when the output goes to a pipe or a
+    file. Files there can have names and text that it cannot encode.
+    """
+
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        # sys.stdout is None if the process starts with stdout closed.
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            # As Python does for stderr. Unlike "replace", it still tells which file is meant.
+            sys.stdout.reconfigure(errors="backslashreplace")
+        return super().main(*args, **kwargs)
+
+
+@click.group(cls=_Group, context_settings=CONTEXT_SETTINGS)
 @click.rich_config(
     help_config=click.RichHelpConfiguration(text_markup="markdown", max_width=HELP_CONFIG_WIDTH)
 )
@@ -114,7 +130,8 @@ def cli() -> None:
     "--extend-select",
     "-S",
     multiple=True,
-    help="Rules to add on top of the select list (repeatable).",
+    help="Rules to add on top of the select list. Without such a list, all rules already run "
+    "(repeatable).",
 )
 @click.option(
     "--extend-ignore",
@@ -203,6 +220,8 @@ def check(
         raise click.UsageError("--diff cannot be used with --fix.")
     if diff and output_format != "terminal":
         raise click.UsageError(f"--diff cannot be used with --format {output_format}.")
+    if fix and paths == ("-",) and output_format != "terminal":
+        raise click.UsageError(f"--fix - cannot be used with --format {output_format}.")
 
     try:
         # Validate every rule flag at once so all unknown names are reported together
@@ -250,6 +269,14 @@ def check(
             # Written as bytes: fix_stdin already restored the input's line endings, and a
             # text-mode stdout (as on Windows) would translate them a second time.
             click.echo(fixed_content.encode("utf-8"), nl=False)
+            # Callers use stdout as the new text. Some of them show any stderr output as an error,
+            # so nothing is printed if no violations remain.
+            if file_result.violations:
+                print_results(
+                    LintResult(files=[file_result]),
+                    console=Console(stderr=True, soft_wrap=True),
+                    show_context=show_context,
+                )
             sys.exit(1 if file_result.violations else 0)
         else:
             file_result = linter.lint_stdin(content)

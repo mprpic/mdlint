@@ -626,6 +626,88 @@ Some text:
 
         assert _fix_idempotent(rule, config, content) == fixed
 
+    def test_brackets_and_quotes(self, rule: MD034, config: MD034Config) -> None:
+        """A bracket or quote ends an address only if its counterpart is not part of it."""
+        content = load_fixture("md034", "brackets_and_quotes.md")
+        doc = Document(Path("brackets_and_quotes.md"), content)
+
+        urls = [(v.line, v.message.split("/", 3)[-1]) for v in rule.check(doc, config)]
+
+        assert urls == [
+            (3, "Two's_complement"),
+            (4, "?tag[]=a&tag[]=b"),
+            (5, "Set_(math_(sets))"),
+            (6, "a"),
+            (6, "b"),
+            (6, "c"),
+            (7, "Two's_complement"),
+            (7, "(a)"),
+            (8, "a"),
+            (8, "b"),
+            (12, "a[1]"),
+            (12, "a[0][b]=1"),
+            (13, "a(b"),
+            (13, "a"),
+            (14, "a"),
+            (14, "c"),
+            (15, "a"),
+            (15, "a"),
+            (15, "a"),
+            (16, "?q="),
+            (16, "a"),
+            (17, "$(cat"),
+            (17, "a"),
+        ]
+
+    def test_fix_brackets_and_quotes(self, rule: MD034, config: MD034Config) -> None:
+        """Fix wraps whole addresses and leaves those alone whose end is not clear."""
+        content = load_fixture("md034", "brackets_and_quotes.md")
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == load_fixture("md034", "brackets_and_quotes_fixed.md")
+
+    @pytest.mark.parametrize(
+        ("before", "url", "after"),
+        [
+            ("[a](", "https://a.com/y", ") python"),
+            ("[a](", "https://a.com/y_(b)", "),python"),
+            ('<a href="', "https://a.com", '">python</a>'),
+            ("<a href='", "https://a.com/it's", "'>python</a>"),
+            ("<a href=", "https://a.com", ">python</a>"),
+            ('"', "https://a.com", '","python"'),
+            ("{'url':'", "https://a.com", "','python'}"),
+            ("(f'", "https://a.com/", "',python)"),
+            ("[a]: ", "https://a.com/?b[]=python", ""),
+        ],
+    )
+    def test_find_urls_in_any_context(self, before: str, url: str, after: str) -> None:
+        """MD044 uses this on source lines, so text after a URL must not count as part of it."""
+        assert MD034.find_urls(before + url + after) == [(len(before), len(before + url))]
+
+    @pytest.mark.parametrize(
+        ("content", "fixed", "count"),
+        [
+            ("Ask me@a.com's team or me@b.com[^1].", "Ask <me@a.com>'s team or <me@b.com>[^1].", 2),
+            ("https://a.com/,[b](c),https://d.com/", None, 2),
+            ('https://a.com/"https://b.com/', None, 2),
+            ("See https://a.com's docs", None, 1),
+            ("See https://a.com/b[c d]", None, 1),
+            ("See https://a.com/b[^1]\u2014so", None, 1),
+            ("https://a.com/https://b.com/", "<https://a.com/https://b.com/>", 1),
+            ("_'https://a.com/b'_ c", "_'<https://a.com/b>'_ c", 1),
+            ('"https://a.com","https://b.com"', '"<https://a.com>","<https://b.com>"', 2),
+            ("https://a.com/b[1] https://c.com", "https://a.com/b[1] <https://c.com>", 2),
+            ("https://a.com/b[1]<br>https://c.com", "https://a.com/b[1]<br><https://c.com>", 2),
+        ],
+    )
+    def test_fix_next_to_other_text(
+        self, rule: MD034, config: MD034Config, content: str, fixed: str | None, count: int
+    ) -> None:
+        """Every address is reported, and the fix leaves those with an unclear end alone."""
+        assert len(rule.check(Document(Path("test.md"), content), config)) == count
+        assert _fix_idempotent(rule, config, content) == fixed
+
     def test_entity_inside_address(self, rule: MD034, config: MD034Config) -> None:
         """Only the entity at the end is cut off, not one in the middle of an address."""
         doc = Document(Path("test.md"), "See https://a.com/?x=1&amp;y=2&amp; now\n")
@@ -636,9 +718,9 @@ Some text:
 
     def test_patterns_only_search_text_that_can_match(self, monkeypatch) -> None:
         """Text without "://" or "@" is not searched for a URL or an address."""
-        url_pattern = Mock(wraps=MD034.URL_PATTERN)
+        url_pattern = Mock(wraps=MD034.URL_START_PATTERN)
         email_pattern = Mock(wraps=MD034.EMAIL_PATTERN)
-        monkeypatch.setattr(MD034, "URL_PATTERN", url_pattern)
+        monkeypatch.setattr(MD034, "URL_START_PATTERN", url_pattern)
         monkeypatch.setattr(MD034, "EMAIL_PATTERN", email_pattern)
 
         assert MD034.find_urls("Plain text: http or mailto") == []

@@ -1,8 +1,11 @@
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import accumulate
 
-from mdlint.document import Document
+from markdown_it.helpers import parseLinkDestination
+
+from mdlint.document import Document, InlineElement, InlineText
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.rules.md034 import MD034
 from mdlint.violation import Violation
@@ -22,7 +25,7 @@ class MD044Config(RuleConfig):
     )
     html_elements: bool = field(
         default=True,
-        metadata={"description": "Whether to check inside HTML elements."},
+        metadata={"description": "Whether to check the text in HTML blocks."},
     )
 
 
@@ -42,9 +45,13 @@ class MD044(Rule[MD044Config]):
         'names = ["JavaScript", "Github", "Python"]\n'
         "```\n\n"
         "Code blocks and inline code are skipped unless `code_blocks` is enabled. "
-        "URLs, email addresses, link destinations, reference labels, and names "
-        "right after a dot (as in `config.toml` or `www.github.com`) are never "
-        "checked, so fixes cannot break links or file names."
+        "URLs, email addresses, link destinations, reference labels, HTML tags "
+        "with their attributes, HTML comments, template tags (`{{ ... }}` or "
+        "`{% ... %}`), and icons such as `:simple-github:` are never checked, so that "
+        "fixes do not break them. The same goes for names right after a dot (as in "
+        "`config.toml` or `www.github.com`), and for names that start with punctuation "
+        "right after a word (`.NET` in `octokit.net`). To check `ASP.NET` too, add it "
+        "to `names`."
     )
 
     rationale = (
@@ -77,12 +84,24 @@ We also use github and python with improper capitalization.
 - python is powerful
 """
 
-    # Inline link and image destinations, full reference labels ("][label]"), and autolinks
-    LINK_TARGET_PATTERN = re.compile(
-        r"\]\((?:<[^>]*>|[^\s)]*)"
-        r"|\]\[[^\]]*\]"
-        r"|<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*>"
+    # A tag in an HTML block, read as browsers do: a ">" in a quoted value does not end it. Each
+    # part is atomic, so a tag without an end costs no more than one pass over it.
+    HTML_TAG_PATTERN = re.compile(
+        r"""<[a-zA-Z/!?](?>=\s*"[^"]*"|=\s*'[^']*'|[^>])*+>?""",
     )
+
+    # Hugo shortcodes, Liquid and Jinja tags, and variables such as {{ site.github }}. No tag runs
+    # over a blank line or the start of another one of its kind, which also keeps the search fast
+    # when many are not closed. Link destinations are matched too: with a space in a tag they are
+    # no link to the parser, and it finds none in code.
+    TEMPLATE_TAG = r"\{\{(?:(?!\{\{|\}\}|\n\n).)*+\}\}|\{%(?:(?!\{%|%\}|\n\n).)*+%\}"
+    TEMPLATE_TAG_PATTERN = re.compile(rf"\]\((?:{TEMPLATE_TAG}|[^\s)])*+|{TEMPLATE_TAG}", re.DOTALL)
+
+    # GitHub's link for a URL runs on even after an unbalanced ")"
+    URL_REST_PATTERN = re.compile(r"[^\s<>\"`|]*")
+
+    # Icons and emoji such as :fontawesome-brands-github:, but not "Python:github:"
+    ICON_PATTERN = re.compile(r"(?<![\w:]):[\w-]+:(?![\w:])")
 
     def _find_name_mismatches(
         self, document: Document, config: MD044Config
@@ -108,8 +127,10 @@ We also use github and python with improper capitalization.
             if folded_name not in folded_content:
                 continue
             escaped_name = re.escape(name)
-            # Not right after a dot, where the name is a file extension or part of a domain
-            start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else ""
+            # Not right after a dot, where the name is a file extension or part of a domain. A name
+            # that starts with punctuation is not one right after a word, as in "octokit.net". Only
+            # ASCII counts there, because Chinese and Japanese text has no spaces around names.
+            start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else r"(?<![a-zA-Z0-9_])_*"
             end = r"_*\b" if re.match(r".*\w$", name) else ""
             pattern = f"({start})({escaped_name})({end})"
             name_patterns.append((name, folded_name, re.compile(pattern, re.IGNORECASE)))
@@ -117,77 +138,56 @@ We also use github and python with improper capitalization.
         if not name_patterns:
             return
 
-        # Use AST to determine which lines to scan and what to exclude.
-        # Lines not in scannable_lines are automatically skipped — this handles
-        # front matter, fence markers (info strings), and reference definitions.
-        scannable_lines: set[int] = set()
-        exclusion_ranges: dict[int, list[tuple[int, int]]] = {}
-
+        # The blocks to search, as 0-indexed lines [start, end). Front matter, fence markers (with
+        # the info string) and reference definitions are in none of them.
+        blocks: set[tuple[int, int]] = set()
         for token in document.tokens:
-            if not token.map or token.type == "front_matter":
+            if not token.map:
                 continue
+            start_line, end_line = token.map
+            if token.type == "inline" or (token.type == "html_block" and config.html_elements):
+                blocks.add((start_line, end_line))  # the cells of a table row share their lines
+            elif token.type == "code_block" and config.code_blocks:
+                blocks.add((start_line, end_line))
+            elif token.type == "fence" and config.code_blocks:
+                blocks.add((start_line + 1, end_line - 1))
 
-            if token.type == "fence":
-                if config.code_blocks:
-                    # Content lines only (skip opening/closing fence markers)
-                    for ln in range(token.map[0] + 2, token.map[1]):
-                        scannable_lines.add(ln)
-                continue
+        # The names on each line that has any, and the blocks with such a line
+        line_patterns: dict[int, list[tuple[str, re.Pattern[str]]]] = {}
+        named_blocks: set[tuple[int, int]] = set()
+        for start_line, end_line in sorted(blocks):
+            for index in range(start_line, end_line):
+                folded_line = self._fold_case(document.lines[index])
+                found = [
+                    (name, regex) for name, folded, regex in name_patterns if folded in folded_line
+                ]
+                if found:
+                    line_patterns[index + 1] = found
+                    named_blocks.add((start_line, end_line))
 
-            if token.type == "code_block":
-                if config.code_blocks:
-                    for ln in range(token.map[0] + 1, token.map[1] + 1):
-                        scannable_lines.add(ln)
-                continue
+        if not line_patterns:
+            return
 
-            if token.type == "html_block":
-                if config.html_elements:
-                    for ln in range(token.map[0] + 1, token.map[1] + 1):
-                        scannable_lines.add(ln)
-                continue
+        line_starts = list(accumulate((len(line) + 1 for line in document.lines), initial=0))
+        hidden = self._hidden_characters(document, config, named_blocks, line_starts)
 
-            if token.type != "inline" or not token.children:
-                continue
+        # Scan each line for name violations
+        for line_num, patterns in line_patterns.items():
+            line = document.lines[line_num - 1]
+            line_hidden = hidden[line_starts[line_num - 1] : line_starts[line_num]]
+            for start, end in MD034.find_urls(line):
+                # The text after a URL in a tag or destination is not part of it
+                if line_hidden[start]:
+                    continue
+                if "://" in line[start:end]:
+                    next_hidden = line_hidden.find(1, end)
+                    rest_end = len(line) if next_hidden < 0 else next_hidden
+                    if rest := self.URL_REST_PATTERN.match(line, end, rest_end):
+                        end = rest.end()
+                line_hidden[start:end] = b"\1" * (end - start)
+            line_matched: list[tuple[int, int]] = []
 
-            for ln in range(token.map[0] + 1, token.map[1] + 1):
-                scannable_lines.add(ln)
-
-            # Link targets are not shown, and rewriting a destination changes where it points
-            if any(child.type in ("link_open", "image") for child in token.children):
-                for ln in range(token.map[0] + 1, token.map[1] + 1):
-                    source = document.get_line(ln) or ""
-                    exclusion_ranges.setdefault(ln, []).extend(
-                        (match.start() + 1, match.end() + 1)
-                        for match in self.LINK_TARGET_PATTERN.finditer(source)
-                    )
-
-        # Build inline code exclusion when code_blocks is disabled
-        code_span_positions: dict[int, set[int]] = {}
-        if not config.code_blocks:
-            code_span_positions = document.code_span_positions
-
-        # Scan each scannable line for name violations
-        matched_ranges: dict[int, list[tuple[int, int]]] = {}
-
-        for line_num in sorted(scannable_lines):
-            line = document.get_line(line_num)
-            if not line:
-                continue
-
-            folded_line = self._fold_case(line)
-            line_patterns = [
-                (name, name_re) for name, folded, name_re in name_patterns if folded in folded_line
-            ]
-            if not line_patterns:
-                continue
-
-            exclusions = exclusion_ranges.get(line_num, []) + [
-                (start + 1, end + 1) for start, end in MD034.find_urls(line)
-            ]
-            line_code_cols = code_span_positions.get(line_num, set())
-            line_matched = matched_ranges.setdefault(line_num, [])
-
-            for name, name_re in line_patterns:
+            for name, name_re in patterns:
                 for match in name_re.finditer(line):
                     matched_name = match.group(2)
                     column = match.start(2) + 1
@@ -199,14 +199,65 @@ We also use github and python with improper capitalization.
                     if self._overlaps_ranges(column, column + len(matched_name), line_matched):
                         continue
 
-                    if self._in_exclusion_range(column, exclusions):
-                        continue
-
-                    if not config.code_blocks and column in line_code_cols:
+                    if any(line_hidden[match.start(2) : match.end(2)]):
                         continue
 
                     yield line_num, column, name, matched_name
                     line_matched.append((column, column + len(matched_name)))
+
+    def _hidden_characters(
+        self,
+        document: Document,
+        config: MD044Config,
+        blocks: set[tuple[int, int]],
+        line_starts: list[int],
+    ) -> bytearray:
+        """Mark each character in the blocks that is not text, with a 1.
+
+        Readers do not see tags, comments and link targets, and other software reads them, so
+        a different spelling can break a link, an anchor or the build of a site.
+        """
+        hidden = bytearray(line_starts[-1])
+
+        def hide(start: int, end: int) -> None:
+            hidden[start:end] = b"\1" * (end - start)
+
+        for text in document.inline_texts:
+            if tuple(text.token.map or ()) not in blocks:
+                continue
+            for element in text.elements:
+                if element.token.type == "code_inline" and config.code_blocks:
+                    continue
+                (first, start), (last, end) = map(text.position, self._hidden_part(text, element))
+                hide(line_starts[first - 1] + start, line_starts[last - 1] + end)
+
+        for line_num, source in document.html_block_sources():
+            for match in self.HTML_TAG_PATTERN.finditer(source):
+                hide(*(line_starts[line_num - 1] + offset for offset in match.span()))
+
+        for line_num, columns in document.html_comment_positions.items():
+            for column in columns:
+                hidden[line_starts[line_num - 1] + column - 1] = 1
+
+        for pattern in (self.TEMPLATE_TAG_PATTERN, self.ICON_PATTERN):
+            for match in pattern.finditer(document.content):
+                hide(*match.span())
+        return hidden
+
+    @staticmethod
+    def _hidden_part(text: InlineText, element: InlineElement) -> tuple[int, int]:
+        """Return the offsets of the part of an element that is not text.
+
+        For a link or image, that is its destination or reference label, but not its title.
+        """
+        if element.text_end is None:
+            return element.start, element.end
+        if "label" in element.token.meta:
+            return element.text_end, element.end
+        start = element.text_end + len("](")
+        while text.content[start].isspace():
+            start += 1
+        return start, parseLinkDestination(text.content, start, element.end).pos
 
     def check(self, document: Document, config: MD044Config) -> list[Violation]:
         """Check for proper-names violations."""
@@ -252,11 +303,3 @@ We also use github and python with improper capitalization.
         the long s and the final sigma.
         """
         return text.replace("\u0130", "i").replace("\u0131", "i").casefold()
-
-    @staticmethod
-    def _in_exclusion_range(column: int, ranges: list[tuple[int, int]]) -> bool:
-        """Check if a 1-indexed column is inside any (start, end) range."""
-        for start, end in ranges:
-            if start <= column < end:
-                return True
-        return False

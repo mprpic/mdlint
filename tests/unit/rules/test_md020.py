@@ -212,16 +212,17 @@ class TestMD020:
         fixed_doc = Document(Path("test.md"), result)
         assert rule.check(fixed_doc, config) == []
 
-    def test_fix_missing_right_space(self, rule: MD020, config: MD020Config) -> None:
-        """Fix inserts space on right side only."""
-        content = load_fixture("md020", "missing_right_space.md")
-        doc = Document(Path("test.md"), content)
-        result = rule.fix(doc, config)
-        assert result is not None
-        assert "# Heading 1 #" in result
-        assert "## Heading 2 ##" in result
-        fixed_doc = Document(Path("test.md"), result)
-        assert rule.check(fixed_doc, config) == []
+    def test_fix_keeps_hashes_in_heading_text(self, rule: MD020, config: MD020Config) -> None:
+        """Fix never turns hashes that a heading shows into a closing sequence."""
+        doc = Document(Path("test.md"), load_fixture("md020", "hash_in_text.md"))
+        assert [v.line for v in rule.check(doc, config)] == [1, 3, 5, 7, 9, 11, 13]
+
+        fixed = load_fixture("md020", "hash_in_text_fixed.md")
+        assert rule.fix(doc, config) == fixed
+
+        fixed_doc = Document(Path("test.md"), fixed)
+        assert [v.line for v in rule.check(fixed_doc, config)] == [1, 3, 5, 7, 9]
+        assert rule.fix(fixed_doc, config) is None
 
     def test_fix_ignores_code_blocks(self, rule: MD020, config: MD020Config) -> None:
         """Fix does not modify lines inside code blocks."""
@@ -281,11 +282,11 @@ class TestMD020:
         assert violations[2].message == "No space after opening hashes on closed ATX heading"
 
     def test_fix_long_closing_hashes(self, rule: MD020, config: MD020Config) -> None:
-        """Fix keeps a closing sequence longer than six hashes intact."""
+        """Fix keeps all hashes of a sequence longer than six."""
         content = load_fixture("md020", "long_closing_hashes.md")
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
-        assert result == "# Heading #######\n\n# Heading ##########\n\n## Heading #######\n"
+        assert result == "# Heading#######\n\n# Heading##########\n\n## Heading #######\n"
 
     def test_blockquote_ignored(self, rule: MD020, config: MD020Config) -> None:
         """Lines in blockquotes are not checked, like in MD018 and markdownlint."""
@@ -309,15 +310,14 @@ class TestMD020:
         assert violations[3].message == "No space before closing hashes on closed ATX heading"
 
     def test_fix_wide_spacing(self, rule: MD020, config: MD020Config) -> None:
-        """Fix keeps the existing spaces and adds the missing one."""
+        """Fix keeps the existing spaces and adds the missing ones that make a line a heading."""
         content = load_fixture("md020", "wide_spacing.md")
         doc = Document(Path("test.md"), content)
         result = rule.fix(doc, config)
         assert result == (
-            "# Two spaces  #\n\n##  Two spaces ##\n\n####### Seven hashes #######\n\n"
-            "# Ideographic space\N{IDEOGRAPHIC SPACE} #\n"
+            "# Two spaces  #\n\n##  Two spaces##\n\n####### Seven hashes #######\n\n"
+            "# Ideographic space\N{IDEOGRAPHIC SPACE}#\n"
         )
-        assert rule.check(Document(Path("test.md"), result), config) == []
 
     @pytest.mark.parametrize(
         "keycap",

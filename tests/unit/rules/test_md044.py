@@ -344,6 +344,12 @@ Check out [javascript][1] for more.
 
         assert result == content.replace("The github project", "The GitHub project")
 
+    def test_fix_leaves_url_with_apostrophe_and_brackets(self, rule: MD044) -> None:
+        """A name after an apostrophe or bracket in a bare URL is still part of the URL."""
+        content = "See https://a.com/it's-github?tag[]=github and https://a.com/b_(c_(github)).\n"
+
+        assert _fix_idempotent(rule, MD044Config(names=["GitHub"]), content) is None
+
     def test_fix_code_blocks_untouched_by_default(self, rule: MD044) -> None:
         """Fix does not rewrite code with the default configuration."""
         content = load_fixture("md044", "code_blocks.md")
@@ -376,6 +382,78 @@ Check out [javascript][1] for more.
         for char in cased:
             equal = re.findall(re.escape(char), cased, re.IGNORECASE)
             assert len({rule._fold_case(c) for c in equal}) == 1, equal
+
+    @pytest.mark.parametrize(
+        ("fixture", "names"),
+        [
+            ("tags_and_comments", ["GitHub", "Python"]),
+            ("destinations", ["GitHub", "Python"]),
+            ("template_tags", ["GitHub", "Python"]),
+            ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
+        ],
+    )
+    def test_fix_changes_only_text(self, rule: MD044, fixture: str, names: list[str]) -> None:
+        """Fix corrects the text around tags, comments, destinations and other names."""
+        content = load_fixture("md044", f"{fixture}.md")
+
+        result = _fix_idempotent(rule, MD044Config(names=names), content)
+
+        assert result == load_fixture("md044", f"{fixture}_fixed.md")
+
+    def test_tags_excluded_without_html_elements(self, rule: MD044) -> None:
+        """With html_elements off, HTML blocks are skipped, but not text between inline tags."""
+        content = load_fixture("md044", "tags_and_comments.md")
+        doc = Document(Path("tags_and_comments.md"), content)
+        config = MD044Config(names=["GitHub", "Python"], html_elements=False)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, 3, 4, 6, 6, 6, 20]
+
+    def test_template_tags_excluded_in_code(self, rule: MD044) -> None:
+        """Code is checked when code_blocks is on, but template tags in it are not."""
+        content = """\
+Use `github` and `${{ github.ref }}`, [as in github](github.md).
+
+```yaml
+name: github # [github](github.md)
+ref: ${{ github.ref }}
+```
+"""
+        config = MD044Config(names=["GitHub"], code_blocks=True)
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert (
+            result
+            == """\
+Use `GitHub` and `${{ github.ref }}`, [as in GitHub](github.md).
+
+```yaml
+name: GitHub # [GitHub](github.md)
+ref: ${{ github.ref }}
+```
+"""
+        )
+
+    def test_unclosed_template_tags(self, rule: MD044) -> None:
+        """Braces that open no tag hide nothing, also if a tag follows."""
+        content = "{{ github\n\n}} {{ and {% open github tags, `{{<` in github. See {{ github }}."
+
+        result = _fix_idempotent(rule, MD044Config(names=["GitHub"]), content)
+
+        assert (
+            result
+            == "{{ GitHub\n\n}} {{ and {% open GitHub tags, `{{<` in GitHub. See {{ github }}."
+        )
+
+    def test_destination_with_several_template_tags(self, rule: MD044) -> None:
+        """All tags in a destination, and what is between and after them, belong to it."""
+        content = "[github]({% if a %}/github/x{% else %}/b{% endif %}/github) github"
+
+        result = _fix_idempotent(rule, MD044Config(names=["GitHub"]), content)
+
+        assert result == "[GitHub]({% if a %}/github/x{% else %}/b{% endif %}/github) GitHub"
 
     def test_names_that_contain_each_other(self, rule: MD044) -> None:
         """The longest name wins, and names next to symbols and underscores are found."""

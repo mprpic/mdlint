@@ -441,3 +441,24 @@ class TestMD039:
         self, rule: MD039, config: MD039Config, content: str, expected: str
     ) -> None:
         assert rule.fix(Document(Path("test.md"), content), config) == expected
+
+    def test_fix_next_to_words(self, rule: MD039, config: MD039Config) -> None:
+        """Spaces at the edge of link text move out of it only where a word touches the link."""
+        doc = Document(Path("test.md"), load_fixture("md039", "next_to_words.md"))
+
+        result = rule.fix(doc, config)
+
+        assert result == load_fixture("md039", "next_to_words_fixed.md")
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("([ ](url)word", "([](url) word", id="blank-text"),
+            pytest.param("'[ab ](url\n\"T\")word'", "'[ab](url\n\"T\") word'", id="wrapped"),
+        ],
+    )
+    def test_fix_word_after_link(
+        self, rule: MD039, config: MD039Config, content: str, expected: str
+    ) -> None:
+        assert rule.fix(Document(Path("test.md"), content), config) == expected

@@ -18,7 +18,7 @@ lines"
 
 # Missing both #
 
-# Missing right #
+# Missing right#
 
 First line of a paragraph
 # Later line #

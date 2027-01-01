@@ -117,8 +117,8 @@ def print_results(
 
             # Laying out a line in Rich can take longer than finding the violation. Lines that Rich
             # would neither wrap nor change skip that and are printed together. Only ASCII ones:
-            # printing a character that the output's encoding lacks fails, and by then the lines
-            # before it should be out.
+            # printing a character that the output's encoding lacks fails if its error handler is
+            # strict (the command line changes that), and by then the lines before it should be out.
             if (
                 console.soft_wrap
                 and context_lines is None
@@ -179,15 +179,18 @@ def print_results(
         problems.append(f"errors in {_pluralize(result.files_with_errors, 'file')}")
     summary = " and ".join(problems)
 
+    # The usual encodings other than UTF lack these symbols.
+    valid_mark = "" if console.options.ascii_only else "[green]✓[/green] "
+    invalid_mark = "" if console.options.ascii_only else "[red]✘[/red] "
     if result.files_fixed > 0:
         fixed = _pluralize(result.files_fixed, "file")
         status = summary[0].upper() + summary[1:] if summary else "All files valid"
-        console.print(f"[green]✓[/green] Fixed {fixed}. {status} ({checked} checked)")
+        console.print(f"{valid_mark}Fixed {fixed}. {status} ({checked} checked)")
     elif result.files_with_diff > 0:
         would_fix = _pluralize(result.files_with_diff, "file")
         status = f". {summary[0].upper()}{summary[1:]}" if summary else ""
-        console.print(f"[red]✘[/red] Would fix {would_fix}{status} ({checked} checked)")
+        console.print(f"{invalid_mark}Would fix {would_fix}{status} ({checked} checked)")
     elif summary:
-        console.print(f"[red]✘[/red] Found {summary} ({checked} checked)")
+        console.print(f"{invalid_mark}Found {summary} ({checked} checked)")
     else:
-        console.print(f"[green]✓[/green] All files valid ({checked} checked)")
+        console.print(f"{valid_mark}All files valid ({checked} checked)")

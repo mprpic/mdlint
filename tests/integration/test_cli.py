@@ -461,6 +461,35 @@ class TestCLICheckWithConfig:
         assert "MD001" in result.output
         assert "MD041" in result.output
 
+    @pytest.mark.parametrize(
+        ("config", "flags", "expected"),
+        [
+            # Without a select list, all rules run
+            ("", ["--extend-select", "MD034"], {"MD034", "MD041"}),
+            ("ignore = ['MD034']", ["--extend-select", "MD034"], {"MD041"}),
+            ("", ["--select", "MD001", "--extend-select", "MD034"], {"MD034"}),
+            # Overrides apply before the flags
+            (
+                "select = ['MD001']\n[[overrides]]\nfiles = ['test.md']\nreplace_selection = true",
+                ["--extend-select", "MD034"],
+                {"MD034", "MD041"},
+            ),
+        ],
+    )
+    def test_extend_select_keeps_other_rules(
+        self, tmp_path: Path, config: str, flags: list[str], expected: set[str]
+    ) -> None:
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text(config)
+        test_file = tmp_path / "test.md"
+        test_file.write_text("## Changes\n\nSee https://example.com for details.\n")
+        args = ["check", "--config", str(config_file), "--format", "json", *flags, str(test_file)]
+
+        result = CliRunner().invoke(cli, args)
+
+        violations = json.loads(result.stdout)["files"][0]["violations"]
+        assert {violation["rule_id"] for violation in violations} == expected
+
     def test_extend_ignore_adds_to_config(self, tmp_path) -> None:
         """--extend-ignore adds to config file's ignore list."""
         runner = CliRunner()
@@ -813,6 +842,46 @@ class TestCLIConfigErrors:
         assert result.exit_code == 0, result.output
 
 
+class TestCLIInvalidPyproject:
+    """A pyproject.toml found by the search that is not valid TOML."""
+
+    @pytest.fixture(autouse=True)
+    def _project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        (tmp_path / ".mdlint.toml").write_text("select = ['MD034']\n")
+        (tmp_path / "project").mkdir()
+        monkeypatch.chdir(tmp_path / "project")
+        Path("test.md").write_text("## Changes\n\nSee https://example.com for details.\n")
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            (b"[tool.mdlint]\nignore = [MD041]\n", "Invalid value (at line 2, column 11)"),
+            (b"[tool.mdlint]\n[tool.other]\nkey = x\n", "Invalid value (at line 3, column 7)"),
+            (b"# caf\xe9\n[tool.mdlint]\n", "'utf-8' codec can't decode byte 0xe9"),
+        ],
+    )
+    def test_with_mdlint_section(self, content: bytes, message: str) -> None:
+        pyproject = Path("pyproject.toml").resolve()
+        pyproject.write_bytes(content)
+
+        result = CliRunner().invoke(cli, ["check", "test.md"])
+
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert result.stderr.startswith(f"Error: {pyproject}: Invalid TOML: {message}")
+
+    @pytest.mark.parametrize("content", [b"[tool.other]\nkey = x\n", b"# caf\xe9\n"])
+    def test_without_mdlint_section(self, content: bytes) -> None:
+        """The config file above it is used."""
+        Path("pyproject.toml").write_bytes(content)
+
+        result = CliRunner().invoke(cli, ["check", "test.md"])
+
+        assert result.exit_code == 1
+        assert "MD034" in result.output
+        assert "MD041" not in result.output
+
+
 class TestCLILimits:
     """Turning on a rule that needs a limit with a flag is an error if no limit is set."""
 
@@ -910,8 +979,9 @@ class TestCLIStdin:
         result = runner.invoke(cli, args, input=b"# Title\n\ncaf\xe9\n")
 
         assert result.exit_code == 2
-        assert result.output.startswith("Error: <stdin>: ")
-        assert len(result.output.splitlines()) == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: <stdin>: ")
+        assert len(result.stderr.splitlines()) == 1
 
     def test_fix_keeps_crlf_when_stdout_translates_newlines(self, monkeypatch) -> None:
         """Fixed output is written as bytes, so a text-mode stdout cannot double the CRs."""
@@ -1140,6 +1210,98 @@ class TestCLIOutputWidth:
         assert f"{test_file} (2)" in lines
         assert "6:1  MD004  List marker style: expected dash, found asterisk" in lines
         assert "✘ Found 2 violations in 1 file (1 file checked)" in lines
+
+
+class TestCLIEncoding:
+    """Output in an encoding that lacks characters to print, as in a pipe on Windows.
+
+    CliRunner captures output as UTF-8, so these tests start a process.
+    """
+
+    CONFIG = "MDL003.patterns=[{pattern='日本', hint='请 hint'}]"
+
+    @pytest.fixture(autouse=True)
+    def _files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        Path("clean.md").write_text("# Title\n")
+        Path("中文.md").write_bytes("# Title\n\nA 日本 \n".encode())
+
+    @staticmethod
+    def run(encoding: str, *args: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        """Run the installed command with an encoding for its output."""
+        script = (
+            "from importlib.metadata import entry_points\n"
+            "entry_points(group='console_scripts', name='mdlint')['mdlint'].load()()\n"
+        )
+        return subprocess.run(
+            [sys.executable, "-c", script, *args],
+            input=stdin,
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": encoding},
+        )
+
+    def check(
+        self, encoding: str, *args: str, stdin: bytes = b""
+    ) -> subprocess.CompletedProcess[bytes]:
+        return self.run(encoding, "check", "--config", self.CONFIG, *args, stdin=stdin)
+
+    @pytest.mark.parametrize("encoding", ["cp1252", "cp932", "ascii:surrogateescape"])
+    @pytest.mark.parametrize(
+        ("args", "exit_code"),
+        [
+            (["check", "clean.md"], 0),
+            (["check", "中文.md"], 1),
+            (["check", "--show-context", "中文.md"], 1),
+            (["check", "--diff", "中文.md"], 1),
+            (["check", "--fix", "中文.md"], 0),
+            (["rule", "MD026", "--show-examples"], 0),
+        ],
+    )
+    def test_exit_code(self, encoding: str, args: list[str], exit_code: int) -> None:
+        result = self.run(encoding, *args)
+
+        assert (result.returncode, result.stderr) == (exit_code, b"")
+
+    def test_report(self) -> None:
+        """A character that the encoding lacks is escaped, and the summary has no symbol."""
+        result = self.check("cp1252", "--select", "MDL003", ".")
+
+        assert result.stdout.decode("cp1252").splitlines() == [
+            r"\u4e2d\u6587.md (1)",
+            r"3:3  MDL003  Text matches the forbidden pattern '\u65e5\u672c'",
+            r"             \u8bf7 hint",
+            "",
+            "Found 1 violation in 1 file (2 files checked)",
+        ]
+
+    @pytest.mark.parametrize(
+        "args", [["--format", "json", "."], ["--format", "junit", "."], ["--show-files", "."]]
+    )
+    def test_output_for_programs(self, args: list[str]) -> None:
+        """Output that other programs read does not depend on the encoding."""
+        result = self.check("cp1252", *args)
+
+        assert result.stdout == self.check("utf-8", *args).stdout
+
+    def test_diff(self) -> None:
+        result = self.check("cp1252", "--diff", "中文.md")
+
+        expected = "--- 中文.md\n+++ 中文.md\n@@ -1,3 +1,3 @@\n # Title\n \n-A 日本 \n+A 日本\n"
+        assert result.stdout.startswith(expected.encode())
+
+    def test_fix_stdin(self) -> None:
+        result = self.check("cp1252", "--fix", "-", stdin="# Title\n\n中文 \n".encode())
+
+        assert (result.returncode, result.stdout) == (0, "# Title\n\n中文\n".encode())
+
+    def test_no_stdout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """sys.stdout is None if the process starts with stdout closed."""
+        monkeypatch.setattr(sys, "stdout", None)
+
+        with pytest.raises(SystemExit) as error:
+            cli.main(["check", "clean.md"])
+
+        assert error.value.code == 0
 
 
 @pytest.mark.skipif(sys.version_info < (3, 15), reason="lazy imports need Python 3.15")

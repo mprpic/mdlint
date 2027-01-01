@@ -1,7 +1,8 @@
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from mdlint.document import Document
+from mdlint.document import Document, InlineText
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -53,9 +54,29 @@ This is a document with (incorrect link syntax)[https://www.example.com/].
 Here is (another bad link)[https://example.org/page] in a sentence.
 """
 
+    # Ends the destination of a reversed link: its "]", or an element that a URL cannot hold
+    DESTINATION_END_PATTERN = re.compile(r"[\]\0]")
+
     @staticmethod
-    def _scan_line(line: str) -> Iterator[tuple[int, int, str, str]]:
-        """Yield (start, end, link_text, link_dest) for each reversed link in a line.
+    def _mask_elements(text: InlineText) -> str:
+        """Return the content with every element overwritten, so that only loose brackets are left.
+
+        A ")" keeps an element out of the text of a reversed link, because links do not nest.
+        A NUL, which the parser never leaves in the content, keeps it out of the destination,
+        where its markup would be lost. Line breaks stay.
+        """
+        chars = list(text.content)
+        for token, start, end in text.rendered_elements:
+            filler = ")" if token.type == "link_open" else "\0"
+            chars[start:end] = [c if c == "\n" else filler for c in chars[start:end]]
+            # An autolink is fine as a destination: (text)[<https://example.com>]
+            if token.type == "link_open" and token.markup != "autolink":
+                chars[start] = "\0"
+        return "".join(chars)
+
+    @classmethod
+    def _scan_line(cls, line: str) -> Iterator[tuple[int, int, int]]:
+        """Yield the offsets of "(", ")[" and "]" for each reversed link in a masked line.
 
         A match is `(text)[dest]` where the `(` is not escaped, the text holds no
         parentheses, the destination does not start with `^` (a footnote) and the `]` is
@@ -65,7 +86,7 @@ Here is (another bad link)[https://example.org/page] in a sentence.
         """
         search_from = 0  # end of the previous match
         previous = -1  # index of the previous ")[" candidate
-        close = -1  # next "]" at or after the current destination, found once and reused
+        close = -1  # next destination end at or after the current one, found once and reused
         pos = line.find(")[")
         while pos >= 0:
             # The text cannot contain ")", so its "(" lies after the previous candidate;
@@ -78,56 +99,52 @@ Here is (another bad link)[https://example.org/page] in a sentence.
                 opener >= 0
                 and line[opener] == "("
                 and opener < pos - 1
+                and line[pos - 1] != "\\"
                 and (opener == 0 or line[opener - 1] != "\\")
                 and dest_start < len(line)
                 and line[dest_start] not in "]^"
             ):
                 if close < dest_start:
-                    close = line.find("]", dest_start)
-                    if close < 0:
+                    match = cls.DESTINATION_END_PATTERN.search(line, dest_start)
+                    if not match:
                         return
-                if line[close + 1 : close + 2] != "(":
-                    yield opener, close + 1, line[opener + 1 : pos], line[dest_start:close]
+                    close = match.start()
+                if (
+                    line[close] == "]"
+                    and line[close - 1] != "\\"
+                    and line[close + 1 : close + 2] != "("
+                ):
+                    yield opener, pos, close
                     search_from = close + 1
             pos = line.find(")[", max(pos + 1, search_from))
 
-    def _find_reversed_links(self, document: Document) -> Iterator[tuple[int, int, int, str, str]]:
-        """Yield reversed link matches with metadata.
+    def _find_reversed_links(self, document: Document) -> Iterator[tuple[int, int, int, int]]:
+        """Yield (line_num, opener, middle, close) for each reversed link.
 
-        Yields tuples of (line_num, start, end, link_text, link_dest), where start and
-        end are the 0-indexed span of the reversed link in the line.
+        The line is 1-indexed. The others are the 0-indexed columns of "(", ")[" and "]".
         """
-        code_block_lines = document.code_block_lines
-        html_block_lines = document.html_block_lines
-        inline_code_columns = document.code_span_positions
-
-        for line_num, line in enumerate(document.lines, start=1):
-            if line_num in code_block_lines or line_num in html_block_lines:
+        for text in document.inline_texts:
+            if ")[" not in text.content:
                 continue
-
-            if ")[" not in line:
-                continue
-
-            for start, end, link_text, link_dest in self._scan_line(line):
-                if link_text.endswith("\\") or link_dest.endswith("\\"):
-                    continue
-
-                code_cols = inline_code_columns.get(line_num, set())
-                if code_cols and start + 1 in code_cols:
-                    continue
-
-                yield line_num, start, end, link_text, link_dest
+            line_start = 0
+            for line in self._mask_elements(text).split("\n"):
+                for offsets in self._scan_line(line):
+                    (line_num, opener), (_, middle), (_, close) = (
+                        text.position(line_start + offset) for offset in offsets
+                    )
+                    yield line_num, opener, middle, close
+                line_start += len(line) + 1
 
     def check(self, document: Document, config: MD011Config) -> list[Violation]:
         """Check for reversed link syntax."""
         violations: list[Violation] = []
 
-        for line_num, start, end, _, _ in self._find_reversed_links(document):
-            reversed_link = document.lines[line_num - 1][start:end]
+        for line_num, opener, _, close in self._find_reversed_links(document):
+            reversed_link = document.lines[line_num - 1][opener : close + 1]
             violations.append(
                 Violation(
                     line=line_num,
-                    column=start + 1,
+                    column=opener + 1,
                     rule_id=self.id,
                     rule_name=self.name,
                     message=f"Reversed link syntax: {reversed_link}",
@@ -139,20 +156,13 @@ Here is (another bad link)[https://example.org/page] in a sentence.
 
     def fix(self, document: Document, config: MD011Config) -> str | None:
         """Fix reversed link syntax by swapping (text)[url] to [text](url)."""
-        # Group matches by line number, collecting in reverse order per line
-        matches_by_line: dict[int, list[tuple[int, int, str, str]]] = {}
-        for line_num, start, end, link_text, link_dest in self._find_reversed_links(document):
-            matches_by_line.setdefault(line_num, []).append((start, end, link_text, link_dest))
-
-        if not matches_by_line:
-            return None
-
         lines = document.content.split("\n")
-        for line_num, line_matches in matches_by_line.items():
+        fixed = False
+        for line_num, opener, middle, close in self._find_reversed_links(document):
             line = lines[line_num - 1]
-            # Process in reverse order to preserve column positions
-            for start, end, link_text, link_dest in reversed(line_matches):
-                line = line[:start] + f"[{link_text}]({link_dest})" + line[end:]
-            lines[line_num - 1] = line
+            # The length stays the same, so the columns of later links on the line do too
+            link = f"[{line[opener + 1 : middle]}]({line[middle + 2 : close]})"
+            lines[line_num - 1] = line[:opener] + link + line[close + 1 :]
+            fixed = True
 
-        return "\n".join(lines)
+        return "\n".join(lines) if fixed else None
