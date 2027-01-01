@@ -383,6 +383,31 @@ Check out [javascript][1] for more.
             equal = re.findall(re.escape(char), cased, re.IGNORECASE)
             assert len({rule._fold_case(c) for c in equal}) == 1, equal
 
+    @pytest.mark.parametrize(
+        ("fixture", "names"),
+        [
+            ("tags_and_comments", ["GitHub", "Python"]),
+            ("destinations", ["GitHub", "Python"]),
+        ],
+    )
+    def test_fix_changes_only_text(self, rule: MD044, fixture: str, names: list[str]) -> None:
+        """Fix corrects the text around tags, comments, destinations and other names."""
+        content = load_fixture("md044", f"{fixture}.md")
+
+        result = _fix_idempotent(rule, MD044Config(names=names), content)
+
+        assert result == load_fixture("md044", f"{fixture}_fixed.md")
+
+    def test_tags_excluded_without_html_elements(self, rule: MD044) -> None:
+        """With html_elements off, HTML blocks are skipped, but not text between inline tags."""
+        content = load_fixture("md044", "tags_and_comments.md")
+        doc = Document(Path("tags_and_comments.md"), content)
+        config = MD044Config(names=["GitHub", "Python"], html_elements=False)
+
+        violations = rule.check(doc, config)
+
+        assert [v.line for v in violations] == [1, 3, 4, 6, 6, 6, 20]
+
     def test_names_that_contain_each_other(self, rule: MD044) -> None:
         """The longest name wins, and names next to symbols and underscores are found."""
         content = "node.js api, NODE.JS, node, .net, c++, c#, __node__ and @Scope/Name"
