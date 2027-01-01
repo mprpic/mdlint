@@ -588,9 +588,15 @@ def check_needed_options(config: Configuration, rule_ids: Iterable[str]) -> None
         rule_config = config.rules[rule_id]
         tables = [vars(rule_config), *(o.rules.get(rule_id, {}) for o in config.overrides)]
         names = rule_config.needs_one_of
-        values = [table.get(name) for table in tables for name in names]
-        # A limit of 0 or less is no limit
-        if names and not any(v > 0 if isinstance(v, int) else v for v in values):
+        defaults = type(rule_config)()
+        changed = [
+            table[name]
+            for table in tables
+            for name in names
+            if name in table and table[name] != getattr(defaults, name)
+        ]
+        # A limit below 0 is no limit, like the default of 0
+        if names and all(isinstance(v, int) and v < 0 for v in changed):
             raise ConfigError(
                 f"{rule_id} ({RULE_REGISTRY[rule_id].name}): Set at least one of these options: "
                 f"{', '.join(names)}"

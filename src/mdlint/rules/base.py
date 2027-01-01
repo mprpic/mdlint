@@ -15,7 +15,8 @@ class RuleConfig:
     config_dir = None
 
     # Options of which at least one must be set for the rule to check anything. A configuration that
-    # names the rule must then set one of them: a limit above 0, or a value that is not empty.
+    # names the rule must then set one of them to something other than its default. A negative limit
+    # does not count.
     needs_one_of: ClassVar[tuple[str, ...]] = ()
 
 

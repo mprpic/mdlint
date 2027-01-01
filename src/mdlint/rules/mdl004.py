@@ -11,6 +11,8 @@ from mdlint.violation import Violation
 class MDL004Config(RuleConfig):
     """Configuration for MDL004 rule."""
 
+    needs_one_of = ("pattern",)
+
     pattern: str = field(
         default="",
         metadata={
@@ -58,7 +60,9 @@ class MDL004(Rule[MDL004Config]):
         "The violation is reported at the start of the file. To suppress it, put "
         "`<!-- mdlint: disable MDL004 -->` on the first line, or allow the name in the pattern if "
         "the file starts with front matter. Input read from stdin has no file name, so it is not "
-        "checked."
+        "checked.\n\n"
+        "It is an error to turn on this rule by name without a `pattern`: in a section of its "
+        "options, in `select`, or with `--select` or `--extend-select`."
     )
 
     rationale = (

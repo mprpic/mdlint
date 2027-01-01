@@ -19,6 +19,8 @@ class ForbiddenPattern:
 class MDL003Config(RuleConfig):
     """Configuration for MDL003 rule."""
 
+    needs_one_of = ("patterns",)
+
     patterns: list[ForbiddenPattern] = field(
         default_factory=list,
         metadata={
@@ -70,7 +72,9 @@ class MDL003(Rule[MDL003Config]):
         "Markdown syntax and link destinations but not text that wraps onto the next line. "
         "Matches that start in a code block, inline code, front matter or an HTML comment are "
         "skipped unless the `code_blocks`, `front_matter` or `html_comments` option is enabled. "
-        "Matches of no characters are ignored."
+        "Matches of no characters are ignored.\n\n"
+        "It is an error to turn on this rule by name without `patterns`: in a section of its "
+        "options, in `select`, or with `--select` or `--extend-select`."
     )
 
     rationale = (

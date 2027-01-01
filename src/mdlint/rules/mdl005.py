@@ -101,6 +101,8 @@ class KeySchema:
 class MDL005Config(RuleConfig):
     """Configuration for MDL005 rule."""
 
+    needs_one_of = ("required", "allow_unknown_keys", "rejected_keys", "keys", "unique")
+
     required: list[str] = field(
         default_factory=list,
         metadata={
@@ -243,7 +245,10 @@ class MDL005(Rule[MDL005Config]):
         "at line 1. Front matter that is not valid YAML or TOML is reported too.\n\n"
         "If a second override matches the same file, its `keys` and `rejected_keys` replace the "
         "earlier tables instead of adding to them. Front matter cannot hold a suppression "
-        "comment, so to exempt a file, ignore the rule for it in an override."
+        "comment, so to exempt a file, ignore the rule for it in an override.\n\n"
+        "It is an error to turn on this rule by name without any check: in a section of its "
+        "options, in `select`, or with `--select` or `--extend-select`. Each of its options is "
+        "enough, but `allow_unknown_keys` only if it is `false`."
     )
 
     rationale = (
