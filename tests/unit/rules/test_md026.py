@@ -318,6 +318,40 @@ class TestMD026:
         assert result == "# 标题\n\n## 标题\n\n### 标题\n\n#### 问题？\n"
         assert rule.fix(Document(Path("test.md"), result), config) is None
 
+    def test_fix_escaped_punctuation(self, rule: MD026, config: MD026Config) -> None:
+        """Fix removes the backslash that escapes a removed mark, but no literal backslash."""
+        content = load_fixture("md026", "escaped_punctuation.md")
+        doc = Document(Path("test.md"), content)
+
+        violations = rule.check(doc, config)
+        result = rule.fix(doc, config)
+
+        assert [v.line for v in violations] == [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 24, 27]
+        assert result == (
+            "# Welcome\n\n## Step 1 ##\n\n### Go\n\n#### Go\n\n##### Go\n\n"
+            "###### Literal backslash\\\\\n\n# Escaped backslash and mark\\\\\n\n"
+            "## Full-width mark\\\n\n### Entity &copy;\n\n#### Not an entity &copy\n\n"
+            "> ## Quoted\n\nTwo lines\\!\nwith an escape\n---\n\n# \\!\n"
+        )
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    @pytest.mark.parametrize(
+        ("punctuation", "heading", "fixed"),
+        [
+            ("?", r"# Why\?\?", "# Why"),
+            ("!", r"# Why\?\!", r"# Why\?"),
+            ("!\\", r"# Go\!", "# Go"),
+            ("!\\", r"# Go\\!", "# Go"),
+            ("\\", r"# Go\!", None),
+        ],
+    )
+    def test_fix_escaped_custom_punctuation(
+        self, rule: MD026, punctuation: str, heading: str, fixed: str | None
+    ) -> None:
+        """Escapes of configured marks are removed; other escapes stay."""
+        doc = Document(Path("test.md"), heading)
+        assert rule.fix(doc, MD026Config(punctuation=punctuation)) == fixed
+
     @pytest.mark.parametrize(
         ("heading", "fixed"),
         [
@@ -339,6 +373,8 @@ class TestMD026:
         [
             pytest.param(f"# a{' ' * 60_000}b", None, id="spaces"),
             pytest.param(f"# a{':' * 20_000}", "# a", id="colons"),
+            pytest.param("# a" + r"\:" * 20_000, "# a", id="escaped-colons"),
+            pytest.param("# a" + "\\" * 60_001 + ":", "# a" + "\\" * 60_000, id="backslashes"),
         ],
     )
     def test_long_runs(

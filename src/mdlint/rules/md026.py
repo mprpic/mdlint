@@ -1,4 +1,5 @@
 import re
+import string
 from dataclasses import dataclass, field
 
 from mdlint.document import Document
@@ -80,7 +81,13 @@ This document has headings with trailing punctuation.
                 break
             if text[-1] == ":" and self.EMOJI_SHORTCODE_RE.match(text, text.rfind(":", 0, -1)):
                 break
-            text = text[:-1].rstrip()
+            kept = text[:-1]
+            # A backslash can escape only ASCII punctuation, and two in a row are one literal
+            # backslash.
+            if text[-1] in string.punctuation:
+                backslashes = len(kept) - len(kept.rstrip("\\"))
+                kept = kept[: len(kept) - backslashes % 2]
+            text = kept.rstrip()
         return text
 
     def _find_trailing_punctuation(
