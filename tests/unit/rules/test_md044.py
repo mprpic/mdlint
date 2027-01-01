@@ -389,6 +389,10 @@ Check out [javascript][1] for more.
             ("tags_and_comments", ["GitHub", "Python"]),
             ("destinations", ["GitHub", "Python"]),
             ("template_tags", ["GitHub", "Python"]),
+            (
+                "paths",
+                ["Docker", "docker-compose", "macOS", "Node", "Node.js", ".NET", "C++", "API"],
+            ),
             ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
         ],
     )

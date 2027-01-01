@@ -49,9 +49,10 @@ class MD044(Rule[MD044Config]):
         "with their attributes, HTML comments, template tags (`{{ ... }}` or "
         "`{% ... %}`), and icons such as `:simple-github:` are never checked, so that "
         "fixes do not break them. The same goes for names right after a dot (as in "
-        "`config.toml` or `www.github.com`), and for names that start with punctuation "
-        "right after a word (`.NET` in `octokit.net`). To check `ASP.NET` too, add it "
-        "to `names`."
+        "`config.toml` or `www.github.com`), for names next to a slash (as in "
+        "`/etc/docker` or `docker/cli`, so names in text such as `Git/GitHub` are not "
+        "checked either), and for names that start with punctuation right after a word "
+        "(`.NET` in `octokit.net`). To check `ASP.NET` too, add it to `names`."
     )
 
     rationale = (
@@ -132,7 +133,8 @@ We also use github and python with improper capitalization.
             # ASCII counts there, because Chinese and Japanese text has no spaces around names.
             start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else r"(?<![a-zA-Z0-9_])_*"
             end = r"_*\b" if re.match(r".*\w$", name) else ""
-            pattern = f"({start})({escaped_name})({end})"
+            # Groups 1 and 3 hold a slash directly before or after the name
+            pattern = f"(?:(?<=(/))|){start}({escaped_name}){end}(?=(/?))"
             name_patterns.append((name, folded_name, re.compile(pattern, re.IGNORECASE)))
 
         if not name_patterns:
@@ -192,7 +194,9 @@ We also use github and python with improper capitalization.
                     matched_name = match.group(2)
                     column = match.start(2) + 1
 
-                    if matched_name in names_set:
+                    # Next to a slash, the name is part of a path. Names in it are left alone too,
+                    # such as "node" in "node.js/lib".
+                    if match.group(1) or match.group(3) or matched_name in names_set:
                         line_matched.append((column, column + len(matched_name)))
                         continue
 
