@@ -5,7 +5,7 @@ To add or change a rule, its fixtures or its docs page, use the [`add-rule` skil
 ## Commands
 
 Run all four checks after every code change. Also run `make bench`, with nothing else running, after changes to
-parsing, the linter's process handling or a rule's `check()`. It compares the speed and output with `main`.
+parsing, the linter's process handling, `--fix` or a rule's `check()`. It compares the speed and output with `main`.
 
 ```bash
 uvx tox -e py313,lint,check-format,typecheck        # tests, lint, format check, type check
