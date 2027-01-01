@@ -293,6 +293,9 @@ class TestMD011:
             (24, 8),
             (24, 22),
             (26, 18),
+            (28, 11),
+            (28, 56),
+            (30, 19),
         ]
         result = rule.fix(doc, config)
         assert result is not None
@@ -315,6 +318,9 @@ class TestMD011:
             22: "| A \\| B [a\\|b](c) | (not | one)[x] |",
             24: "| `\\|` [a](b\\|c)   | [d](e) | [f](g)[h] |",
             26: "[^1]: A footnote [text](https://a.example/b).",
+            28: "HTML code [<code>name</code>](https://a.example/b) "
+            "and [<code>f(x)</code>](https://a.example/b).",
+            30: "Not closed: <code>[text](https://a.example/b).",
         }
         assert rule.fix(Document(Path("test.md"), result), config) is None
 

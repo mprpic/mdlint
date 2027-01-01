@@ -85,9 +85,6 @@ Contact us at user@example.com for support.
         re.IGNORECASE,
     )
 
-    ANCHOR_OPEN_PATTERN = re.compile(r"<a[\s>]", re.IGNORECASE)
-    ANCHOR_CLOSE_PATTERN = re.compile(r"</a[\s>]", re.IGNORECASE)
-
     # Hugo shortcodes, whose quoted arguments break if a URL in them gets angle brackets
     SHORTCODE_PATTERN = re.compile(r"\{\{<.*?>\}\}|\{\{%.*?%\}\}", re.DOTALL)
 
@@ -214,16 +211,7 @@ Contact us at user@example.com for support.
         """
         ranges = [(m.start(), m.end()) for m in self.SHORTCODE_PATTERN.finditer(text.content)]
         ranges.extend((start, end) for _, start, end in text.elements)
-        anchor_start: int | None = None
-        for token, start, end in text.elements:
-            if token.type != "html_inline":
-                continue
-            if anchor_start is None:
-                if self.ANCHOR_OPEN_PATTERN.match(token.content):
-                    anchor_start = start
-            elif self.ANCHOR_CLOSE_PATTERN.match(token.content):
-                ranges.append((anchor_start, end))
-                anchor_start = None
+        ranges.extend(text.html_element_ranges("a"))
 
         disjoint: list[tuple[int, int]] = []
         for start, end in sorted(ranges):

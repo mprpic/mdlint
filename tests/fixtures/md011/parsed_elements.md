@@ -28,6 +28,14 @@ b)[c]`.
 Code that wraps in the text (a `b
 c`)[d].
 
+HTML code: <code>(^|/)[Vv]+endor/</code>, <CODE class="re">(a|b)[cd]</CODE>, <pre>(a)[b]</pre>,
+<code>(a</code>)[b], (a)[<code>b</code>], (a <code>[b](c)</code>)[d] and <code>a
+(b)[c]</code>.
+
+| HTML code in a cell       |
+| ------------------------- |
+| <code>(a\|b)[cd]</code>   |
+
 [re]: https://a.example/?q=(a)[b]
 [api]: https://a.example/api
 <!-- (a)[b] -->

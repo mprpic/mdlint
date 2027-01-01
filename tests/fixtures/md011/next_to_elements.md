@@ -24,3 +24,7 @@ Setext (text)[https://a.example/b]
 | `\|` (a)[b\|c]   | (d)[e] | [f](g)[h] |
 
 [^1]: A footnote (text)[https://a.example/b].
+
+HTML code (<code>name</code>)[https://a.example/b] and (<code>f(x)</code>)[https://a.example/b].
+
+Not closed: <code>(text)[https://a.example/b].
