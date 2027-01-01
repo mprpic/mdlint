@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -425,6 +426,15 @@ Setting | Default |
             (17, 5, MD060.MSG_COMPACT_MISSING_LEFT),
         ]
 
+    def test_no_break_space_outside_outer_pipes(self, rule: MD060) -> None:
+        """A no-break space before the first or after the last pipe is a cell, as in GFM."""
+        content = load_fixture("md060", "no_break_spaces.md")
+        violations = rule.check(Document(Path("test.md"), content), MD060Config(style="compact"))
+        assert [(v.line, v.column, v.message) for v in violations if v.line > 8] == [
+            (13, 2, MD060.MSG_COMPACT_MISSING_LEFT),
+            (14, 9, MD060.MSG_COMPACT_MISSING_RIGHT),
+        ]
+
 
 class TestMD060Fix:
     @pytest.fixture
@@ -733,6 +743,61 @@ a row without pipes
         assert _apply_fix(rule, result, config) == result
         assert rule.check(Document(Path("test.md"), result), config) == []
 
+    @pytest.mark.parametrize("style", ["any", "aligned", "compact", "tight"])
+    def test_fix_adds_no_trailing_spaces(self, rule: MD060, style: MD060Config.TableStyle) -> None:
+        """A last cell without a pipe after it is not padded, and neither is one that is empty."""
+        config = MD060Config(style=style)
+        content = load_fixture("md060", "no_trailing_pipe.md")
+        result = _apply_fix(rule, content, config)
+        assert result != content
+        assert [line for line in result.split("\n") if line != line.rstrip()] == []
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_no_trailing_pipe_to_aligned(self, rule: MD060) -> None:
+        """Only cells with a pipe after them are padded."""
+        content = load_fixture("md060", "no_trailing_pipe.md")
+        expected = """\
+# Tables Without a Trailing Pipe
+
+Key      | Action
+-------- | ------
+`Ctrl+O` | Open
+`F1`     | Help
+
+| Key      | Action
+| -------- | ------
+| `Ctrl+O` | Open
+| `F1`     | Help   |
+|
+text
+"""
+        assert _apply_fix(rule, content, MD060Config(style="aligned")) == expected
+
+    @pytest.mark.parametrize("style", ["any", "aligned", "compact", "tight"])
+    def test_fix_keeps_no_break_spaces(self, rule: MD060, style: MD060Config.TableStyle) -> None:
+        """The fix changes only spaces and tabs around a cell."""
+        config = MD060Config(style=style)
+        content = load_fixture("md060", "no_break_spaces.md")
+        result = _apply_fix(rule, content, config)
+        assert result != content
+        assert re.sub("[ -]", "", result) == re.sub("[ -]", "", content)
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+
+    def test_fix_no_break_spaces_to_compact(self, rule: MD060) -> None:
+        """A no-break space gets the same padding as any other text."""
+        content = load_fixture("md060", "no_break_spaces.md")
+        expected = (
+            content.replace("|\u00a0\u00a0port|", "| \u00a0\u00a0port |")
+            .replace("\u00a0| b", "\u00a0 | b")
+            .replace("b |\u00a0", "b | \u00a0")
+        )
+        config = MD060Config(style="compact")
+        assert _apply_fix(rule, content, config) == expected
+        assert rule.check(Document(Path("test.md"), expected), config) == []
+
     def test_fix_leading_pipe_missing_from_header(self, rule: MD060) -> None:
         """All pipes line up, and only the leading ones that the header lacks stay reported."""
         config = MD060Config(style="aligned")
@@ -781,7 +846,7 @@ Setting   | Default |
             ),
             (
                 "Name  | Value\n----- | -----\na | b\nc     | d\n",
-                "Name | Value\n---- | -----\na    | b    \nc    | d    \n",
+                "Name | Value\n---- | -----\na    | b\nc    | d\n",
             ),
         ],
     )

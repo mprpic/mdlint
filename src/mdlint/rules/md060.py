@@ -291,7 +291,7 @@ class MD060(Rule[MD060Config]):
         # The compact style also accepts a delimiter row without padding ("|---|:-:|").
         unpadded_chars = ("|", "-", ":") if is_delim else ("|",)
         # The row itself may be indented, which is not padding of a cell.
-        row_start = len(line) - len(line.lstrip())
+        row_start = len(line) - len(line.lstrip(" \t"))
 
         # Find pipe positions (skip escaped pipes)
         i = 0
@@ -347,7 +347,7 @@ class MD060(Rule[MD060Config]):
                 # Check space to the right (if not at end of line)
                 if i < len(line) - 1:
                     right_char = line[i + 1]
-                    is_trailing = i == len(line.rstrip()) - 1
+                    is_trailing = i == len(line.rstrip(" \t")) - 1
 
                     if not is_trailing:
                         if right_char == " ":
@@ -456,7 +456,7 @@ class MD060(Rule[MD060Config]):
             new_rows: list[tuple[int, str]] = []
             for line_num, cells, has_leading, has_trailing, is_delim in parsed:
                 row_widths = col_widths
-                if col_widths and any_leading and not has_leading and (has_trailing or cells[1:]):
+                if col_widths and any_leading and not has_leading:
                     # A wider first cell takes the place of the leading pipe that other rows have.
                     # Indenting the row instead could move it out of the table.
                     row_widths = [col_widths[0] + 2, *col_widths[1:]]
@@ -478,7 +478,7 @@ class MD060(Rule[MD060Config]):
 
             # All rows get the header's indentation, as the aligned style needs them to share one.
             header = rows[0][1]
-            indent = header[: len(header) - len(header.lstrip())]
+            indent = header[: len(header) - len(header.lstrip(" \t"))]
             for line_num, new_row in new_rows:
                 new_line = document.container_prefix(line_num) + indent + new_row
                 if lines[line_num - 1] != new_line:
@@ -534,16 +534,18 @@ class MD060(Rule[MD060Config]):
 
     @staticmethod
     def _has_leading_pipe(line: str) -> bool:
-        return line.lstrip().startswith("|")
+        return line.lstrip(" \t").startswith("|")
 
     @staticmethod
     def _split_cells(line: str) -> tuple[list[str], bool, bool]:
         """Split a table line into trimmed cell contents.
 
+        As in GFM, only spaces and tabs around a cell are padding. No-break and em spaces are text.
+
         Returns:
             Tuple of (cells, has_leading_pipe, has_trailing_pipe).
         """
-        stripped = line.strip()
+        stripped = line.strip(" \t")
         has_leading = MD060._has_leading_pipe(line)
         has_trailing = len(stripped) > 1 and stripped.endswith("|")
 
@@ -569,7 +571,7 @@ class MD060(Rule[MD060Config]):
         if has_trailing and cells and cells[-1].strip() == "":
             cells = cells[:-1]
 
-        cells = [c.strip() for c in cells]
+        cells = [c.strip(" \t") for c in cells]
         return cells, has_leading, has_trailing
 
     @staticmethod
@@ -611,8 +613,8 @@ class MD060(Rule[MD060Config]):
         parts: list[str] = []
 
         for i, cell in enumerate(cells):
-            is_first = i == 0
-            is_last = i == n - 1
+            has_left_pipe = has_leading or i > 0
+            has_right_pipe = has_trailing or i < n - 1
 
             # Determine formatted content
             if is_delim:
@@ -623,7 +625,7 @@ class MD060(Rule[MD060Config]):
                     width = col_widths[i]
                 min_dashes = self._min_delimiter_dashes(i, has_leading)
                 content = self._format_delimiter_cell(cell, width, min_dashes)
-            elif style == "aligned" and col_widths and i < len(col_widths):
+            elif style == "aligned" and has_right_pipe and col_widths and i < len(col_widths):
                 padding = col_widths[i] - self._visual_width(cell)
                 content = cell + " " * max(padding, 0)
             else:
@@ -633,14 +635,9 @@ class MD060(Rule[MD060Config]):
             if style == "tight":
                 parts.append(content)
             else:  # compact or aligned
-                has_left_pipe = has_leading or not is_first
-                has_right_pipe = has_trailing or not is_last
-                if content == "" and not is_delim:
-                    parts.append(" " if (has_left_pipe or has_right_pipe) else "")
-                else:
-                    left = " " if has_left_pipe else ""
-                    right = " " if has_right_pipe else ""
-                    parts.append(f"{left}{content}{right}")
+                left = " " if has_left_pipe and content else ""
+                right = " " if has_right_pipe else ""
+                parts.append(f"{left}{content}{right}")
 
         result = "|".join(parts)
         if has_leading:

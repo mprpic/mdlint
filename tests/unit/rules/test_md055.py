@@ -387,6 +387,50 @@ Cell 3    | Cell 4
 
         assert rule.fix(doc, config) == "A | B\n--- | ---\na | b \\|\n"
 
+    def test_no_break_space_after_header(self, rule: MD055, config: MD055Config) -> None:
+        """A no-break space after the header's last pipe does not hide that pipe."""
+        content = "| A | B |\u00a0\n| --- | --- |\n| a | b |\n"
+        doc = Document(Path("test.md"), content)
+        assert rule.check(doc, config) == []
+        assert rule.fix(doc, config) is None
+
+    def test_fix_adds_pipes_around_no_break_spaces(self, rule: MD055, config: MD055Config) -> None:
+        """A new outer pipe does not replace the no-break or em space next to it."""
+        content = load_fixture("md055", "no_break_spaces.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert result == content.replace("\u2003port | 80\u00a0", "| \u2003port | 80\u00a0 |")
+
+    def test_fix_removes_pipes_around_no_break_spaces(self, rule: MD055) -> None:
+        """No-break spaces stay, and a cell of only such spaces keeps its outer pipe."""
+        config = MD055Config(style="no_leading_or_trailing")
+        content = load_fixture("md055", "no_break_spaces.md")
+        result = rule.fix(Document(Path("test.md"), content), config)
+        assert (
+            result
+            == """\
+# No-Break and Em Spaces
+
+Option | Default\u2003
+------ | -------
+\u00a0host | localhost\u00a0
+\u2003port | 80\u00a0
+
+# Cells of Only Such Spaces
+
+A | B
+-- | --
+| \u00a0 | b
+a | \u00a0 |
+a | b
+
+# After the Last Pipe
+
+A | B | C
+-- | -- | --
+a | b |\u00a0
+"""
+        )
+
     def test_row_without_pipes(self, rule: MD055, config: MD055Config) -> None:
         """Text right after a table is a row and is checked like any other."""
         content = load_fixture("md055", "pipeless_row.md")

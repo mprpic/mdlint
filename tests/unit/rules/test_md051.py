@@ -507,6 +507,21 @@ Bad link: [test](#missing)
 
         assert rule.check(doc, config) == []
 
+    def test_custom_anchors_as_written(self, rule: MD051, config: MD051Config) -> None:
+        """Anchors keep their case and punctuation, and can be IDs in an attribute list."""
+        content = load_fixture("md051", "custom_anchors_as_written.md")
+        doc = Document(Path("custom_anchors_as_written.md"), content)
+
+        violations = rule.check(doc, config)
+
+        assert [(v.line, v.message) for v in violations] == [
+            (7, "Expected: #Eviction; Actual: #eviction"),
+            (17, "Link fragment #Pod.init not found in document"),
+            (48, "Link fragment #use-cards-2 not found in document"),
+            (56, "Link fragment #note not found in document"),
+            (56, "Link fragment #plain not found in document"),
+        ]
+
     def test_link_titles_are_not_part_of_the_fragment(
         self, rule: MD051, config: MD051Config
     ) -> None:
