@@ -233,6 +233,15 @@ def _safe_part(document: Document, fixed: str, *, keep_code_whitespace: bool) ->
     return _apply_edits(lines, [edit for part in chosen for edit in part])
 
 
+def _version(path: Path) -> tuple[int, int] | None:
+    """Tells whether a file was written since an earlier call; None if it cannot be found."""
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
 @dataclass
 class FileResult:
     """Aggregates violations for a single file.
@@ -250,6 +259,7 @@ class FileResult:
         unique_values: Front matter values that no other file may have, for _report_duplicates().
         links: Identities of the pages it links to, for _report_orphans(); None if not collected.
         orphan: What _report_orphans() reports if no other page links to this one.
+        unwritten: What Linter._write_fixes() has yet to write to the file; None if nothing.
     """
 
     path: Path
@@ -262,6 +272,7 @@ class FileResult:
     unique_values: list[UniqueValue] = field(default_factory=list)
     links: frozenset[str] | None = None
     orphan: list[Violation] = field(default_factory=list)
+    unwritten: str | None = None
 
 
 @dataclass
@@ -600,10 +611,26 @@ class Linter:
         """
         result, _, fixed = self._fix(path, content)
         if result.was_fixed and path != Path("<stdin>"):
+            result.unwritten = fixed
+            return self._write(result)
+        return result
+
+    def _fix_without_writing(self, path: Path) -> FileResult:
+        """Like fix_file(), but leave writing the file to _write_fixes()."""
+        result, _, fixed = self._fix(path)
+        if result.was_fixed:
+            result.unwritten = fixed
+        return result
+
+    @staticmethod
+    def _write(result: FileResult) -> FileResult:
+        """Write a fixed file. Returns its result, or one with the error if that fails."""
+        if result.unwritten is not None:
             try:
-                path.write_text(fixed, encoding="utf-8", newline="")
+                result.path.write_text(result.unwritten, encoding="utf-8", newline="")
             except OSError as e:
-                return FileResult(path=path, error=str(e))
+                return FileResult(path=result.path, error=str(e))
+            result.unwritten = None
         return result
 
     def diff_file(self, path: Path, content: str | None = None) -> FileResult:
@@ -896,20 +923,23 @@ class Linter:
     # The same for the ways to start a process that take less time than spawning it
     _LOWER_THRESHOLDS: ClassVar[dict[str, int]] = {"fork": 16, "forkserver": 32}
 
-    def _in_parallel(self, count: int, mode: Mode = "lint") -> bool:
+    def _in_parallel(self, count: int) -> bool:
         """Whether to make this many calls, or process this many files, in worker processes."""
         if count >= self._PARALLEL_THRESHOLD:
             return True
-        # A worker of --fix can read the target of a link while another one is writing it, so
-        # smaller runs stay in one process
-        if mode == "fix" or count < min(self._LOWER_THRESHOLDS.values()):
+        if count < min(self._LOWER_THRESHOLDS.values()):
             return False
         return count >= self._LOWER_THRESHOLDS.get(
             multiprocessing.get_start_method(), self._PARALLEL_THRESHOLD
         )
 
     def _processor(self, mode: Mode) -> Callable[[Path], FileResult]:
-        return {"lint": self.lint_file, "fix": self.fix_file, "diff": self.diff_file}[mode]
+        """The function that handles each file. No file is written while it runs."""
+        return {
+            "lint": self.lint_file,
+            "fix": self._fix_without_writing,
+            "diff": self.diff_file,
+        }[mode]
 
     @share_lookups()
     def _process_paths(
@@ -1074,22 +1104,63 @@ class Linter:
     def _process_files(self, files: list[Path], *, mode: Mode) -> LintResult:
         process_fn = self._processor(mode)
         workers = min(_max_workers(), len(files))
+        versions = {path: _version(path) for path in files} if mode == "fix" else {}
 
-        if workers < 2 or not self._in_parallel(len(files), mode):
-            return LintResult(files=[process_fn(f) for f in files])
-
-        worker = partial(
-            _process_files_worker,
-            rule_configs=self.rule_configs,
-            enabled_rules=set(self._rules),
-            config_for_file=self._config_for_file,
-            mode=mode,
-        )
-        # With --fix, starting with the largest files would make it more likely that a worker reads
-        # a file while another one is writing it
-        batches = [[path] for path in files] if mode == "fix" else _batches(files, workers)
-        with ProcessPoolExecutor(max_workers=workers) as executor:
-            results = {
-                result.path: result for batch in executor.map(worker, batches) for result in batch
-            }
+        if workers < 2 or not self._in_parallel(len(files)):
+            results = {path: process_fn(path) for path in files}
+        else:
+            worker = partial(
+                _process_files_worker,
+                rule_configs=self.rule_configs,
+                enabled_rules=set(self._rules),
+                config_for_file=self._config_for_file,
+                mode=mode,
+            )
+            with ProcessPoolExecutor(max_workers=workers) as executor:
+                results = {
+                    result.path: result
+                    for batch in executor.map(worker, _batches(files, workers))
+                    for result in batch
+                }
+        if mode == "fix":
+            self._write_fixes(results, versions)
         return LintResult(files=[results[path] for path in files])
+
+    def _write_fixes(
+        self, results: dict[Path, FileResult], versions: dict[Path, tuple[int, int] | None]
+    ) -> None:
+        """Write the fixed files, once all files are processed.
+
+        Rules can read other files, such as the target of a link. If files were written earlier,
+        such a rule could see one that another process has only written in part.
+
+        These rules saw the other files without their fixes, which can make a link valid or break
+        it. Files that such a rule applies to are therefore checked again.
+
+        Args:
+            results: Result for each file, updated in place.
+            versions: _version() of each file from before it was read.
+        """
+        for path, result in results.items():
+            if not result.was_fixed:
+                continue
+            if _version(path) == versions[path]:
+                results[path] = self._write(result)
+            else:
+                # Someone saved it in the meantime, or it was just written under another path,
+                # such as a symlink. Writing the result would undo that.
+                results[path] = self.fix_file(path)
+
+        written = {path for path, result in results.items() if result.was_fixed}
+        outdated = [
+            path
+            for path, result in results.items()
+            if result.error is None
+            and len(written) > (path in written)  # Another file was written
+            and any(rule.reads_other_files for rule, _ in self._rules_for(path).values())
+        ]
+        for checked in self._process_files(outdated, mode="lint").files:
+            previous = results[checked.path]
+            checked.was_fixed = previous.was_fixed
+            checked.refused_fixes = previous.refused_fixes
+            results[checked.path] = checked

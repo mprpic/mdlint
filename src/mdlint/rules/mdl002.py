@@ -182,6 +182,7 @@ class MDL002(Rule[MDL002Config]):
     summary = "Relative links should point to existing files and headings"
     config_class = MDL002Config
     needs_path = True
+    reads_other_files = True
 
     description = (
         "This rule checks that links and images with a relative destination point to a file or "
