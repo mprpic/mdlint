@@ -733,6 +733,38 @@ a row without pipes
         assert _apply_fix(rule, result, config) == result
         assert rule.check(Document(Path("test.md"), result), config) == []
 
+    @pytest.mark.parametrize("style", ["any", "aligned", "compact", "tight"])
+    def test_fix_adds_no_trailing_spaces(self, rule: MD060, style: MD060Config.TableStyle) -> None:
+        """A last cell without a pipe after it is not padded, and neither is one that is empty."""
+        config = MD060Config(style=style)
+        content = load_fixture("md060", "no_trailing_pipe.md")
+        result = _apply_fix(rule, content, config)
+        assert result != content
+        assert [line for line in result.split("\n") if line != line.rstrip()] == []
+        assert _table_cells(result) == _table_cells(content)
+        assert _apply_fix(rule, result, config) == result
+        assert rule.check(Document(Path("test.md"), result), config) == []
+
+    def test_fix_no_trailing_pipe_to_aligned(self, rule: MD060) -> None:
+        """Only cells with a pipe after them are padded."""
+        content = load_fixture("md060", "no_trailing_pipe.md")
+        expected = """\
+# Tables Without a Trailing Pipe
+
+Key      | Action
+-------- | ------
+`Ctrl+O` | Open
+`F1`     | Help
+
+| Key      | Action
+| -------- | ------
+| `Ctrl+O` | Open
+| `F1`     | Help   |
+|
+text
+"""
+        assert _apply_fix(rule, content, MD060Config(style="aligned")) == expected
+
     def test_fix_leading_pipe_missing_from_header(self, rule: MD060) -> None:
         """All pipes line up, and only the leading ones that the header lacks stay reported."""
         config = MD060Config(style="aligned")
@@ -781,7 +813,7 @@ Setting   | Default |
             ),
             (
                 "Name  | Value\n----- | -----\na | b\nc     | d\n",
-                "Name | Value\n---- | -----\na    | b    \nc    | d    \n",
+                "Name | Value\n---- | -----\na    | b\nc    | d\n",
             ),
         ],
     )

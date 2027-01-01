@@ -456,7 +456,7 @@ class MD060(Rule[MD060Config]):
             new_rows: list[tuple[int, str]] = []
             for line_num, cells, has_leading, has_trailing, is_delim in parsed:
                 row_widths = col_widths
-                if col_widths and any_leading and not has_leading and (has_trailing or cells[1:]):
+                if col_widths and any_leading and not has_leading:
                     # A wider first cell takes the place of the leading pipe that other rows have.
                     # Indenting the row instead could move it out of the table.
                     row_widths = [col_widths[0] + 2, *col_widths[1:]]
@@ -611,8 +611,8 @@ class MD060(Rule[MD060Config]):
         parts: list[str] = []
 
         for i, cell in enumerate(cells):
-            is_first = i == 0
-            is_last = i == n - 1
+            has_left_pipe = has_leading or i > 0
+            has_right_pipe = has_trailing or i < n - 1
 
             # Determine formatted content
             if is_delim:
@@ -623,7 +623,7 @@ class MD060(Rule[MD060Config]):
                     width = col_widths[i]
                 min_dashes = self._min_delimiter_dashes(i, has_leading)
                 content = self._format_delimiter_cell(cell, width, min_dashes)
-            elif style == "aligned" and col_widths and i < len(col_widths):
+            elif style == "aligned" and has_right_pipe and col_widths and i < len(col_widths):
                 padding = col_widths[i] - self._visual_width(cell)
                 content = cell + " " * max(padding, 0)
             else:
@@ -633,14 +633,9 @@ class MD060(Rule[MD060Config]):
             if style == "tight":
                 parts.append(content)
             else:  # compact or aligned
-                has_left_pipe = has_leading or not is_first
-                has_right_pipe = has_trailing or not is_last
-                if content == "" and not is_delim:
-                    parts.append(" " if (has_left_pipe or has_right_pipe) else "")
-                else:
-                    left = " " if has_left_pipe else ""
-                    right = " " if has_right_pipe else ""
-                    parts.append(f"{left}{content}{right}")
+                left = " " if has_left_pipe and content else ""
+                right = " " if has_right_pipe else ""
+                parts.append(f"{left}{content}{right}")
 
         result = "|".join(parts)
         if has_leading:
