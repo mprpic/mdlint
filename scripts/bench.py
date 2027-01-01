@@ -34,6 +34,7 @@ class Case(NamedTuple):
     cwd: Path
     args: list[str]
     one_cpu: bool = False
+    restore: dict[Path, str] | None = None  # Written before each run, as the command changes them
 
 
 class Run(NamedTuple):
@@ -52,10 +53,16 @@ def create_cases(root: Path) -> list[Case]:
     """Write the input files. Each case was once slow, or guards the time that every run takes."""
     cases = []
 
-    def add(name: str, *args: str, cwd: Path = root, one_cpu: bool = False) -> None:
+    def add(
+        name: str,
+        *args: str,
+        cwd: Path = root,
+        one_cpu: bool = False,
+        restore: dict[Path, str] | None = None,
+    ) -> None:
         # Without a config of its own, a case must not pick one up from a parent directory.
         config = [] if "--config" in args else ["-c", "exclude=[]"]
-        cases.append(Case(name, cwd, [*config, *args], one_cpu))
+        cases.append(Case(name, cwd, [*config, *args], one_cpu, restore))
 
     write(root / "tiny.md", "# Title\n")
     add("startup", "tiny.md")
@@ -114,6 +121,14 @@ def create_cases(root: Path) -> list[Case]:
             write(root / f"small/{i}.md", f"# Page {i}\n\nSome *text* with `code`.\n")
         add("4,000 files on one CPU", "small", one_cpu=True)
 
+    # MDL002 lists the directory again if fixing a file changes the directory's modification time.
+    fixed = {}
+    for i in range(2000):
+        links = "".join(f"- [page]({(i + j) % 2000}.md)\n" for j in range(1, 6))
+        fixed[root / f"fixed/{i}.md"] = f"# Page {i}\n\nSome text \n\n{links}"
+    select = ["--select=MD009", "--select=MDL002"]
+    add("--fix, 2,000 linked files", "--fix", *select, "fixed", restore=fixed)
+
     site = root / "site"
     for i in range(10_000):
         write(site / f"docs/{i % 100}/{i}.md", f"---\ntitle: Page {i}\nslug: page-{i}\n---\n")
@@ -142,6 +157,8 @@ def run(case: Case, tree: Path) -> Run:
     command = [str(MDLINT), "check", *case.args]
     if case.one_cpu:
         command = ["taskset", "-c", "0", *command]
+    for path, text in (case.restore or {}).items():
+        write(path, text)
     user, start = os.times().children_user, time.perf_counter()
     process = subprocess.run(
         command,
