@@ -159,7 +159,7 @@ Another table with the same style:
             line = lines[line_num - 1]
             has_leading, has_trailing = self._check_pipe_style(document, line_num)
             # Indentation can place the row in a list item, so it stays in the prefix.
-            content = line[len(document.container_prefix(line_num)) :].lstrip()
+            content = line[len(document.container_prefix(line_num)) :].lstrip(" \t")
             prefix = line[: len(line) - len(content)]
             original = content
 
@@ -168,16 +168,18 @@ Another table with the same style:
             elif has_leading and not expected_leading:
                 # The pipe before an empty cell stays: the next pipe would take its place and
                 # the row would lose the cell. The same goes for the pipe after one below. An
-                # escaped pipe there is text.
-                stripped = content[1:].lstrip()
-                if not stripped.startswith("|"):
+                # escaped pipe there is text. A cell of only no-break spaces counts as empty here,
+                # because markdown-it trims them at both ends of a row. A pipe with such spaces
+                # outside it is not removed: they are a cell in GFM, and the pipe separates it.
+                stripped = content.removeprefix("|").lstrip(" \t")
+                if not stripped.lstrip().startswith("|"):
                     content = stripped
 
             if not has_trailing and expected_trailing:
-                content = content.rstrip() + " |"
+                content = content.rstrip(" \t") + " |"
             elif has_trailing and not expected_trailing:
-                stripped = content.rstrip()[:-1].rstrip()
-                if not (stripped.endswith("|") or content.rstrip().endswith("\\|")):
+                stripped = content.rstrip(" \t").removesuffix("|").rstrip(" \t")
+                if not (stripped.rstrip().endswith("|") or content.rstrip(" \t").endswith("\\|")):
                     content = stripped
 
             rows[line_num] = (prefix, original, content)

@@ -291,7 +291,7 @@ class MD060(Rule[MD060Config]):
         # The compact style also accepts a delimiter row without padding ("|---|:-:|").
         unpadded_chars = ("|", "-", ":") if is_delim else ("|",)
         # The row itself may be indented, which is not padding of a cell.
-        row_start = len(line) - len(line.lstrip())
+        row_start = len(line) - len(line.lstrip(" \t"))
 
         # Find pipe positions (skip escaped pipes)
         i = 0
@@ -347,7 +347,7 @@ class MD060(Rule[MD060Config]):
                 # Check space to the right (if not at end of line)
                 if i < len(line) - 1:
                     right_char = line[i + 1]
-                    is_trailing = i == len(line.rstrip()) - 1
+                    is_trailing = i == len(line.rstrip(" \t")) - 1
 
                     if not is_trailing:
                         if right_char == " ":
@@ -478,7 +478,7 @@ class MD060(Rule[MD060Config]):
 
             # All rows get the header's indentation, as the aligned style needs them to share one.
             header = rows[0][1]
-            indent = header[: len(header) - len(header.lstrip())]
+            indent = header[: len(header) - len(header.lstrip(" \t"))]
             for line_num, new_row in new_rows:
                 new_line = document.container_prefix(line_num) + indent + new_row
                 if lines[line_num - 1] != new_line:
@@ -534,16 +534,18 @@ class MD060(Rule[MD060Config]):
 
     @staticmethod
     def _has_leading_pipe(line: str) -> bool:
-        return line.lstrip().startswith("|")
+        return line.lstrip(" \t").startswith("|")
 
     @staticmethod
     def _split_cells(line: str) -> tuple[list[str], bool, bool]:
         """Split a table line into trimmed cell contents.
 
+        As in GFM, only spaces and tabs around a cell are padding. No-break and em spaces are text.
+
         Returns:
             Tuple of (cells, has_leading_pipe, has_trailing_pipe).
         """
-        stripped = line.strip()
+        stripped = line.strip(" \t")
         has_leading = MD060._has_leading_pipe(line)
         has_trailing = len(stripped) > 1 and stripped.endswith("|")
 
@@ -569,7 +571,7 @@ class MD060(Rule[MD060Config]):
         if has_trailing and cells and cells[-1].strip() == "":
             cells = cells[:-1]
 
-        cells = [c.strip() for c in cells]
+        cells = [c.strip(" \t") for c in cells]
         return cells, has_leading, has_trailing
 
     @staticmethod
