@@ -1142,6 +1142,98 @@ class TestCLIOutputWidth:
         assert "✘ Found 2 violations in 1 file (1 file checked)" in lines
 
 
+class TestCLIEncoding:
+    """Output in an encoding that lacks characters to print, as in a pipe on Windows.
+
+    CliRunner captures output as UTF-8, so these tests start a process.
+    """
+
+    CONFIG = "MDL003.patterns=[{pattern='日本', hint='请 hint'}]"
+
+    @pytest.fixture(autouse=True)
+    def _files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        Path("clean.md").write_text("# Title\n")
+        Path("中文.md").write_bytes("# Title\n\nA 日本 \n".encode())
+
+    @staticmethod
+    def run(encoding: str, *args: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        """Run the installed command with an encoding for its output."""
+        script = (
+            "from importlib.metadata import entry_points\n"
+            "entry_points(group='console_scripts', name='mdlint')['mdlint'].load()()\n"
+        )
+        return subprocess.run(
+            [sys.executable, "-c", script, *args],
+            input=stdin,
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": encoding},
+        )
+
+    def check(
+        self, encoding: str, *args: str, stdin: bytes = b""
+    ) -> subprocess.CompletedProcess[bytes]:
+        return self.run(encoding, "check", "--config", self.CONFIG, *args, stdin=stdin)
+
+    @pytest.mark.parametrize("encoding", ["cp1252", "cp932", "ascii:surrogateescape"])
+    @pytest.mark.parametrize(
+        ("args", "exit_code"),
+        [
+            (["check", "clean.md"], 0),
+            (["check", "中文.md"], 1),
+            (["check", "--show-context", "中文.md"], 1),
+            (["check", "--diff", "中文.md"], 1),
+            (["check", "--fix", "中文.md"], 0),
+            (["rule", "MD026", "--show-examples"], 0),
+        ],
+    )
+    def test_exit_code(self, encoding: str, args: list[str], exit_code: int) -> None:
+        result = self.run(encoding, *args)
+
+        assert (result.returncode, result.stderr) == (exit_code, b"")
+
+    def test_report(self) -> None:
+        """A character that the encoding lacks is escaped, and the summary has no symbol."""
+        result = self.check("cp1252", "--select", "MDL003", ".")
+
+        assert result.stdout.decode("cp1252").splitlines() == [
+            r"\u4e2d\u6587.md (1)",
+            r"3:3  MDL003  Text matches the forbidden pattern '\u65e5\u672c'",
+            r"             \u8bf7 hint",
+            "",
+            "Found 1 violation in 1 file (2 files checked)",
+        ]
+
+    @pytest.mark.parametrize(
+        "args", [["--format", "json", "."], ["--format", "junit", "."], ["--show-files", "."]]
+    )
+    def test_output_for_programs(self, args: list[str]) -> None:
+        """Output that other programs read does not depend on the encoding."""
+        result = self.check("cp1252", *args)
+
+        assert result.stdout == self.check("utf-8", *args).stdout
+
+    def test_diff(self) -> None:
+        result = self.check("cp1252", "--diff", "中文.md")
+
+        expected = "--- 中文.md\n+++ 中文.md\n@@ -1,3 +1,3 @@\n # Title\n \n-A 日本 \n+A 日本\n"
+        assert result.stdout.startswith(expected.encode())
+
+    def test_fix_stdin(self) -> None:
+        result = self.check("cp1252", "--fix", "-", stdin="# Title\n\n中文 \n".encode())
+
+        assert (result.returncode, result.stdout) == (0, "# Title\n\n中文\n".encode())
+
+    def test_no_stdout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """sys.stdout is None if the process starts with stdout closed."""
+        monkeypatch.setattr(sys, "stdout", None)
+
+        with pytest.raises(SystemExit) as error:
+            cli.main(["check", "clean.md"])
+
+        assert error.value.code == 0
+
+
 @pytest.mark.skipif(sys.version_info < (3, 15), reason="lazy imports need Python 3.15")
 class TestCLIStartup:
     """Tests for CLI startup imports."""

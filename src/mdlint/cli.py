@@ -3,12 +3,13 @@ __lazy_modules__ = ["difflib", "rich.markdown", "rich.syntax"]
 
 import dataclasses
 import difflib
+import io
 import os
 import re
 import sys
 from functools import partial
 from pathlib import Path
-from typing import Literal, get_args, get_origin
+from typing import Any, Literal, get_args, get_origin
 
 import rich_click as click
 from rich.console import Console, Group
@@ -44,7 +45,22 @@ CONTEXT_SETTINGS = {
 }
 
 
-@click.group(context_settings=CONTEXT_SETTINGS)
+class _Group(click.RichGroup):
+    """Lets every command, and --help, print characters that the encoding of stdout lacks.
+
+    Up to Python 3.14, Windows uses a code page such as cp1252 when the output goes to a pipe or a
+    file. Files there can have names and text that it cannot encode.
+    """
+
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        # sys.stdout is None if the process starts with stdout closed.
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            # As Python does for stderr. Unlike "replace", it still tells which file is meant.
+            sys.stdout.reconfigure(errors="backslashreplace")
+        return super().main(*args, **kwargs)
+
+
+@click.group(cls=_Group, context_settings=CONTEXT_SETTINGS)
 @click.rich_config(
     help_config=click.RichHelpConfiguration(text_markup="markdown", max_width=HELP_CONFIG_WIDTH)
 )
