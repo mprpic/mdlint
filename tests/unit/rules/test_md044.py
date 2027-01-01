@@ -393,6 +393,7 @@ Check out [javascript][1] for more.
                 "paths",
                 ["Docker", "docker-compose", "macOS", "Node", "Node.js", ".NET", "C++", "API"],
             ),
+            ("heading_anchors", ["Docker", "GitHub"]),
             ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
         ],
     )
