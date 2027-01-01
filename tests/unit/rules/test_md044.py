@@ -394,6 +394,7 @@ Check out [javascript][1] for more.
                 ["Docker", "docker-compose", "macOS", "Node", "Node.js", ".NET", "C++", "API"],
             ),
             ("heading_anchors", ["Docker", "GitHub"]),
+            ("wikilinks", ["Docker", "GitHub"]),
             ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
         ],
     )
@@ -440,6 +441,15 @@ ref: ${{ github.ref }}
 ```
 """
         )
+
+    def test_brackets_in_code(self, rule: MD044) -> None:
+        """A test in a shell script is no wikilink, so it is checked when code_blocks is on."""
+        content = "`[[ $os == linux ]]`\n\n```bash\n[[ $os == linux ]]\n```\n"
+        config = MD044Config(names=["Linux"], code_blocks=True)
+
+        result = _fix_idempotent(rule, config, content)
+
+        assert result == content.replace("linux", "Linux")
 
     def test_unclosed_template_tags(self, rule: MD044) -> None:
         """Braces that open no tag hide nothing, also if a tag follows."""

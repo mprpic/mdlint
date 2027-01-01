@@ -47,13 +47,13 @@ class MD044(Rule[MD044Config]):
         "Code blocks and inline code are skipped unless `code_blocks` is enabled. "
         "URLs, email addresses, link destinations, reference labels, HTML tags "
         "with their attributes, HTML comments, template tags (`{{ ... }}` or "
-        "`{% ... %}`), icons such as `:simple-github:`, and heading anchors such as "
-        "`{#use-docker}` are never checked, so that fixes do not break them. The same "
-        "goes for names right after a dot (as in `config.toml` or `www.github.com`), for "
-        "names next to a slash (as in `/etc/docker` or `docker/cli`, so names in text such as "
-        "`Git/GitHub` are not checked either), and for names that start with punctuation "
-        "right after a word (`.NET` in `octokit.net`). To check `ASP.NET` too, add it to "
-        "`names`."
+        "`{% ... %}`), icons such as `:simple-github:`, heading anchors such as "
+        "`{#use-docker}`, and the targets of wikilinks such as `[[docker]]` are never "
+        "checked, so that fixes do not break them. The same goes for names right after a dot "
+        "(as in `config.toml` or `www.github.com`), for names next to a slash (as in "
+        "`/etc/docker` or `docker/cli`, so names in text such as `Git/GitHub` are not "
+        "checked either), and for names that start with punctuation right after a word "
+        "(`.NET` in `octokit.net`). To check `ASP.NET` too, add it to `names`."
     )
 
     rationale = (
@@ -108,6 +108,10 @@ We also use github and python with improper capitalization.
     # The anchor of a heading, such as {#use-docker .note} or {: #use-docker }. Other text
     # rarely ends like that, so this does not look for the heading.
     ANCHOR_PATTERN = re.compile(r"\{:?[ \t]*#[^{}\n]*\}(?=[ \t#]*$)", re.MULTILINE)
+
+    # The target of [[target]], ![[target]] or [[target|text]], but not the text of a link such as
+    # [[1]](url), nor a test in a shell script such as [[ $os == linux ]]
+    WIKILINK_TARGET_PATTERN = re.compile(r"\[\[[^\s\[\]|][^\[\]|\n]*+(?=\||\]\](?!\())")
 
     def _find_name_mismatches(
         self, document: Document, config: MD044Config
@@ -248,7 +252,12 @@ We also use github and python with improper capitalization.
             for column in columns:
                 hidden[line_starts[line_num - 1] + column - 1] = 1
 
-        for pattern in (self.TEMPLATE_TAG_PATTERN, self.ICON_PATTERN, self.ANCHOR_PATTERN):
+        for pattern in (
+            self.TEMPLATE_TAG_PATTERN,
+            self.ICON_PATTERN,
+            self.ANCHOR_PATTERN,
+            self.WIKILINK_TARGET_PATTERN,
+        ):
             for match in pattern.finditer(document.content):
                 hide(*match.span())
         return hidden
