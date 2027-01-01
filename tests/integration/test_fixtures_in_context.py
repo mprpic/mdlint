@@ -134,12 +134,15 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     (in_quote, "MD020"): (
         "looks only at the start of lines, as markdownlint does",
         {
+            "hash_in_text.md",
+            "hash_in_text_fixed.md",
             "invalid.md",
             "long_closing_hashes.md",
             "mismatched_hashes.md",
             "missing_left_space.md",
             "missing_right_space.md",
             "other_blocks.md",
+            "other_blocks_fixed.md",
             "wide_spacing.md",
         },
     ),
@@ -202,12 +205,15 @@ EXCEPTIONS: dict[tuple[Callable[[str], Moved], str], tuple[str, set[str]]] = {
     (in_list_item, "MD020"): (
         "looks only at the start of lines, as markdownlint does",
         {
+            "hash_in_text.md",
+            "hash_in_text_fixed.md",
             "invalid.md",
             "long_closing_hashes.md",
             "mismatched_hashes.md",
             "missing_left_space.md",
             "missing_right_space.md",
             "other_blocks.md",
+            "other_blocks_fixed.md",
             "wide_spacing.md",
         },
     ),

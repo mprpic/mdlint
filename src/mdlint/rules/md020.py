@@ -22,7 +22,10 @@ class MD020(Rule[MD020Config]):
     description = (
         "This rule is triggered when spaces are missing inside the hash "
         "characters in a closed ATX style heading. Both sides of the heading "
-        "text must have a space separating it from the hash characters."
+        "text must have a space separating it from the hash characters. "
+        "`--fix` leaves hashes that a heading shows as part of its text. If they belong "
+        "to the text, escape the last one, for example `## C\\#`. If they should close "
+        "the heading, add a space before them."
     )
 
     rationale = (
@@ -110,27 +113,22 @@ Missing spaces inside hashes on closed ATX style headings.
         return violations
 
     def fix(self, document: Document, config: MD020Config) -> str | None:
-        """Fix missing spaces in closed ATX style headings by inserting spaces."""
-        matching_lines = self._find_missing_space_lines(document)
-        if not matching_lines:
-            return None
+        """Fix missing spaces in closed ATX style headings by inserting spaces.
 
+        Hashes right after the text are part of it (`## C#`), and a space would hide them. So a line
+        that already has its first space is left as is. A line without it is not a heading yet. Its
+        last hashes get a space only if there are as many as at the start: `##C#` becomes `## C#`.
+        """
         lines = document.content.split("\n")
-        for line_num, line, match in matching_lines:
-            opening_hashes = match.group(1)
-            left_space = match.group(2)
-            content = match.group(3)
-            right_space = match.group(4)
-            closing_hashes = match.group(5)
-            trailing = line[match.end() :]
+        changed = False
+        for line_num, _, match in self._find_missing_space_lines(document):
+            opening_hashes, left_space, content, right_space, closing_hashes = match.groups()
+            if left_space:
+                continue
+            if not right_space and len(opening_hashes) == len(closing_hashes):
+                right_space = " "
 
-            lines[line_num - 1] = (
-                opening_hashes
-                + (left_space or " ")
-                + content
-                + (right_space or " ")
-                + closing_hashes
-                + trailing
-            )
+            lines[line_num - 1] = f"{opening_hashes} {content}{right_space}{closing_hashes}"
+            changed = True
 
-        return "\n".join(lines)
+        return "\n".join(lines) if changed else None
