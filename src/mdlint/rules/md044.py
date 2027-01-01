@@ -170,7 +170,7 @@ We also use github and python with improper capitalization.
                 blocks.add((start_line, end_line))  # the cells of a table row share their lines
             elif token.type == "code_block" and config.code_blocks:
                 blocks.add((start_line, end_line))
-            elif token.type == "fence" and config.code_blocks:
+            elif token.type in ("fence", "code_shortcode") and config.code_blocks:
                 blocks.add((start_line + 1, end_line - 1))
 
         # The names on each line that has any, and the blocks with such a line

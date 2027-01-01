@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from markdown_it import MarkdownIt
-from markdown_it.common.utils import normalizeReference
+from markdown_it.common.utils import escapeHtml, normalizeReference
 from markdown_it.rules_block import StateBlock, html_block, table
 from markdown_it.rules_core import StateCore, block
 from markdown_it.rules_inline import StateInline, autolink, backtick, html_inline, image, link
@@ -25,6 +25,12 @@ FOOTNOTE_INDENT = 4  # columns that the lines after a footnote's marker are inde
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HTML_TAG_NAME = re.compile(r"<(/?)([a-z][a-z0-9-]*)[\s>]", re.IGNORECASE)
 _ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
+# The line that opens a Hugo shortcode whose content is code: `highlight`, `mermaid`, or `tab` with
+# a language. Group 1 or 2 is its name.
+_CODE_SHORTCODE = re.compile(
+    r"\{\{<[ \t]*(?:(highlight|mermaid)|(tab)(?=.*[ \t]codelang=))(?![\w-])"
+    r"(?:(?!>\}\}).)*(?<!/)>\}\}[ \t]*"
+)
 # Opening line of front matter -> lines that close it. YAML also ends a document with "...".
 _FRONT_MATTER_DELIMITERS = {"---": ("---", "..."), "+++": ("+++",)}
 
@@ -232,6 +238,41 @@ def _footnote_reference_rule(state: StateInline, silent: bool) -> bool:
         return False
     state.push("footnote_reference", "sup", 0).attrs = {"id": label}
     state.pos = match.end()
+    return True
+
+
+def _code_shortcode_rule(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """Parse a Hugo shortcode that holds code as one block, such as ``{{< highlight yaml >}}``.
+
+    Hugo takes shortcodes out before it parses the Markdown. Read as Markdown, a comment in YAML is
+    a heading and a sequence is a list, so fixes would change the code.
+    """
+    if state.is_code_block(start_line):
+        return False
+    text_start = state.bMarks[start_line] + state.tShift[start_line]
+    match = _CODE_SHORTCODE.fullmatch(state.src, text_start, state.eMarks[start_line])
+    if match is None:
+        return False
+    name = match[1] or match[2]
+    # Where the search for an end failed, so that many shortcodes without one do not each repeat it.
+    # It depends on the container: a quote ends before the document does.
+    unclosed = state.env.setdefault("unclosed_shortcodes", {})
+    if start_line >= unclosed.get((name, end_line), end_line):
+        return False
+    closing = re.compile(
+        rf"^[ \t>]*\{{\{{<[ \t]*/[ \t]*{name}[ \t]*>\}}\}}[ \t]*$", re.MULTILINE
+    ).search(state.src, state.eMarks[start_line], state.eMarks[end_line - 1])
+    if closing is None:
+        unclosed[name, end_line] = start_line
+        return False
+    last_line = bisect.bisect_left(state.eMarks, closing.end())
+    if silent:
+        return True
+
+    token = state.push("code_shortcode", "", 0)
+    token.content = state.getLines(start_line, last_line + 1, state.sCount[start_line], False)
+    token.map = [start_line, last_line + 1]
+    state.line = last_line + 1
     return True
 
 
@@ -614,6 +655,17 @@ class Document:
             _footnote_rule,
             {"alt": ["paragraph", "reference", "blockquote"]},
         )
+        parser.block.ruler.before(
+            "table",
+            "code_shortcode",
+            _code_shortcode_rule,
+            {"alt": ["paragraph", "reference", "blockquote"]},
+        )
+        # Shown as code, so that fixes notice when they change it
+        parser.add_render_rule(
+            "code_shortcode",
+            lambda _, tokens, index, *args: f"<pre>{escapeHtml(tokens[index].content)}</pre>\n",
+        )
         parser.block.ruler.at(
             "html_block", _html_block_rule, {"alt": ["paragraph", "reference", "blockquote"]}
         )
@@ -690,10 +742,10 @@ class Document:
 
     @cached_property
     def code_block_lines(self) -> set[int]:
-        """1-indexed line numbers inside fenced/indented code blocks."""
+        """1-indexed line numbers inside code blocks and Hugo shortcodes that hold code."""
         code_lines: set[int] = set()
         for token in self.tokens:
-            if token.type in ("fence", "code_block") and token.map:
+            if token.type in ("fence", "code_block", "code_shortcode") and token.map:
                 for line_num in range(token.map[0] + 1, token.map[1] + 1):
                     code_lines.add(line_num)
         return code_lines

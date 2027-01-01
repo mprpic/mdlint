@@ -21,6 +21,8 @@ hide:
   `ignore_code_languages` and `spaces_per_tab`, MD013 `stern`, MD027 `list_items`, and MD055 `style = "per_table"`.
 - mdlint can also fix MD001, MD003, MD028, MD035, MD046, MD048, and MD055, but not MD037 and MD054, which markdownlint
   can fix.
+- The content of Hugo's `highlight` shortcode is code, and so is that of `mermaid`, and of `tab` with a `codelang`. The
+  tags have to be on lines of their own, as in `{{< highlight yaml >}}`. markdownlint reads it as Markdown.
 - Rules decide edge cases by how markdown-it parses the document, so on unusual Markdown they can report lines that
   markdownlint does not, and the reverse.
 
