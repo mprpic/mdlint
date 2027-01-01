@@ -63,9 +63,12 @@ Here is (another bad link)[https://example.org/page] in a sentence.
 
         A ")" keeps an element out of the text of a reversed link, because links do not nest.
         A NUL, which the parser never leaves in the content, keeps it out of the destination,
-        where its markup would be lost. Line breaks stay.
+        where its markup would be lost. HTML code is overwritten like a code span, but a link
+        in it still counts as one. Line breaks stay.
         """
         chars = list(text.content)
+        for start, end in text.html_element_ranges("code", "pre"):
+            chars[start:end] = [c if c == "\n" else "\0" for c in chars[start:end]]
         for token, start, end in text.rendered_elements:
             filler = ")" if token.type == "link_open" else "\0"
             chars[start:end] = [c if c == "\n" else filler for c in chars[start:end]]

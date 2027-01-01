@@ -21,7 +21,10 @@ class MD044Config(RuleConfig):
     )
     code_blocks: bool = field(
         default=False,
-        metadata={"description": "Whether to check inside code blocks and inline code."},
+        metadata={
+            "description": "Whether to check inside code blocks, inline code, and HTML `<code>` "
+            "and `<pre>` elements."
+        },
     )
     html_elements: bool = field(
         default=True,
@@ -44,14 +47,17 @@ class MD044(Rule[MD044Config]):
         "```\n"
         'names = ["JavaScript", "Github", "Python"]\n'
         "```\n\n"
-        "Code blocks and inline code are skipped unless `code_blocks` is enabled. "
+        "Code blocks, inline code, and the text in HTML `<code>` and `<pre>` elements are "
+        "skipped unless `code_blocks` is enabled. "
         "URLs, email addresses, link destinations, reference labels, HTML tags "
         "with their attributes, HTML comments, template tags (`{{ ... }}` or "
-        "`{% ... %}`), and icons such as `:simple-github:` are never checked, so that "
-        "fixes do not break them. The same goes for names right after a dot (as in "
-        "`config.toml` or `www.github.com`), and for names that start with punctuation "
-        "right after a word (`.NET` in `octokit.net`). To check `ASP.NET` too, add it "
-        "to `names`."
+        "`{% ... %}`), icons such as `:simple-github:`, heading anchors such as "
+        "`{#use-docker}`, and the targets of wikilinks such as `[[docker]]` are never "
+        "checked, so that fixes do not break them. The same goes for names right after a dot "
+        "(as in `config.toml` or `www.github.com`), for names next to a slash (as in "
+        "`/etc/docker` or `docker/cli`, so names in text such as `Git/GitHub` are not "
+        "checked either), and for names that start with punctuation right after a word "
+        "(`.NET` in `octokit.net`). To check `ASP.NET` too, add it to `names`."
     )
 
     rationale = (
@@ -90,6 +96,12 @@ We also use github and python with improper capitalization.
         r"""<[a-zA-Z/!?](?>=\s*"[^"]*"|=\s*'[^']*'|[^>])*+>?""",
     )
 
+    # A <code> or <pre> element in an HTML block. An opening tag without a closing one in the same
+    # block is not matched. The search for that ends at the next opening tag, which keeps it fast.
+    HTML_CODE_PATTERN = re.compile(
+        r"<(code|pre)[\s>](?:(?!</?\1[\s>]).)*+</\1\s*>", re.IGNORECASE | re.DOTALL
+    )
+
     # Hugo shortcodes, Liquid and Jinja tags, and variables such as {{ site.github }}. No tag runs
     # over a blank line or the start of another one of its kind, which also keeps the search fast
     # when many are not closed. Link destinations are matched too: with a space in a tag they are
@@ -102,6 +114,14 @@ We also use github and python with improper capitalization.
 
     # Icons and emoji such as :fontawesome-brands-github:, but not "Python:github:"
     ICON_PATTERN = re.compile(r"(?<![\w:]):[\w-]+:(?![\w:])")
+
+    # The anchor of a heading, such as {#use-docker .note} or {: #use-docker }. Other text
+    # rarely ends like that, so this does not look for the heading.
+    ANCHOR_PATTERN = re.compile(r"\{:?[ \t]*#[^{}\n]*\}(?=[ \t#]*$)", re.MULTILINE)
+
+    # The target of [[target]], ![[target]] or [[target|text]], but not the text of a link such as
+    # [[1]](url), nor a test in a shell script such as [[ $os == linux ]]
+    WIKILINK_TARGET_PATTERN = re.compile(r"\[\[[^\s\[\]|][^\[\]|\n]*+(?=\||\]\](?!\())")
 
     def _find_name_mismatches(
         self, document: Document, config: MD044Config
@@ -132,7 +152,8 @@ We also use github and python with improper capitalization.
             # ASCII counts there, because Chinese and Japanese text has no spaces around names.
             start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else r"(?<![a-zA-Z0-9_])_*"
             end = r"_*\b" if re.match(r".*\w$", name) else ""
-            pattern = f"({start})({escaped_name})({end})"
+            # Groups 1 and 3 hold a slash directly before or after the name
+            pattern = f"(?:(?<=(/))|){start}({escaped_name}){end}(?=(/?))"
             name_patterns.append((name, folded_name, re.compile(pattern, re.IGNORECASE)))
 
         if not name_patterns:
@@ -192,7 +213,9 @@ We also use github and python with improper capitalization.
                     matched_name = match.group(2)
                     column = match.start(2) + 1
 
-                    if matched_name in names_set:
+                    # Next to a slash, the name is part of a path. Names in it are left alone too,
+                    # such as "node" in "node.js/lib".
+                    if match.group(1) or match.group(3) or matched_name in names_set:
                         line_matched.append((column, column + len(matched_name)))
                         continue
 
@@ -225,21 +248,34 @@ We also use github and python with improper capitalization.
         for text in document.inline_texts:
             if tuple(text.token.map or ()) not in blocks:
                 continue
-            for element in text.elements:
-                if element.token.type == "code_inline" and config.code_blocks:
-                    continue
-                (first, start), (last, end) = map(text.position, self._hidden_part(text, element))
+            parts = [
+                self._hidden_part(text, element)
+                for element in text.elements
+                if element.token.type != "code_inline" or not config.code_blocks
+            ]
+            if not config.code_blocks:
+                parts.extend(text.html_element_ranges("code", "pre"))
+            for part in parts:
+                (first, start), (last, end) = map(text.position, part)
                 hide(line_starts[first - 1] + start, line_starts[last - 1] + end)
 
         for line_num, source in document.html_block_sources():
-            for match in self.HTML_TAG_PATTERN.finditer(source):
+            matches = list(self.HTML_TAG_PATTERN.finditer(source))
+            if not config.code_blocks:
+                matches.extend(self.HTML_CODE_PATTERN.finditer(source))
+            for match in matches:
                 hide(*(line_starts[line_num - 1] + offset for offset in match.span()))
 
         for line_num, columns in document.html_comment_positions.items():
             for column in columns:
                 hidden[line_starts[line_num - 1] + column - 1] = 1
 
-        for pattern in (self.TEMPLATE_TAG_PATTERN, self.ICON_PATTERN):
+        for pattern in (
+            self.TEMPLATE_TAG_PATTERN,
+            self.ICON_PATTERN,
+            self.ANCHOR_PATTERN,
+            self.WIKILINK_TARGET_PATTERN,
+        ):
             for match in pattern.finditer(document.content):
                 hide(*match.span())
         return hidden

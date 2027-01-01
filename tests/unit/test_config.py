@@ -653,6 +653,42 @@ class TestLimits:
     def test_option_that_is_not_a_limit(self, options: dict) -> None:
         build_configuration({"rules": {"orphan-pages": options}})
 
+    @pytest.mark.parametrize(
+        ("rule", "options", "needed"),
+        [
+            ("MDL003 (forbidden-text)", {}, "patterns"),
+            ("MDL003 (forbidden-text)", {"patterns": [], "code_blocks": True}, "patterns"),
+            ("MDL004 (file-name)", {"pattern": "", "hint": "Use lowercase"}, "pattern"),
+            (
+                "MDL005 (front-matter-schema)",
+                {"required": [], "allow_unknown_keys": True},
+                "required, allow_unknown_keys, rejected_keys, keys, unique",
+            ),
+        ],
+    )
+    def test_missing_pattern_or_schema(self, rule: str, options: dict, needed: str) -> None:
+        message = f"{rule}: Set at least one of these options: {needed}"
+        rules = {rule.split()[0]: options}
+        for data in ({"rules": rules}, {"overrides": [{"files": ["a"], "rules": rules}]}):
+            with pytest.raises(ConfigError, match=f"^{re.escape(message)}$"):
+                build_configuration(data)
+
+    @pytest.mark.parametrize(
+        "rules",
+        [
+            {"MDL003": {"patterns": [{"pattern": "TODO"}]}},
+            {"MDL004": {"pattern": "[a-z]+"}},
+            {"MDL005": {"required": ["title"]}},
+            {"MDL005": {"allow_unknown_keys": False}},
+            {"MDL005": {"rejected_keys": {"parent": ""}}},
+            {"MDL005": {"keys": {"title": {}}}},
+            {"MDL005": {"unique": ["id"]}},
+        ],
+    )
+    def test_pattern_or_schema(self, rules: dict) -> None:
+        build_configuration({"rules": rules})
+        build_configuration({"select": [*rules], "overrides": [{"files": ["a"], "rules": rules}]})
+
     def test_inline_values_are_checked_together(self) -> None:
         values = ("select=['max-length']", "max-length.include_front_matter=true")
 

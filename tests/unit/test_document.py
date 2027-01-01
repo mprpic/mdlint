@@ -368,6 +368,36 @@ class TestInlineTexts:
 
         assert doc.code_span_positions[2] == {1}
 
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("a <code>b</code> c <code>d</code>", ["<code>b</code>", "<code>d</code>"]),
+            ('<CODE\nclass="x">b\nc</Code >', ['<CODE\nclass="x">b\nc</Code >']),
+            ("x <pre><code>a</code></pre>", ["<code>a</code>", "<pre><code>a</code></pre>"]),
+            ("a <code>b <code>c</code> d</code>", ["<code>b <code>c</code>"]),
+            ("a </code> b <code>c", []),
+            ("a <pre>b <code>c</code>", ["<code>c</code>"]),
+            ("a <code/>b</code> <codes>c</codes> <kbd>d</kbd>", []),
+            ("`<code>` a \\<code>b</code> <!-- <code> --> c</code>", []),
+        ],
+        ids=[
+            "two",
+            "case_attributes_and_lines",
+            "nested",
+            "same_name_nested",
+            "unclosed",
+            "unclosed_around_closed",
+            "other_tags",
+            "not_tags",
+        ],
+    )
+    def test_html_element_ranges(self, content: str, expected: list[str]) -> None:
+        (text,) = Document(Path("test.md"), content).inline_texts
+
+        ranges = text.html_element_ranges("code", "pre")
+
+        assert [text.content[start:end] for start, end in ranges] == expected
+
 
 class TestHtmlCommentPositions:
     def test_only_what_renders_as_comment(self) -> None:

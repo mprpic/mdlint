@@ -23,6 +23,7 @@ _FOOTNOTE_LABEL = re.compile(r"\[(\^[^ \t\n\[\]]+)\]")
 FOOTNOTE_MARKER = re.compile(r"[ \t]*" + _FOOTNOTE_LABEL.pattern + r":[ \t]*")
 FOOTNOTE_INDENT = 4  # columns that the lines after a footnote's marker are indented by
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_TAG_NAME = re.compile(r"<(/?)([a-z][a-z0-9-]*)[\s>]", re.IGNORECASE)
 _ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
 # Opening line of front matter -> lines that close it. YAML also ends a document with "...".
 _FRONT_MATTER_DELIMITERS = {"---": ("---", "..."), "+++": ("+++",)}
@@ -533,6 +534,25 @@ class InlineText:
                 yield element
                 if element.token.type == "image":
                     alt_end = element.end
+
+    def html_element_ranges(self, *names: str) -> Iterator[tuple[int, int]]:
+        """Yield the offsets of each HTML element with one of the given lowercase tag names.
+
+        The parser only finds the tags, so it reads the text between them as Markdown. A range
+        includes both tags. An element that is not closed in this text is left out. Ranges of
+        different names can overlap.
+        """
+        opened: dict[str, int] = {}
+        for token, start, end in self.elements:
+            if token.type != "html_inline" or not (tag := _HTML_TAG_NAME.match(token.content)):
+                continue
+            name = tag[2].lower()
+            if name not in names:
+                continue
+            if not tag[1]:
+                opened.setdefault(name, start)
+            elif name in opened:
+                yield opened.pop(name), end
 
     def position(self, offset: int) -> tuple[int, int]:
         """Return the 1-indexed line and 0-indexed column in the file of an offset in content."""
