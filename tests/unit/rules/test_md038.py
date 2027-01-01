@@ -539,3 +539,30 @@ class TestMD038:
             .replace(r"` a\|b`", r"`a\|b`")
             .replace("`c  `", "`c`")
         )
+
+    def test_fix_next_to_words(self, rule: MD038, config: MD038Config) -> None:
+        """Spaces at the edge of code move out of it only where a word touches the code span."""
+        doc = Document(Path("test.md"), load_fixture("md038", "next_to_words.md"))
+
+        result = rule.fix(doc, config)
+
+        assert result == load_fixture("md038", "next_to_words_fixed.md")
+        assert rule.fix(Document(Path("test.md"), result), config) is None
+
+    def test_fix_next_to_punctuation(self, rule: MD038, config: MD038Config) -> None:
+        """Nothing has to keep code apart from punctuation, so those spaces are removed."""
+        doc = Document(Path("test.md"), '(` a`), "`b `", \\*` c`, `d `&amp; and ` e` f')
+
+        assert rule.fix(doc, config) == '(`a`), "`b`", \\*`c`, `d`&amp; and `e` f'
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("word`code `.", "word`code`.", id="space-on-the-other-side"),
+            pytest.param("2` code`", "2 `code`", id="digit"),
+        ],
+    )
+    def test_fix_adds_no_other_space(
+        self, rule: MD038, config: MD038Config, content: str, expected: str
+    ) -> None:
+        assert rule.fix(Document(Path("test.md"), content), config) == expected

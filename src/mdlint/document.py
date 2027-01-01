@@ -1,5 +1,6 @@
 import bisect
 import re
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
@@ -25,6 +26,15 @@ _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _ATX_MARKERS = re.compile(r"[ \t]*#{1,6}")
 # Opening line of front matter -> lines that close it. YAML also ends a document with "...".
 _FRONT_MATTER_DELIMITERS = {"---": ("---", "..."), "+++": ("+++",)}
+
+
+def is_word_char(char: str) -> bool:
+    """Whether a character is part of a word. An empty string, as at the edge of a line, is not.
+
+    Many scripts write vowels as combining marks, which neither isalnum() nor "\\w" includes. The
+    underscore is left out because it can be an emphasis marker.
+    """
+    return char != "" and unicodedata.category(char)[0] in "LMN"
 
 
 def is_blank_line(line: str) -> bool:
@@ -230,6 +240,7 @@ class Link(NamedTuple):
     text: str  # as written, without container prefixes
     opening: tuple[int, int]  # 1-indexed line and 0-indexed column of the "["
     closing: tuple[int, int]  # the same for the "]"
+    end: tuple[int, int]  # the same for the character after the link's destination or label
 
 
 @dataclass
@@ -947,7 +958,7 @@ class Document:
         """
         links: list[Link] = []
         for text in self.inline_texts:
-            for token, _, _ in text.rendered_elements:
+            for token, _, end in text.rendered_elements:
                 if "text_brackets" in token.meta:
                     opening, closing = token.meta["text_brackets"]
                     links.append(
@@ -955,6 +966,7 @@ class Document:
                             text.content[opening + 1 : closing],
                             text.position(opening),
                             text.position(closing),
+                            text.position(end),
                         )
                     )
         return links

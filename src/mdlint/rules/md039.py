@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from mdlint.document import Document
+from mdlint.document import Document, is_word_char
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -19,6 +19,7 @@ class _SpacedLink(NamedTuple):
     text: str
     opening: tuple[int, int]  # 1-indexed line and 0-indexed column of the "["
     closing: tuple[int, int]  # the same for the "]"
+    end: tuple[int, int]  # the same for the character after the link
     leading: int  # number of spaces and tabs after the "["
     trailing: int  # number before the "]"
 
@@ -113,10 +114,14 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
         return violations
 
     def fix(self, document: Document, config: MD039Config) -> str | None:
-        """Fix spaces inside link text by stripping leading/trailing spaces."""
-        edits: set[tuple[int, int, int]] = set()
+        """Strip spaces at the edges of link text, or move them out if a word is next to them."""
+        edits: set[tuple[int, int, int, str]] = set()
+        lines = document.content.split("\n")
         for link in self._find_spaced_links(document):
             line_num, column = link.opening
+            end_line, end = link.end
+            word_before = is_word_char(lines[line_num - 1][column - 1 : column])
+            word_after = is_word_char(lines[end_line - 1][end : end + 1])
             # Empty brackets after a label, as in "[label][](url)", read as a collapsed
             # reference and the link is lost, so blank text right after brackets stays.
             if not link.text.strip(" \t") and document.lines[line_num - 1][:column].endswith("]"):
@@ -124,17 +129,20 @@ And [ spaces on both sides ](https://example.net/) is also wrong.
             # Two spaces before a line break render as a hard break, and an unescaped
             # backslash would escape the closing bracket, so those spaces stay.
             if link.leading and not re.match(r"[ \t]{2,}\n", link.text):
-                edits.add((line_num, column + 1, column + 1 + link.leading))
+                edits.add((line_num, column + 1, column + 1 + link.leading, ""))
+                if word_before:
+                    edits.add((line_num, column, column, " "))
             stripped = link.text.rstrip(" \t")
             backslashes = len(stripped) - len(stripped.rstrip("\\"))
             if link.trailing and backslashes % 2 == 0:
                 line_num, column = link.closing
-                edits.add((line_num, column - link.trailing, column))
+                edits.add((line_num, column - link.trailing, column, ""))
+                if word_after:
+                    edits.add((end_line, end, end, " "))
         if not edits:
             return None
 
-        lines = document.content.split("\n")
-        for line_num, start, end in sorted(edits, reverse=True):
+        for line_num, start, end, replacement in sorted(edits, reverse=True):
             line = lines[line_num - 1]
-            lines[line_num - 1] = line[:start] + line[end:]
+            lines[line_num - 1] = line[:start] + replacement + line[end:]
         return "\n".join(lines)

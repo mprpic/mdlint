@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from mdlint.document import Document, InlineText
+from mdlint.document import Document, InlineElement, InlineText, is_word_char
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
 
@@ -73,7 +73,8 @@ This has `  spaces on both sides  ` in code.
         """Check for spaces inside code span elements."""
         violations: list[Violation] = []
 
-        for text, start, raw_content in _code_spans(document):
+        for text, element, raw_content in _code_spans(document):
+            start = element.start + len(element.token.markup)
             padding, effective, _ = _split_padding(raw_content)
             has_leading, has_trailing = _extra_spaces(effective, bool(padding))
             effective_start = start + len(padding)
@@ -98,13 +99,15 @@ This has `  spaces on both sides  ` in code.
         return violations
 
     def fix(self, document: Document, config: MD038Config) -> str | None:
-        """Fix spaces inside code span elements by stripping unnecessary whitespace."""
+        """Strip unnecessary whitespace from code spans, or move it out if a word is next to it."""
         # Per line: (start, end, replacement) of the whitespace to replace, as columns
         edits: dict[int, list[tuple[int, int, str]]] = {}
 
-        for text, start, raw_content in _code_spans(document):
+        for text, element, raw_content in _code_spans(document):
+            start = element.start + len(element.token.markup)
             padding, effective, _ = _split_padding(raw_content)
-            if not any(_extra_spaces(effective, bool(padding))):
+            has_leading, has_trailing = _extra_spaces(effective, bool(padding))
+            if not has_leading and not has_trailing:
                 continue
 
             # Line endings stay so that each line keeps its container prefix.
@@ -117,9 +120,13 @@ This has `  spaces on both sides  ` in code.
             trail = " " if not padding and stripped.endswith("`") else ""
             code_start = start + len(padding) + len(effective) - len(effective.lstrip(_SPACES))
             code_end = code_start + len(stripped)
+            word_before = is_word_char(text.content[element.start - 1 : element.start])
+            word_after = is_word_char(text.content[element.end : element.end + 1])
             for first, last, replacement in (
+                (element.start, element.start, " " if has_leading and word_before else ""),
                 (start + len(padding), code_start, lead),
                 (code_end, start + len(padding) + len(effective), trail),
+                (element.end, element.end, " " if has_trailing and word_after else ""),
             ):
                 line_num, column = text.position(first)
                 edits.setdefault(line_num, []).append((column, text.position(last)[1], replacement))
@@ -135,19 +142,19 @@ This has `  spaces on both sides  ` in code.
         return "\n".join(lines)
 
 
-def _code_spans(document: Document) -> Iterator[tuple[InlineText, int, str]]:
-    """Yield the text, the offset and the source of the code in each code span.
+def _code_spans(document: Document) -> Iterator[tuple[InlineText, InlineElement, str]]:
+    """Yield the text, the element and the source of the code in each code span.
 
     Code of only whitespace is left out: CommonMark keeps its spaces.
     """
     for text in document.inline_texts:
-        for token, start, end in text.elements:
-            if token.type != "code_inline":
+        for element in text.elements:
+            if element.token.type != "code_inline":
                 continue
-            delimiter = len(token.markup)
-            raw_content = text.content[start + delimiter : end - delimiter]
+            delimiter = len(element.token.markup)
+            raw_content = text.content[element.start + delimiter : element.end - delimiter]
             if raw_content.strip():
-                yield text, start + delimiter, raw_content
+                yield text, element, raw_content
 
 
 def _split_padding(content: str) -> tuple[str, str, str]:
