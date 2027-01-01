@@ -49,7 +49,9 @@ class MD044(Rule[MD044Config]):
         "with their attributes, HTML comments, template tags (`{{ ... }}` or "
         "`{% ... %}`), and icons such as `:simple-github:` are never checked, so that "
         "fixes do not break them. The same goes for names right after a dot (as in "
-        "`config.toml` or `www.github.com`)."
+        "`config.toml` or `www.github.com`), and for names that start with punctuation "
+        "right after a word (`.NET` in `octokit.net`). To check `ASP.NET` too, add it "
+        "to `names`."
     )
 
     rationale = (
@@ -125,8 +127,10 @@ We also use github and python with improper capitalization.
             if folded_name not in folded_content:
                 continue
             escaped_name = re.escape(name)
-            # Not right after a dot, where the name is a file extension or part of a domain
-            start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else ""
+            # Not right after a dot, where the name is a file extension or part of a domain. A name
+            # that starts with punctuation is not one right after a word, as in "octokit.net". Only
+            # ASCII counts there, because Chinese and Japanese text has no spaces around names.
+            start = r"(?<!\.)\b_*" if re.match(r"^\w", name) else r"(?<![a-zA-Z0-9_])_*"
             end = r"_*\b" if re.match(r".*\w$", name) else ""
             pattern = f"({start})({escaped_name})({end})"
             name_patterns.append((name, folded_name, re.compile(pattern, re.IGNORECASE)))

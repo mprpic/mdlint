@@ -389,6 +389,7 @@ Check out [javascript][1] for more.
             ("tags_and_comments", ["GitHub", "Python"]),
             ("destinations", ["GitHub", "Python"]),
             ("template_tags", ["GitHub", "Python"]),
+            ("punctuation_names", [".NET", "ASP.NET", "@scope/pkg", "C++", "Node.js"]),
         ],
     )
     def test_fix_changes_only_text(self, rule: MD044, fixture: str, names: list[str]) -> None:
