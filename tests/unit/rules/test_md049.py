@@ -228,6 +228,15 @@ class TestMD049:
             (8, 11),
         ]
 
+    def test_footnote_labels(self, rule: MD049) -> None:
+        """Markers in the labels of footnotes are not emphasis, and do not hide the ones around."""
+        config = MD049Config(style="asterisk")
+        document = Document(Path("test.md"), load_fixture("md049", "footnote_labels.md"))
+
+        assert [(v.line, v.column) for v in rule.check(document, config)] == [(3, 21), (5, 11)]
+        fixed = load_fixture("md049", "footnote_labels_fixed.md")
+        assert rule.fix(document, config) == fixed
+
     def test_parses_only_texts_with_wrong_markers_again(
         self, rule: MD049, config: MD049Config, monkeypatch: pytest.MonkeyPatch
     ) -> None:

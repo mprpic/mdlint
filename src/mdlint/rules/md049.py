@@ -5,7 +5,7 @@ from markdown_it.rules_inline import emphasis, image
 from markdown_it.rules_inline.state_inline import StateInline
 from markdown_it.token import Token
 
-from mdlint.document import Document, InlineText, Parser
+from mdlint.document import Document, InlineText
 from mdlint.edits import safe_edits
 from mdlint.rules.base import Rule, RuleConfig
 from mdlint.violation import Violation
@@ -57,7 +57,7 @@ def _shift_image_offsets(state: StateInline, silent: bool) -> bool:
     return True
 
 
-_OFFSET_PARSER = Parser()
+_OFFSET_PARSER = Document._new_parser()
 _OFFSET_PARSER.inline.ruler.at("emphasis", record_delimiter_offsets)
 _OFFSET_PARSER.inline.ruler.at("image", _shift_image_offsets)
 
