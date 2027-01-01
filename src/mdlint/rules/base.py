@@ -40,6 +40,10 @@ class Rule(ABC, Generic[ConfigT]):
     # Suppressions of such a rule are then not judged as unused.
     needs_path: bool = False
 
+    # Whether check() reads other files, such as the target of a link. After --fix has changed
+    # files, the others are then checked again.
+    reads_other_files: bool = False
+
     # Extended documentation
     description: str | None = None  # Detailed explanation of what the rule checks
     rationale: str | None = None  # Why this rule matters

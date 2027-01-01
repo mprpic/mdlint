@@ -98,6 +98,7 @@ class MDL007(Rule[MDL007Config]):
     summary = "Pages should be linked from another page"
     config_class = MDL007Config
     needs_path = True
+    reads_other_files = True
 
     description = (
         "This rule reports files that are not linked from where readers would look for them. It "

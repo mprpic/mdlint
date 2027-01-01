@@ -187,6 +187,8 @@ Not all rules support auto-fixing. When `--fix` is used:
   with a note naming the rule whose fix was not applied to them (`refused_fixes` in JSON output)
 - Files are modified in-place with the corrected content, keeping their line endings (LF or CRLF) and any byte order
   mark
+- No file is modified until all files are processed. Files that link to others are then checked again, because a fix can
+  make a link valid or break it
 - Any remaining unfixable violations are still reported in the output
 - The [rules index](rules/index.md) shows which rules are fixable with a checkmark in the "Fixable" column
 

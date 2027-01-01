@@ -280,24 +280,15 @@ class TestParallelProcessing:
         assert result == expected
 
     @pytest.mark.parametrize(
-        ("start_method", "mode", "threshold"),
-        [
-            ("fork", "lint", 16),
-            ("fork", "diff", 16),
-            ("fork", "fix", 64),
-            ("forkserver", "lint", 32),
-            ("forkserver", "fix", 64),
-            ("spawn", "lint", 64),
-        ],
+        ("start_method", "threshold"), [("fork", 16), ("forkserver", 32), ("spawn", 64)]
     )
     def test_threshold(
-        self, monkeypatch: pytest.MonkeyPatch, start_method: str, mode: Mode, threshold: int
+        self, monkeypatch: pytest.MonkeyPatch, start_method: str, threshold: int
     ) -> None:
-        """Files are not fixed in parallel earlier, which can change what other files see."""
         monkeypatch.setattr(multiprocessing, "get_start_method", lambda: start_method)
 
-        assert not Linter()._in_parallel(threshold - 1, mode)
-        assert Linter()._in_parallel(threshold, mode)
+        assert not Linter()._in_parallel(threshold - 1)
+        assert Linter()._in_parallel(threshold)
 
     @pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Needs CPU affinity")
     def test_cpu_affinity(self) -> None:
@@ -350,24 +341,128 @@ class TestParallelProcessing:
         # Files that cannot be read, which count as empty
         assert len(_batches([files[0].with_name(f"missing-{i}") for i in range(16)], 8)) >= 8
 
-    def test_fix_goes_through_files_in_order(
+    def test_fix_writes_after_all_files_are_processed(
         self, files: list[Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Another order makes it more likely that one file is read while it is written."""
-        sent: list[list[Path]] = []
+        """A worker that checks a link could otherwise read a file that is only partly written."""
+        before = {path: path.read_bytes() for path in files if path.exists()}
+        after_workers: dict[Path, bytes] = {}
 
         class Executor(ProcessPoolExecutor):
-            def map(self, fn: Any, *iterables: Any, **options: Any) -> Any:
-                sent.extend(iterables[0])
-                return super().map(fn, *iterables, **options)
+            def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+                super().shutdown(wait, cancel_futures=cancel_futures)
+                after_workers.update({path: path.read_bytes() for path in before})
 
         monkeypatch.setattr(linter_module, "ProcessPoolExecutor", Executor)
         monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
         monkeypatch.setattr(Linter, "_in_parallel", lambda *_: True)
 
-        Linter(enabled_rules={"MD009"})._process_files(files, mode="fix")
+        result = Linter(enabled_rules={"MD009"})._process_files(files, mode="fix")
 
-        assert sent == [[path] for path in files]
+        assert after_workers == before
+        fixed = [file_result for file_result in result.files if file_result.was_fixed]
+        assert len(fixed) > 30
+        for file_result in fixed:
+            assert file_result.content == file_result.path.read_text()
+            assert file_result.content.encode() != before[file_result.path]
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("target", ["a.md", "z.md"])
+    def test_link_that_a_fix_makes_valid(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, parallel: bool
+    ) -> None:
+        """The result does not depend on whether the link or its target is processed first."""
+        (tmp_path / target).write_text("# Target\n\n##Setup\n")
+        # Else the fix could come so soon that the modification time stays the same
+        os.utime(tmp_path / target, (0, 0))
+        page = tmp_path / "page.md"
+        page.write_text(f"# Page\n\n[a]({target}#setup) [b]({target}#missing)\n")
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: parallel)
+
+        result = Linter(enabled_rules={"MD018", "MDL002"}).fix_paths([tmp_path])
+
+        assert result.files_fixed == 1
+        assert [(v.rule_id, v.message) for file in result.files for v in file.violations] == [
+            ("MDL002", f"Link fragment #missing not found in {target}")
+        ]
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("target", ["a.md", "z.md"])
+    def test_link_that_a_fix_breaks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, parallel: bool
+    ) -> None:
+        (tmp_path / target).write_text("# Target\n\n## Set up ...\n")
+        os.utime(tmp_path / target, (0, 0))
+        (tmp_path / "page.md").write_text(f"# Page\n\n[a]({target}#set-up-)\n")
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: parallel)
+
+        result = Linter(enabled_rules={"MD026", "MDL002"}).fix_paths([tmp_path])
+
+        assert [(file.path.name, file.was_fixed) for file in result.files if file.violations] == [
+            ("page.md", False)
+        ]
+        assert result.files_fixed == 1
+
+    def test_fix_keeps_what_was_saved_during_the_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        page = tmp_path / "page.md"
+        page.write_text("# Title \n")
+        write_fixes = Linter._write_fixes
+
+        def save_first(*args: Any) -> None:
+            page.write_text("# Title \n\nJust saved. \n")
+            write_fixes(*args)
+
+        monkeypatch.setattr(Linter, "_write_fixes", save_first)
+
+        result = Linter(enabled_rules={"MD009"}).fix_paths([tmp_path])
+
+        assert page.read_text() == "# Title\n\nJust saved.\n"
+        assert result.files[0].content == page.read_text()
+
+    def test_fix_file_with_two_paths(self, tmp_path: Path) -> None:
+        """Each path can have its own rules, so the fixes for one must not undo the other's."""
+        page = tmp_path / "a.md"
+        page.write_text("# Title \n\n*a* _b_\n")
+        os.utime(page, (0, 0))
+        link = tmp_path / "b.md"
+        try:
+            link.symlink_to(page.name)
+        except OSError:
+            pytest.skip("Cannot create symlinks")
+
+        def config_for_file(path: Path) -> Configuration:
+            rule = "MD009" if path.name == "a.md" else "MD049"
+            return Configuration(select=[rule])
+
+        Linter(config_for_file=config_for_file).fix_paths([page, link])
+
+        assert page.read_text() == "# Title\n\n*a* *b*\n"
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_fix_reports_files_it_cannot_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool
+    ) -> None:
+        for name in ("a.md", "b.md", "c.md"):
+            (tmp_path / name).write_text("# Title \n")
+        read_only = tmp_path / "b.md"
+        read_only.chmod(0o444)
+        if os.access(read_only, os.W_OK):
+            pytest.skip("This user can write to read-only files")
+        monkeypatch.setattr(linter_module, "_max_workers", lambda: 2)
+        monkeypatch.setattr(Linter, "_in_parallel", lambda *_: parallel)
+
+        result = Linter(enabled_rules={"MD009"}).fix_paths([tmp_path])
+
+        assert [(file.was_fixed, file.error is None) for file in result.files] == [
+            (True, True),
+            (False, False),
+            (True, True),
+        ]
+        assert read_only.read_text() == "# Title \n"
 
     @pytest.mark.parametrize(("platform", "expected"), [("win32", 61), ("linux", 100)])
     def test_worker_limit(
