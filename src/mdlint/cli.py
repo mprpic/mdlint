@@ -130,7 +130,8 @@ def cli() -> None:
     "--extend-select",
     "-S",
     multiple=True,
-    help="Rules to add on top of the select list (repeatable).",
+    help="Rules to add on top of the select list. Without such a list, all rules already run "
+    "(repeatable).",
 )
 @click.option(
     "--extend-ignore",

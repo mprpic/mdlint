@@ -461,6 +461,35 @@ class TestCLICheckWithConfig:
         assert "MD001" in result.output
         assert "MD041" in result.output
 
+    @pytest.mark.parametrize(
+        ("config", "flags", "expected"),
+        [
+            # Without a select list, all rules run
+            ("", ["--extend-select", "MD034"], {"MD034", "MD041"}),
+            ("ignore = ['MD034']", ["--extend-select", "MD034"], {"MD041"}),
+            ("", ["--select", "MD001", "--extend-select", "MD034"], {"MD034"}),
+            # Overrides apply before the flags
+            (
+                "select = ['MD001']\n[[overrides]]\nfiles = ['test.md']\nreplace_selection = true",
+                ["--extend-select", "MD034"],
+                {"MD034", "MD041"},
+            ),
+        ],
+    )
+    def test_extend_select_keeps_other_rules(
+        self, tmp_path: Path, config: str, flags: list[str], expected: set[str]
+    ) -> None:
+        config_file = tmp_path / ".mdlint.toml"
+        config_file.write_text(config)
+        test_file = tmp_path / "test.md"
+        test_file.write_text("## Changes\n\nSee https://example.com for details.\n")
+        args = ["check", "--config", str(config_file), "--format", "json", *flags, str(test_file)]
+
+        result = CliRunner().invoke(cli, args)
+
+        violations = json.loads(result.stdout)["files"][0]["violations"]
+        assert {violation["rule_id"] for violation in violations} == expected
+
     def test_extend_ignore_adds_to_config(self, tmp_path) -> None:
         """--extend-ignore adds to config file's ignore list."""
         runner = CliRunner()

@@ -637,9 +637,11 @@ def apply_cli_overrides(
     Returns:
         New Configuration.
     """
+    baseline = [*(select or config.select)]
     return dataclasses.replace(
         config,
-        select=[*(select or config.select), *(extend_select or ())],
+        # An empty list selects all rules, so there is nothing to add to it
+        select=baseline and [*baseline, *(extend_select or ())],
         ignore=[*(ignore or config.ignore), *(extend_ignore or ())],
     )
 
