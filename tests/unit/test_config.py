@@ -1101,25 +1101,6 @@ class TestMatchesPatterns:
         monkeypatch.chdir(base / "docs")
         assert not matches_patterns(path, ["new", "docs/adr/a.txt"])
 
-    def test_pattern_that_cannot_be_looked_up(
-        self, base: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Before Python 3.14, this happens below a directory without access."""
-        is_dir = Path.is_dir
-
-        def fail_if_locked(path: Path) -> bool:
-            if path.name == "locked":
-                raise PermissionError(path)
-            return is_dir(path)
-
-        monkeypatch.setattr(Path, "is_dir", fail_if_locked)
-        patterns = ["*.tmp.md", "docs", "locked", "*.md"]
-
-        assert matches_patterns(Path("a.tmp.md"), patterns, base)
-        assert matches_patterns(Path("docs/a.md"), patterns, base)
-        with pytest.raises(PermissionError):
-            matches_patterns(Path("a.md"), patterns, base)
-
 
 class TestOverrides:
     """Overrides change the settings of the files they match."""
@@ -1286,6 +1267,27 @@ class TestOverrides:
 
         assert "MD024" not in config.for_file(tmp_path / "docs" / "index.md").enabled_rules
         assert "MD024" in config.for_file(tmp_path / "README.md").enabled_rules
+
+    def test_path_through_a_symlinked_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A path matches as it is written if it leads to the config file's directory."""
+        project = tmp_path / "project"
+        (project / "website" / "docs").mkdir(parents=True)
+        (project / "docs").symlink_to(project / "website" / "docs", target_is_directory=True)
+        (tmp_path / "link").symlink_to(project, target_is_directory=True)
+        config_file = project / ".mdlint.toml"
+        config_file.write_text('exclude = ["docs/*.tmp.md", "notes/*.md"]\n')
+        monkeypatch.chdir(project)
+
+        config = load_config(str(config_file))
+
+        assert config.excludes(Path("docs/a.tmp.md"))
+        assert not config.excludes(Path("docs/a.md"))
+        # Here only the real path leads there
+        assert config.excludes(tmp_path / "link" / "notes" / "a.md")
+        # This is website/notes/a.md, except on Windows, which drops "docs/.." first
+        assert config.excludes(Path("docs/../notes/a.md")) is (os.name == "nt")
 
     def test_file_on_another_drive(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Windows has no relative path between drives, but patterns for names still match."""

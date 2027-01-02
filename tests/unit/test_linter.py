@@ -718,15 +718,15 @@ class TestPatternLookups:
 
     @pytest.fixture
     def lookups(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
-        """The paths that Path.is_dir() is called for."""
+        """The paths that os.path.isdir() is called for."""
         called: list[Path] = []
-        is_dir = Path.is_dir
+        isdir = os.path.isdir
 
         def record(path: Path) -> bool:
             called.append(path)
-            return is_dir(path)
+            return isdir(path)
 
-        monkeypatch.setattr(Path, "is_dir", record)
+        monkeypatch.setattr(os.path, "isdir", record)
         return called
 
     @pytest.fixture

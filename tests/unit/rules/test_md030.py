@@ -112,6 +112,12 @@ class TestMD030:
 
         assert len(violations) == 0
 
+    def test_code_shortcode_counts_as_block(self, rule: MD030) -> None:
+        """An item with a Hugo shortcode for code below its text has more than one block."""
+        content = "-   a\n\n    {{< mermaid >}}\n    graph LR\n    {{< /mermaid >}}\n"
+
+        assert rule.check(Document(Path("test.md"), content), MD030Config(ul_multi=3)) == []
+
     def test_nested_list_multi_paragraph_detection(self, rule: MD030) -> None:
         """Outer list with multi-paragraph items retains status across nested lists."""
         content = load_fixture("md030", "nested_multi_paragraph_valid.md")

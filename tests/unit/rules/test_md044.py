@@ -83,6 +83,18 @@ class TestMD044:
         # Should not flag javascript in fenced code block or inline code
         assert len(violations) == 0
 
+    @pytest.mark.parametrize(("code_blocks", "expected"), [(False, []), (True, [(4, 6)])])
+    def test_code_shortcode(
+        self, rule: MD044, code_blocks: bool, expected: list[tuple[int, int]]
+    ) -> None:
+        """Hugo's shortcodes for code count as code blocks, but their tags are not checked."""
+        config = MD044Config(names=["GitHub"], code_blocks=code_blocks)
+        content = '# A\n\n{{< highlight sh "github" >}}\necho github\n{{< /highlight >}}\n'
+
+        violations = rule.check(Document(Path("test.md"), content), config)
+
+        assert [(v.line, v.column) for v in violations] == expected
+
     def test_code_blocks_included(self, rule: MD044) -> None:
         """Code blocks are checked when code_blocks=True."""
         content = load_fixture("md044", "code_blocks.md")

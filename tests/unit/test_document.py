@@ -10,6 +10,7 @@ from mdlint.document import (
     is_blank_line,
     normalize_reference_label,
 )
+from mdlint.linter import Linter
 from mdlint.rules.registry import RULE_REGISTRY
 from tests.conftest import load_fixture
 
@@ -578,6 +579,48 @@ class TestFootnotes:
         # Of each type, the last block
         maps = {token.type.removesuffix("_open"): token.map for token in tokens if token.map}
         assert expected.items() <= maps.items()
+
+
+class TestCodeShortcodes:
+    """The content of some Hugo shortcodes is code."""
+
+    def test_blocks(self) -> None:
+        doc = Document(Path("test.md"), load_fixture("document", "code_shortcodes.md"))
+
+        maps = [token.map for token in doc.tokens if token.type == "code_shortcode"]
+        assert maps == [[3, 11], [15, 20], [21, 24]]
+        assert doc.code_block_lines == {*range(4, 12), *range(16, 21), *range(22, 25)}
+        assert [token.type for token in doc.tokens].count("heading_open") == 1
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "{{< highlight yaml >}}\n# a\n",
+            "{{< highlight yaml >}}\n# a\n{{< /mermaid >}}\n",
+            "> {{< highlight yaml >}}\n\n# a\n\n{{< /highlight >}}\n",
+            "    {{< highlight yaml >}}\n\n# a\n{{< /highlight >}}\n",
+            "{{< highlighted >}}\n# a\n{{< /highlighted >}}\n",
+            "{{< note >}}\n# a\n{{< /note >}}\n",
+            '{{< tab name="x" >}}\n# a\n{{< /tab >}}\n',
+            '{{< tab codelang="sh" file="a.sh" />}}\n# a\n{{< /tab >}}\n',
+            "{{< highlight sh >}}a{{< /highlight >}}\n# a\n{{< /highlight >}}\n",
+        ],
+    )
+    def test_markdown(self, content: str) -> None:
+        tokens = Document(Path("test.md"), content).tokens
+
+        assert "heading_open" in [token.type for token in tokens]
+
+    def test_unclosed_below_quote(self) -> None:
+        """The one below the quote is looked at before the text of the quote is parsed."""
+        content = "> {{< mermaid >}}\n> # a\n> {{< /mermaid >}}\n{{< mermaid >}}\n"
+
+        assert Document(Path("test.md"), content).code_block_lines == {1, 2, 3}
+
+    def test_fix_leaves_them_alone(self) -> None:
+        content = load_fixture("document", "code_shortcodes.md")
+
+        assert Linter().fix_stdin(content)[1] == content
 
 
 class TestTablePrecedence:

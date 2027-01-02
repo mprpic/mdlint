@@ -15,8 +15,16 @@ jobs:
         tox_env: [ py311, py312, py313, py314, py315, lint, check-format, typecheck ]
     runs-on: ubuntu-latest
 
-  windows:
-    name: Run Tox on Windows
+  other-systems:
+    name: Run Tox on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Windows
+            runner: windows-latest
+          - system: macOS
+            runner: macos-latest
     steps:
       # Git on Windows runners checks files out with CRLF line endings, which would change
       # the byte-exact test fixtures.
@@ -27,4 +35,4 @@ jobs:
           python-version: "3.13"
       - run: pip install tox
       - run: tox -e py313
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}

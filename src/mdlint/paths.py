@@ -17,28 +17,21 @@ class _Patterns(NamedTuple):
     directories: frozenset[Path]
     files: frozenset[Path]
     globs: re.Pattern[str] | None
-    error: OSError | None  # why the patterns after these could not be looked up
 
 
 def _sort_patterns(patterns: tuple[str, ...], base: Path) -> _Patterns:
     directories, files, globs = set(), set(), []
-    error = None
     for pattern in patterns:
         named = base / pattern
-        try:
-            if named.is_dir():
-                directories.add(named.resolve())
-            elif named.is_file():
-                files.add(named.resolve())
-            else:
-                globs.append(fnmatch.translate(os.path.normcase(pattern)))
-        except OSError as e:
-            # Before Python 3.14, is_dir() raises an error if a parent directory is not accessible.
-            # It only matters for files that no earlier pattern matches.
-            error = e
-            break
+        # Before Python 3.14, Path.is_dir() raises an error if a parent directory is not accessible.
+        if os.path.isdir(named):
+            directories.add(named.resolve())
+        elif os.path.isfile(named):
+            files.add(named.resolve())
+        else:
+            globs.append(fnmatch.translate(os.path.normcase(pattern)))
     regex = re.compile("|".join(globs)) if globs else None
-    return _Patterns(frozenset(directories), frozenset(files), regex, error)
+    return _Patterns(frozenset(directories), frozenset(files), regex)
 
 
 class _Lookups:
@@ -90,25 +83,30 @@ def matches_patterns(path: Path, patterns: Iterable[str], base: Path = Path()) -
     """
     lookups = _shared_lookups.get() or _Lookups()
     resolved = lookups.resolve(base, path)
-    directories, files, globs, error = lookups.sort_patterns(tuple(patterns), base)
+    directories, files, globs = lookups.sort_patterns(tuple(patterns), base)
     if resolved in files:
         return True
     if directories and not directories.isdisjoint(lookups.with_parents(resolved)):
         return True
-    if globs and any(globs.match(os.path.normcase(part)) for part in (str(path), *path.parts)):
-        return True
-    if error:
-        # Without its old traceback, which would keep the documents of all earlier files in memory
-        raise error.with_traceback(None)
-    return False
+    return globs is not None and any(
+        globs.match(os.path.normcase(part)) for part in (str(path), *path.parts)
+    )
 
 
 def relative_path(path: Path, base: Path) -> Path:
-    """The path of a file as seen from a directory, for patterns that are relative to it."""
-    lookups = _shared_lookups.get() or _Lookups()
-    # Only the parent is resolved, so that globs see a symlink under its own name
-    path = lookups.resolve(Path(), path.parent) / path.name
+    """The path of a file as seen from a directory, for patterns that are relative to it.
+
+    Args:
+        path: File path.
+        base: Absolute path of the directory, without symlinks.
+    """
+    absolute = Path(os.path.abspath(path))
+    # Patterns see symlinks under their own names, as long as the path leads to the directory.
+    # After a symlink, ".." leads to the parent of its target, which abspath() does not know.
+    if ".." in path.parts or not absolute.is_relative_to(base):
+        lookups = _shared_lookups.get() or _Lookups()
+        absolute = lookups.resolve(Path(), path.parent) / path.name
     try:
-        return Path(os.path.relpath(path, base))
+        return Path(os.path.relpath(absolute, base))
     except ValueError:
-        return path  # On another Windows drive than the directory, so there is no relative path
+        return absolute  # On another Windows drive than the directory, so there is no relative path

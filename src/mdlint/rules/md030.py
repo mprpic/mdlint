@@ -321,6 +321,7 @@ class MD030(Rule[MD030Config]):
                 "paragraph_open",
                 "code_block",
                 "fence",
+                "code_shortcode",
                 "blockquote_open",
                 "heading_open",
             ):
